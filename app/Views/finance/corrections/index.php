@@ -20,6 +20,18 @@
 </dl>
 </section>
 <?php if ($canWrite && $position['corrected_charge_cents'] > 0 && $invoice['payment_status'] !== 'cancelled'): ?>
+<?php if (!empty($transferAmount)): ?>
+<details class="ic-card"><summary><?= esc($tr('move')) ?></summary>
+<form method="post" action="<?= esc(site_url('finance/'.$invoiceId.'/corrections/preview'), 'attr') ?>">
+<?= csrf_field() ?><?= view('components/studio_context') ?>
+<input type="hidden" name="idempotency_key" value="<?= bin2hex(random_bytes(24)) ?>">
+<input type="hidden" name="amount_original" value="<?= esc($transferAmount, 'attr') ?>">
+<input type="hidden" name="reason" value="<?= esc($tr('wrongPatient'), 'attr') ?>">
+<label for="replacementPatient"><?= esc($tr('destination')) ?></label>
+<?= view('finance/partials/destination_patient', ['isDraftOp'=>false]) ?>
+<button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button>
+</form></details>
+<?php endif ?>
 <form class="ic-card ic-correction-compose" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/preview'), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?><input type="hidden" name="idempotency_key" value="<?= esc($idempotencyKey, 'attr') ?>">
 <?php if (!empty($canPrice)): ?>
@@ -59,4 +71,6 @@
 </div>
 <?= $this->endSection() ?>
 
-<?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-corrections.js') ?>?v=<?= esc(asset_version('assets/js/studio-corrections.js')) ?>" defer></script><?= $this->endSection() ?>
+<?= $this->section('scripts') ?>
+<?php if (!empty($transferAmount)): ?><script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= asset_version('assets/js/studio-patient-picker.js') ?>" defer></script><?php endif ?>
+<script src="<?= base_url('assets/js/studio-corrections.js') ?>?v=<?= esc(asset_version('assets/js/studio-corrections.js')) ?>" defer></script><?= $this->endSection() ?>

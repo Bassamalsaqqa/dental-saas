@@ -241,7 +241,14 @@ class InvoiceCorrectionService
             || !is_string($key) || !preg_match('/^[A-Za-z0-9._:-]{16,100}$/D', $key)) { throw new \DomainException('A positive amount, reason and unique request identity are required.'); }
         $lines = $input['lines'] ?? [];
         if (!is_array($lines) || count($lines) > 200) { throw new \DomainException('Invalid correction lines.'); }
-        return ['amount_original' => InvoiceCorrectionMoney::decimal($amount), 'reason' => trim($reason), 'idempotency_key' => $key, 'lines' => $lines];
+        $target = $input['destination_patient'] ?? '';
+        $transfer = [];
+        if ($target !== '') {
+            $id = \App\Services\ClinicSchedulingSettings::positiveInt($target, PHP_INT_MAX);
+            if (!$id || $lines) throw new \DomainException('Select a patient for the whole invoice.');
+            $transfer = ['destination_patient'=>$id];
+        }
+        return $transfer + ['amount_original' => InvoiceCorrectionMoney::decimal($amount), 'reason' => trim($reason), 'idempotency_key' => $key, 'lines' => $lines];
     }
     private function hash(array $value): string { return hash('sha256', json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION)); }
     private function rate(array $row): string
@@ -281,11 +288,79 @@ class InvoiceCorrectionService
         return ['booked_unit' => $unit] + $this->state($clinic, $invoice, true);
     }
 
-    private function previewState(int $clinic, int $invoice, array $payload, ?array $state = null): array
+    /** An independent financial charge may move. Clinical work, agreements and cash stay put. */
+    public function transferAmount(array $position, int $actor, ?array $state = null): ?string
+    {
+        $row = $position['original'];
+        if (!$position['corrected_charge_cents'] || $position['noncash_adjustments_cents']
+            || $row['payment_status'] === 'cancelled' || !empty($row['examination_id'])
+            || !empty($row['source_entity_type']) || !empty($row['source_entity_id'])
+            || in_array($row['service_type'] ?? '', ['treatment','procedure'], true)
+            || !empty($row['deleted_at'])) return null;
+        $clinic = (int)$row['clinic_id'];
+        $access = new PermissionService($this->db);
+        $today = $this->businessNow($clinic)->format('Y-m-d');
+        if (!$access->hasPermission($actor, 'patients', 'view') || !$access->hasPermission($actor, 'finance', 'view')
+            || (!ReceiptReplacement::mayCorrectOthers($access, $actor)
+                && ((int)$row['created_by'] !== $actor || $row['transaction_date'] !== $today))) return null;
+        foreach (['clinical_lines'=>'clinical_charge_lines','providers'=>'provider_payouts'] as $key=>$table) {
+            if ($state !== null ? $state[$key] : ($this->db->tableExists($table) && $this->db->table($table)
+                ->where(['clinic_id'=>$clinic,'finance_id'=>$row['id']])->countAllResults())) return null;
+        }
+        $unit = $state['booked_unit'] ?? (new FinanceBookedCurrency($this->db))->documentUnit($clinic, (int)$row['id']);
+        if (self::canPriceInBookedUnit($row, $unit)) return $position['corrected_charge'];
+        if (!$unit || $row['currency'] === $unit || empty($row['amount_original'])) return null;
+        $original = InvoiceCorrectionMoney::nonNegative($row['amount_original']) - $this->sumRows($position['corrections'], 'amount_original');
+        return $original > 0 && $this->toBase($original, $this->rate($row)) === $position['corrected_charge_cents']
+            ? InvoiceCorrectionMoney::decimal($original) : null;
+    }
+
+    private function transferPatients(int $clinic, int $actor, array $payload, array $state): array
+    {
+        $from = (int)$state['position']['original']['patient_id'];
+        $to = $payload['destination_patient'];
+        if ($from === $to || $this->transferAmount($state['position'], $actor, $state) !== $payload['amount_original']) {
+            throw new \DomainException('Review the current invoice and its source.');
+        }
+        $patients = [];
+        foreach ($this->rows('patients', ['clinic_id'=>$clinic, 'id'=>[$from,$to]], true) as $patient) {
+            if ($patient['status'] === 'active' && empty($patient['deleted_at'])) {
+                $patients[$patient['id']] = trim($patient['first_name'].' '.$patient['last_name']).' · '.$patient['patient_id'];
+            }
+        }
+        if (count($patients) !== 2) throw new \DomainException('Patient unavailable.');
+        return ['from'=>$patients[$from], 'to'=>$patients[$to]];
+    }
+
+    private function reissue(int $clinic, int $actor, array $payload, array $preview): int
+    {
+        $source = $preview['invoice'];
+        $fields = [
+            'clinic_id'=>$clinic, 'created_by'=>$actor, 'patient_id'=>$payload['destination_patient'],
+            'transaction_type'=>'invoice', 'payment_status'=>'pending', 'service_type'=>'other',
+            'amount'=>$preview['amount_base'], 'amount_original'=>$payload['amount_original'],
+            'amount_paid'=>'0.00', 'balance_due'=>$preview['amount_base'],
+        ] + array_intersect_key($source, array_flip(['transaction_date','due_date','currency','exchange_rate','payment_method']));
+        $model = new \App\Models\FinanceModel($this->db);
+        if (!$model->insert($fields)) throw new \RuntimeException('Invoice transfer failed.');
+        $id = (int)$model->getInsertID();
+        $saved = $this->invoice($clinic, $id, true);
+        if ((int)$saved['patient_id'] !== $payload['destination_patient'] || $saved['total_amount'] !== $preview['amount_base']) {
+            throw new \RuntimeException('Replacement invoice mismatch.');
+        }
+        $this->audit($clinic, $actor, 'create', $id, ['booked_currency'=>$preview['booked_unit'],
+            'source_finance_id'=>$source['id'], 'request_hash'=>$preview['request_hash'], 'finance_after'=>$saved]);
+        return $id;
+    }
+
+    private function previewState(int $clinic, int $invoice, int $actor, array $payload, ?array $state = null): array
     {
         $state ??= $this->reviewState($clinic, $invoice);
         $row = $state['position']['original'];
         $this->assertMutableInvoice($row);
+        if (isset($payload['destination_patient'])) {
+            $state['transfer'] = $this->transferPatients($clinic, $actor, $payload, $state);
+        }
         $base = $this->toBase(InvoiceCorrectionMoney::cents($payload['amount_original']), $this->rate($row));
         if ($base > $state['position']['gross_cents'] - $state['position']['credits_cents']) { throw new \DomainException('Credit exceeds the original uncredited amount.'); }
         $rateParts = explode('.', $this->rate($row));
@@ -312,7 +387,7 @@ class InvoiceCorrectionService
         $before = $state['position'];
         $projected = InvoiceCorrectionPosition::calculate($before['gross_cents'], InvoiceCorrectionMoney::sum($before['credits_cents'], $base), $before['cash_net_cents'], $before['noncash_adjustments_cents'], $before['outgoing_allocations_cents'], $before['incoming_allocations_cents']);
         $impact = array_map(static fn($row) => $row + ProviderEarnings::projection($row, $projected), $state['providers']);
-        return ['booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $impact, 'payments' => $state['provider_payments'], 'policy' => 'preserve_payments_and_agreements'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
+        return ['transfer'=>$state['transfer'] ?? null, 'booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $impact, 'payments' => $state['provider_payments'], 'policy' => 'preserve_payments_and_agreements'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
     }
     public function preview(int $clinic, int $invoice, int $actor, array $input): array
     {
@@ -331,7 +406,7 @@ class InvoiceCorrectionService
                 );
             }
             $payload = $this->payload($input);
-            return $this->previewState($clinic, $invoice, $payload, $state) + ['amount_original'=>$payload['amount_original']];
+            return $this->previewState($clinic, $invoice, $actor, $payload, $state) + ['amount_original'=>$payload['amount_original']];
         });
     }
 
@@ -364,7 +439,7 @@ class InvoiceCorrectionService
     {
         $this->assertEnabled(); $this->authorize($clinic, $actor, 'approve_corrections');
         return $this->transaction(function () use ($clinic, $invoice, $actor, $input) {
-            $this->lockInvoices($clinic, [$invoice]); $this->authorize($clinic, $actor, 'approve_corrections'); $preview = $this->previewState($clinic, $invoice, $this->payload($input)); $this->assertSource($input, $preview['source_hash']);
+            $this->lockInvoices($clinic, [$invoice]); $this->authorize($clinic, $actor, 'approve_corrections'); $preview = $this->previewState($clinic, $invoice, $actor, $this->payload($input)); $this->assertSource($input, $preview['source_hash']);
             if (!$preview['requires_manager_approval']) { throw new \DomainException('This correction does not require provider approval.'); }
             $id = $this->insert('invoice_correction_approvals', ['clinic_id' => $clinic, 'finance_id' => $invoice, 'patient_id' => $preview['invoice']['patient_id'], 'manager_id' => $actor, 'request_hash' => $preview['request_hash'], 'source_hash' => $preview['source_hash'], 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s'), 'expires_at' => $this->instant()->setTimezone(new \DateTimeZone('UTC'))->modify('+15 minutes')->format('Y-m-d H:i:s')]);
             $this->audit($clinic, $actor, 'invoice_correction_approved', $invoice, ['approval_id' => $id, 'source_hash' => $preview['source_hash'], 'request_hash' => $preview['request_hash']]);
@@ -389,10 +464,11 @@ class InvoiceCorrectionService
             $existing = $this->rows('invoice_corrections', ['clinic_id' => $clinic, 'idempotency_key' => $payload['idempotency_key']], true)[0] ?? null;
             if ($existing) {
                 if ((int) $existing['finance_id'] !== $invoice || (int)$existing['created_by'] !== $actor || !hash_equals($existing['request_hash'], $this->hash($payload))) { throw new \DomainException('This request identity was already used for a different correction.'); }
-                return ['id' => (int) $existing['id'], 'document_number' => $existing['document_number'], 'position' => $this->position($clinic, $invoice, true), 'idempotent' => true];
+                $snapshot = json_decode($existing['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
+                return ['replacement_finance_id'=>$snapshot['replacement_finance_id'] ?? null, 'id' => (int) $existing['id'], 'document_number' => $existing['document_number'], 'position' => $this->position($clinic, $invoice, true), 'idempotent' => true];
             }
             $this->assertReminderIdle($clinic, [$invoice]);
-            $preview = $this->previewState($clinic, $invoice, $payload); $this->assertSource($input, $preview['source_hash']); $approvedBy = null; $approvalId = null;
+            $preview = $this->previewState($clinic, $invoice, $actor, $payload); $this->assertSource($input, $preview['source_hash']); $approvedBy = null; $approvalId = null;
             if ($preview['requires_manager_approval']) {
                 $approvalId = filter_var($input['approval_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                 $approval = $approvalId ? ($this->rows('invoice_correction_approvals', ['clinic_id' => $clinic, 'id' => $approvalId, 'finance_id' => $invoice], true)[0] ?? null) : null;
@@ -410,11 +486,13 @@ class InvoiceCorrectionService
             $before = $preview['position'];
             foreach ($before['corrections'] as &$prior) unset($prior['snapshot_json']);
             unset($prior);
-            $id = $this->insert('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice, 'patient_id' => $row['patient_id'], 'document_number' => $number, 'amount_base' => $preview['amount_base'], 'amount_original' => $payload['amount_original'], 'currency' => $row['currency'], 'exchange_rate' => $this->rate($row), 'reason' => $payload['reason'], 'idempotency_key' => $payload['idempotency_key'], 'request_hash' => $preview['request_hash'], 'source_hash' => $preview['source_hash'], 'snapshot_json' => json_encode(['invoice' => $row, 'provider_impact' => $preview['provider_impact'], 'position_before' => $before, 'booked_unit' => $preview['booked_unit'], 'position_after' => $preview['projected_position'], 'clinical_lines' => $preview['clinical_lines'], 'document_mode' => 'operational', 'tax_notice' => 'Not a validated fiscal credit note'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'document_mode' => 'operational', 'created_by' => $actor, 'approved_by' => $approvedBy, 'approval_id' => $approvalId, 'issued_at' => $now, 'created_at' => $now]);
+            $link = isset($payload['destination_patient'])
+                ? ['replacement_finance_id'=>$this->reissue($clinic, $actor, $payload, $preview)] : [];
+            $id = $this->insert('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice, 'patient_id' => $row['patient_id'], 'document_number' => $number, 'amount_base' => $preview['amount_base'], 'amount_original' => $payload['amount_original'], 'currency' => $row['currency'], 'exchange_rate' => $this->rate($row), 'reason' => $payload['reason'], 'idempotency_key' => $payload['idempotency_key'], 'request_hash' => $preview['request_hash'], 'source_hash' => $preview['source_hash'], 'snapshot_json' => json_encode($link + ['invoice' => $row, 'provider_impact' => $preview['provider_impact'], 'position_before' => $before, 'booked_unit' => $preview['booked_unit'], 'position_after' => $preview['projected_position'], 'clinical_lines' => $preview['clinical_lines'], 'document_mode' => 'operational', 'tax_notice' => 'Not a validated fiscal credit note'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'document_mode' => 'operational', 'created_by' => $actor, 'approved_by' => $approvedBy, 'approval_id' => $approvalId, 'issued_at' => $now, 'created_at' => $now]);
             $lines = $payload['lines'] ?: [['description' => $payload['reason'], 'amount_original' => $payload['amount_original']]];
             foreach ($lines as $line) { $this->insert('invoice_correction_lines', ['clinic_id' => $clinic, 'correction_id' => $id, 'clinical_charge_line_id' => empty($line['clinical_charge_line_id']) ? null : (int) $line['clinical_charge_line_id'], 'description' => trim($line['description']), 'amount_original' => InvoiceCorrectionMoney::decimal(InvoiceCorrectionMoney::cents($line['amount_original'])), 'amount_base' => InvoiceCorrectionMoney::decimal($this->toBase(InvoiceCorrectionMoney::cents($line['amount_original']), $this->rate($row))), 'tax_base' => '0.00', 'tax_original' => '0.00', 'created_at' => $now]); }
-            $this->audit($clinic, $actor, 'invoice_correction_issued', $invoice, ['correction_id' => $id, 'document_number' => $number, 'request_hash' => $preview['request_hash'], 'provider_payments_preserved' => true]);
-            return ['id' => $id, 'document_number' => $number, 'position' => $this->refreshPosition($clinic, $invoice), 'idempotent' => false];
+            $this->audit($clinic, $actor, 'invoice_correction_issued', $invoice, $link + ['correction_id' => $id, 'document_number' => $number, 'request_hash' => $preview['request_hash'], 'provider_payments_preserved' => true]);
+            return $link + ['id' => $id, 'document_number' => $number, 'position' => $this->refreshPosition($clinic, $invoice), 'idempotent' => false];
         });
     }
     public function listForInvoice(int $clinic, int $invoice): array

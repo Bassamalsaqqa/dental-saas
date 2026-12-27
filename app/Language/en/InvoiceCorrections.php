@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'move' => 'Move invoice to another patient',
+    'wrongPatient' => 'Wrong patient',
+    'from' => 'From',
+    'destination' => 'New patient',
+    'newDebt' => 'New patient owes',
+    'retainedCredit' => 'Credit kept by original patient',
+    'moveAction' => 'Move invoice',
+    'moved' => 'Invoice moved. Payments stayed with the original patient.',
     'currentPrice' => 'Current price',
     'newTotal' => 'New invoice total',
     'lowerTotal' => 'Enter a lower total. Enter zero to credit the full remaining price.',

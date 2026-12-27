@@ -16,6 +16,9 @@ $success = session()->getFlashdata('correction_success');
     <header class="ic-heading">
         <h1><?= esc($tr('document')) ?></h1>
         <div class="ic-actions ic-noprint">
+            <?php if (!empty($document['snapshot']['replacement_finance_id'])): ?>
+                <a class="button primary" href="<?= esc(site_url('finance/'.(int)$document['snapshot']['replacement_finance_id']), 'attr') ?>"><?= esc($tr('replacement')) ?></a>
+            <?php endif ?>
             <a class="button secondary" href="<?= esc(site_url('finance/' . $invoiceId . '/corrections'), 'attr') ?>"><?= esc($tr('returnCorrections')) ?></a>
             <a class="button secondary" href="<?= esc(site_url('finance/' . $invoiceId), 'attr') ?>"><?= esc($tr('back')) ?></a>
         </div>

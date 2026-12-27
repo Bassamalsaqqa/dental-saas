@@ -10,8 +10,21 @@ $hasApproval = !empty($payload['approval_id']);
 ?>
 
 <div class="ic-wrap" dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
+<?php if (empty($preview['transfer'])): ?>
 <header class="ic-heading"><h1><?= esc($tr('preview')) ?></h1><a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId.'/corrections'),'attr') ?>"><?= esc($tr('returnCorrections')) ?></a></header><div class="ic-note ic-warning"><?= esc($tr('operationalNotice')) ?></div>
+<?php endif ?>
 <section class="ic-card">
+    <?php if (!empty($preview['transfer'])): ?>
+    <h1><?= esc($tr('move')) ?></h1>
+    <dl class="ic-grid">
+        <div><dt><?= esc($tr('from')) ?></dt><dd><bdi><?= esc($preview['transfer']['from']) ?></bdi></dd></div>
+        <div><dt><?= esc($tr('destination')) ?></dt><dd><bdi><?= esc($preview['transfer']['to']) ?></bdi></dd></div>
+        <div><dt><?= esc($tr('newDebt')) ?></dt><dd><bdi dir="ltr"><?= esc($payload['amount_original'].' '.$invoice['currency']) ?></bdi></dd></div>
+        <?php if ($preview['projected_position']['patient_credit_cents']): ?>
+        <div><dt><?= esc($tr('retainedCredit')) ?></dt><dd><bdi dir="ltr"><?= esc($preview['projected_position']['patient_credit'].' '.$preview['booked_unit']) ?></bdi></dd></div>
+        <?php endif ?>
+    </dl>
+    <?php else: ?>
     <p><?= esc($tr('invoice')) ?> <bdi><?= esc($invoice['transaction_id'] ?? $invoiceId) ?></bdi> · <?= esc($payload['reason']) ?></p>
     <dl class="ic-grid">
         <div><dt><?= esc($tr('currentPrice')) ?></dt><dd><bdi dir="ltr"><?= esc($preview['position']['corrected_charge'].' '.$preview['booked_unit']) ?></bdi></dd></div>
@@ -20,6 +33,7 @@ $hasApproval = !empty($payload['approval_id']);
             <div><dt><?= esc($tr($label)) ?></dt><dd><bdi dir="ltr"><?= esc($preview['projected_position'][$key].' '.$preview['booked_unit']) ?></bdi></dd></div>
         <?php endforeach ?>
     </dl>
+    <?php endif ?>
 </section>
 <?php if ($requiresApproval): ?>
 <section class="ic-card"><h2><?= esc($tr('providerTitle')) ?></h2><p class="ic-help"><?= esc($tr('providerNotice')) ?></p>
@@ -39,10 +53,19 @@ $hasApproval = !empty($payload['approval_id']);
 <form class="ic-card" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/' . ($isApproval ? 'approve' : 'issue')), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?>
 <?php foreach (['amount_original','reason','idempotency_key'] as $field): ?><input type="hidden" name="<?= esc($field, 'attr') ?>" value="<?= esc($payload[$field], 'attr') ?>"><?php endforeach ?>
+<?php if (!empty($preview['transfer'])): ?><input type="hidden" name="destination_patient" value="<?= (int)$payload['destination_patient'] ?>"><?php endif ?>
 <input type="hidden" name="source_hash" value="<?= esc($preview['source_hash'], 'attr') ?>">
 <?php if ($hasApproval): ?><input type="hidden" name="approval_id" value="<?= esc($payload['approval_id'], 'attr') ?>"><?php endif ?>
+<?php if (!empty($preview['transfer'])): ?>
+<div class="ic-actions">
+<button class="ic-button" type="submit" name="confirm" value="1"><?= esc($tr('moveAction')) ?></button>
+<a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId),'attr') ?>"><?= esc($tr('back')) ?></a>
+</div>
+<p class="ic-help"><?= esc($tr('operationalNotice')) ?></p>
+<?php else: ?>
 <label class="ic-check"><input type="checkbox" name="confirm" value="1" required><span><?= esc($tr($isApproval ? 'approveConfirm' : 'issueConfirm')) ?></span></label>
 <button class="ic-button" type="submit"><?= esc($tr($isApproval ? 'approveAction' : 'issueAction')) ?></button>
+<?php endif ?>
 </form><?php endif ?>
 
 </div>

@@ -475,7 +475,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <?php if ($isInvoice): ?>
     <section id="finance-settlement" class="fr-panel fr-invoice-summary" tabindex="-1">
-        <h2><?= esc($settlementCardTitle) ?></h2>
         <div class="fr-invoice-balance">
             <dl>
                 <dt><?= esc(lang('Finance.balanceDue')) ?></dt>
@@ -489,17 +488,23 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <button type="button" class="button secondary" data-finance-close-balance="<?= (int) $finance['id'] ?>"><?= esc(lang('ReceiptLink.waive')) ?></button>
             <?php endif ?>
         </div>
-        <dl class="fr-invoice-totals">
-            <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
-            <?php foreach ($settlementRows as $label => $value): ?>
-                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
-            <?php endforeach ?>
-        </dl>
+        <?php if (!empty($finance['correction_position']['patient_credit_cents'])): ?>
+            <strong><?= esc(lang('Finance.remainingPatientCredit')) ?> <bdi dir="ltr"><?= esc($settlementRows['remainingPatientCredit']) ?></bdi></strong>
+        <?php endif ?>
+        <details>
+            <summary><?= esc($settlementCardTitle) ?></summary>
+            <dl class="fr-invoice-totals">
+                <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
+                <?php foreach ($settlementRows as $label => $value): if ($label === 'remainingPatientCredit') continue; ?>
+                    <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
+                <?php endforeach ?>
+            </dl>
+        </details>
     </section>
 <?php endif ?>
 <div class="fr-layout">
     <div class="fr-main">
-        <details class="fr-panel fr-record-details"<?= $isExpense && !$isConverted ? '' : ' open' ?>>
+        <details class="fr-panel fr-record-details"<?= $isInvoice || ($isExpense && !$isConverted) ? '' : ' open' ?>>
             <summary><?= esc($ui['details']) ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?></summary>
             <?php if (!$isInvoice): ?><p><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></p><?php endif ?>
 <dl class="fr-context">
@@ -1129,12 +1134,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         <?php endif ?>
                     </div>
                 </div>
-                <div >
-                    <span >
-                        <?= count($payments ?? []) ?> <?= lang('Finance.settlement') ?>
-                    </span>
-                    <?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?>
-                </div>
             </div>
             <?php if ($selectedReceiptId > 0): ?>
                 <div class="receipt-links">
@@ -1197,7 +1196,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     </section>
                 </div>
             <?php endif ?>
-            <div >
+            <?php if (!empty($payments)): ?>
+            <div>
                 <div >
                 <?php
                             $historyWidths = [13, 8, 8, 10, 10, 11, 11];
@@ -1209,62 +1209,21 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         <table class="studio-grid fr-table" data-stack-records data-grid-widths="<?= implode(',', $historyWidths) ?>">
                     <thead >
                         <tr>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.date') ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= esc($ui['type']) ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.method') ?></span>
-                                </div>
-                            </th>
+                            <th scope="col"><?= lang('Finance.date') ?></th>
+                            <th scope="col"><?= esc($ui['type']) ?></th>
+                            <th scope="col"><?= lang('Finance.method') ?></th>
                             <th scope="col"><?= esc(lang('Finance.liquidityAccount')) ?></th>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.recordedBy') ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= esc($ui['enteredAmount']) ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= esc($ui['baseAmount']) ?></span>
-                                </div>
-                            </th>
+                            <th scope="col"><?= lang('Finance.recordedBy') ?></th>
+                            <th scope="col"><?= esc($ui['enteredAmount']) ?></th>
+                            <th scope="col"><?= esc($ui['baseAmount']) ?></th>
                             <?php if ($isInvoice): ?><th scope="col"><?= esc(lang('Finance.dueAfterEntry')) ?></th><?php endif ?>
-                                    <th >
-                                <div >
-
-                                    <span><?= lang('Finance.notes') ?></span>
-                                </div>
-                            </th>
+                                    <th scope="col"><?= lang('Finance.notes') ?></th>
                             <?php if ($showVoidActions): ?>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.actions') ?></span>
-                                </div>
-                            </th>
+                            <th scope="col"><?= lang('Finance.actions') ?></th>
                             <?php endif; ?>
                         </tr>
                     </thead>
                     <tbody class="fr-lines">
-                        <?php if (!empty($payments)): ?>
                             <?php foreach ($payments as $payment): ?>
                             <?php
                                 $type = $payment['type'] ?? 'payment';
@@ -1344,20 +1303,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif; ?>
                             </tr>
                             <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr>
-                                <?php $emptyColspan = count($historyWidths); ?>
-                                <td colspan="<?= $emptyColspan ?>" >
-                                    <?= lang('Finance.settlementHistoryEmpty') ?>
-                                </td>
-                            </tr>
-                        <?php endif; ?>
                     </tbody>
                 </table>
                 </div>
             </div>
+            <?php else: ?>
+                <p><?= esc(lang('Finance.settlementHistoryEmpty')) ?></p>
+            <?php endif ?>
         </div>
-
         <?php endif; ?>
 </div>
 <?php if ($showFinanceForms): ?>

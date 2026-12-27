@@ -16,6 +16,13 @@ class InvoiceCorrections extends BaseController
         return $this->permissions ??= new PermissionService();
     }
 
+    private function canWrite(int $actor): bool
+    {
+        $permissions = $this->permissions();
+        return $permissions->hasPermission($actor, 'finance', 'edit')
+            && $permissions->hasPermission($actor, 'finance', 'create');
+    }
+
     private function context(bool $write = false, bool $approval = false): array
     {
         $config = config('InvoiceCorrections');
@@ -27,8 +34,7 @@ class InvoiceCorrections extends BaseController
         $actor = (int) $this->ionAuth->getUserId();
         if ($clinicId < 1 || $actor < 1 || !$permission->allowsClinicWork($actor, $clinicId)
             || !$permission->hasPermission($actor, 'finance', 'view')
-            || ($write && (!$permission->hasPermission($actor, 'finance', 'edit')
-                || !$permission->hasPermission($actor, 'finance', 'create')))
+            || ($write && !$this->canWrite($actor))
             || ($approval && !$permission->hasPermission($actor, 'finance', 'approve_corrections'))) {
             throw PageNotFoundException::forPageNotFound();
         }
@@ -80,15 +86,16 @@ class InvoiceCorrections extends BaseController
         $service = new InvoiceCorrectionService();
         $position = $service->position($clinicId, $invoiceId);
         $bookedUnit = (new \App\Services\FinanceBookedCurrency(db_connect()))->documentUnit($clinicId, $invoiceId);
+        $write = $this->canWrite($actor);
         return view('finance/corrections/index', [
+            'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
             'title' => lang('InvoiceCorrections.title'),
             'invoice' => $position['original'], 'position' => $position,
             'bookedUnit' => $bookedUnit,
             'canPrice' => InvoiceCorrectionService::canPriceInBookedUnit($position['original'], $bookedUnit),
             'corrections' => $position['corrections'],
             'idempotencyKey' => bin2hex(random_bytes(24)),
-            'canWrite' => $this->permissions()->hasPermission($actor, 'finance', 'edit')
-                && $this->permissions()->hasPermission($actor, 'finance', 'create'),
+            'canWrite' => $write,
         ]);
     }
 
@@ -96,7 +103,7 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true);
         try {
-            $payload = $this->payload(['amount_original', 'reason', 'idempotency_key']);
+            $payload = $this->payload(['destination_patient', 'amount_original', 'reason', 'idempotency_key']);
             if ($this->request->getPost('new_total') !== null) {
                 $payload += $this->payload(['new_total','reviewed_total']);
                 $payload['new_total'] = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($payload['new_total'])));
@@ -124,7 +131,7 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true, true);
         try {
-            $payload = $this->payload(['amount_original', 'reason', 'idempotency_key', 'source_hash']);
+            $payload = $this->payload(['destination_patient', 'amount_original', 'reason', 'idempotency_key', 'source_hash']);
             if ($this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit approval confirmation required.');
             }
@@ -148,11 +155,15 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true);
         try {
-            $payload = $this->payload(['amount_original', 'reason', 'idempotency_key', 'source_hash', 'approval_id']);
+            $payload = $this->payload(['destination_patient', 'amount_original', 'reason', 'idempotency_key', 'source_hash', 'approval_id']);
             if ($this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit issuance confirmation required.');
             }
             $result = (new InvoiceCorrectionService())->issue($clinicId, $invoiceId, $actor, $payload);
+            if (!empty($result['replacement_finance_id'])) {
+                return redirect()->to(site_url('finance/' . (int)$result['replacement_finance_id']))
+                    ->with('success', lang('InvoiceCorrections.moved'));
+            }
             return redirect()->to(site_url('finance/corrections/' . (int) $result['id']))
                 ->with('correction_success', lang('InvoiceCorrections.issued'));
         } catch (\Throwable $error) {
@@ -167,8 +178,7 @@ class InvoiceCorrections extends BaseController
         return view('finance/corrections/document', [
             'title' => lang('InvoiceCorrections.document'), 'document' => $document,
             'idempotencyKey' => bin2hex(random_bytes(24)),
-            'canWrite' => $this->permissions()->hasPermission($actor, 'finance', 'edit')
-                && $this->permissions()->hasPermission($actor, 'finance', 'create'),
+            'canWrite' => $this->canWrite($actor),
         ]);
     }
 
