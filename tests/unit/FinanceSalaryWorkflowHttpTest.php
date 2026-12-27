@@ -602,7 +602,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             + array_intersect_key($denied, array_flip(['request_key','settlement_revision'])))->assertJSONFragment(['success'=>false]);
         self::assertSame(0, $this->db->table('finance_payments')->where(['finance_id'=>$id,'type'=>'void'])->countAllResults());
         $this->grantReceiptExtension();
-        self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03']], $preview());
+        self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03', 'method'=>lang('Finance.cash')]], $preview());
         $today = static fn () => (new \DateTimeImmutable('now', new \DateTimeZone(settings()->get('timezone', 'Asia/Hebron'))))->format('Y-m-d');
         $day = $today();
         $void = $post('void', '/payments/' . $payment . '/void', ['notes' => 'Entered twice'], 0.20);

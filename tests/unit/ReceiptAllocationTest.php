@@ -2707,7 +2707,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertStringContainsString('class="button secondary" data-ledger-action="collect"', $ledger);
             self::assertStringContainsString(lang('ReceiptLink.receiveNewPayment'), $ledger);
             self::assertStringContainsString(lang('ReceiptLink.separatePayment'), $ledger);
-            self::assertStringContainsString('#record-payment', $ledger);
+            self::assertSame(1, preg_match('/href="([^"]+)" data-ledger-action="pay"/', $ledger, $link));
+            $href = html_entity_decode($link[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            self::assertSame(esc($href, 'attr'), $link[1]);
+            self::assertSame(parse_url(base_url("finance/$invoice"), PHP_URL_PATH), parse_url($href, PHP_URL_PATH));
+            self::assertSame('record-payment', parse_url($href, PHP_URL_FRAGMENT));
             $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->response()->getBody();
             $token = $key($html);
             self::assertStringContainsString(lang('ReceiptLink.applyCredit'), $html);
