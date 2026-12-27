@@ -627,6 +627,36 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testExpiredClinicCanPrintButCannotChangePrescription(): void
+    {
+        $data = ['patient_id'=>(string)$this->patient, 'treating_user_id'=>(string)$this->providers[0],
+            'instructions'=>'Synthetic instructions', 'prescribed_date'=>'2026-12-01', 'expiry_date'=>'2026-12-31',
+            'medicines'=>[['name'=>'Test item', 'dosage'=>'Test dose', 'frequency'=>'Test frequency', 'duration'=>'Test duration']]];
+        $this->submit('/prescriptions/store', $data)->assertRedirect();
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->get()->getRowArray();
+        $row = $read();
+        self::assertNotEmpty($row);
+        $path = '/prescription/'.$row['id'];
+        $this->withSession()->get("$path/edit")->assertOK();
+        $this->expireClinic();
+        $page = $this->withSession()->get($path);
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertDontSee("$path/edit");
+        $key = ['print_request'=>bin2hex(random_bytes(16))];
+        $this->submit("$path/print", $key)->assertSee('Test item');
+        $this->submit("$path/print", $key)->assertOK();
+        $files = $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->get()->getResultArray();
+        self::assertCount(1, $files);
+        $this->assertArchivedDownload($files[0]);
+        try {
+            $this->submit("$path/update", $data)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        self::assertSame($row, $read());
+    }
+
     public function testAttributedCreateEditAndPrint(): void
     {
         $one = ['name'=>'أول <Rx>', 'dosage'=>'Dose & 1', 'frequency'=>'F<1', 'duration'=>'D>1'];

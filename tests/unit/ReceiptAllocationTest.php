@@ -2915,10 +2915,30 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                     'expected_receipt_id'=>$payment, 'related_payment_id'=>$payment, 'payment_method'=>'cash','liquidity_account'=>'safe_cash'];
                 $result = $this->postFinance("finance/$invoice/payments/refund", $refund, $headers);
                 self::assertTrue(json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR)['success']);
-                $target = $this->record(100);
+                $target = $this->record(100, overrides: ['transaction_id'=>'INV-REPLACEMENT']);
                 $service = new \App\Services\InvoiceCorrectionService($this->db);
                 $correction = (int) $rows()[0]['id'];
-                $service->linkReplacement($this->clinic, $invoice, $target, $this->actor);
+                $detail = "/finance/corrections/$correction";
+                $paid = $this->record(20, overrides: ['transaction_id'=>'INV-CLOSED','payment_status'=>'paid',
+                    'amount_paid'=>20, 'balance_due'=>0]);
+                $options = $this->withSession()->get($detail);
+                $options->assertSee('INV-REPLACEMENT');
+                $options->assertDontSee('INV-CLOSED');
+                $options->assertSee(lang('InvoiceCorrections.creditLimit'));
+                $this->postFinance("$path/link-replacement", ['target_finance_id'=>(string)$paid,
+                    'resume_credit'=>(string)$correction, 'confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));
+                $retry = $this->withSession()->get($detail);
+                $retry->assertSee(lang('InvoiceCorrections.creditRetry'));
+                self::assertSame(0, $this->db->table('invoice_replacement_links')
+                    ->where(['clinic_id'=>$this->clinic, 'target_finance_id'=>$paid])->countAllResults());
+                $options->assertDontSee('id="ic-apply-amount"');
+                $options->assertSee('name="resume_credit"');
+                $this->postFinance("$path/link-replacement", ['target_finance_id'=>(string)$target,
+                    'resume_credit'=>(string)$correction, 'confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));
+                $allocation = $this->withSession()->get($detail)->response()->getBody();
+                self::assertStringContainsString('id="ic-apply-amount" value="100.00"', $allocation);
+                self::assertStringContainsString('INV-REPLACEMENT', $allocation);
+                self::assertStringNotContainsString('name="resume_credit"', $allocation);
                 $document = $service->getDocument($this->clinic, $correction);
                 $terms = ['amount_original'=>'100.00', 'target_finance_id'=>$target,
                     'idempotency_key'=>bin2hex(random_bytes(16)), 'source_hash'=>$document['source_hash']];
@@ -2926,6 +2946,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $applied = $apply();
                 self::assertSame('0.00', $applied['position']['patient_credit']);
                 self::assertSame('0.00', $applied['target_position']['outstanding']);
+                $saved = $this->withSession()->get($detail);
+                $saved->assertSee('INV-REPLACEMENT');
+                $saved->assertSee(lang('InvoiceCorrections.atIssue'));
+                $saved->assertSee(lang('InvoiceCorrections.invoiceNow'));
+                $saved->assertDontSee('id="ic-apply-amount"');
                 $model = new \App\Models\FinanceModel($this->db);
                 self::assertTrue($model->hasInvoiceCorrections($this->clinic,[$target]));
                 self::assertSame('0.00',$model->withInvoiceCorrectionBalances([['id'=>$target]],$this->clinic)[0]['balance_due']);

@@ -44,7 +44,7 @@ final class CorrectionDocumentView
     public function endSection() {}
     public function compose(bool $canWrite, int $price = 10000): string
     {
-        $invoice = ['id'=>23, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
+        $invoice = ['id'=>23, 'patient_id'=>1, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
         $bookedUnit = 'ILS';
         $canPrice = true;
         $position = ['remaining_base'=>'0.00', 'effective_settlement'=>'100.00', 'corrected_charge_cents'=>$price, 'corrected_charge'=>number_format($price/100,2)];
@@ -56,6 +56,10 @@ final class CorrectionDocumentView
     }
     public function render(array $document, bool $canWrite): string
     {
+        $canApply = true;
+        $references = [101=>'INV-101',103=>'INV-103'];
+        $creditLimit = '50.00 ILS';
+        $linkedTargets = [['id'=>104, 'transaction_id'=>'INV-104', 'transaction_date'=>'2026-12-27', 'due_label'=>'50.00 ILS']];
         $idempotencyKey = 'allocation-fixture-key';
         ob_start();
         require APPPATH . 'Views/finance/corrections/document.php';
@@ -118,7 +122,8 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
         if ($path === 'allocate') {
             check($key === 'allocation-fixture-key', 'Allocation identity');
             check($xpath->evaluate('string(.//input[@name="source_hash"]/@value)', $form) === 'source-fixture', 'Source identity');
-            foreach (['target_finance_id'=>['numeric', '[0-9]+', 18], 'amount_original'=>['decimal', '[0-9]+([.][0-9]{1,2})?', 20]] as $name => [$mode, $pattern, $max]) {
+            check($xpath->query('.//select[@name="target_finance_id" and @required]/option[@value="104"]', $form)->length === 1, 'Choose by invoice');
+            foreach (['amount_original'=>['decimal', '[0-9]+([.][0-9]{1,2})?', 20]] as $name => [$mode, $pattern, $max]) {
                 check($xpath->query(".//input[@name='$name' and @required and @inputmode='$mode' and @pattern='$pattern' and @maxlength='$max']", $form)->length === 1, $name);
             }
         } else {
@@ -126,7 +131,7 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
             $keys[] = $key;
             check($xpath->query('.//textarea[@name="reason" and @maxlength="2000" and @required]', $form)->length === 1, 'Required return reason');
             $details = $form->getAttribute('aria-describedby');
-            $target = $path === 'applications/31/return' ? '101' : '103';
+            $target = $path === 'applications/31/return' ? 'INV-101' : 'INV-103';
             check($xpath->query("//*[@id='$details']//bdi[text()='$target']")->length === 1, "Wrong replacement for $path");
         }
     }

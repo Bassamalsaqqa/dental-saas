@@ -51,11 +51,8 @@ class InvoiceCorrections extends BaseController
 
     private function visibleDocument(int $clinicId, int $correctionId): array
     {
-        $service = new InvoiceCorrectionService();
-        try { $invoiceId = $service->documentInvoiceId($clinicId, $correctionId); }
-        catch (\DomainException $error) { throw PageNotFoundException::forPageNotFound(); }
-        $this->assertInvoiceVisible($clinicId, $invoiceId);
-        return $service->getDocument($clinicId, $correctionId);
+        try { return (new InvoiceCorrectionService())->getDocument($clinicId, $correctionId); }
+        catch (\DomainException) { throw PageNotFoundException::forPageNotFound(); }
     }
 
     private function payload(array $keys): array
@@ -71,10 +68,14 @@ class InvoiceCorrections extends BaseController
         return $payload;
     }
 
-    private function mutationFailure(\Throwable $error, int $invoiceId)
+    private function mutationFailure(\Throwable $error, int $invoiceId, ?int $document = null)
     {
         // Never expose SQL, financial snapshots or arbitrary exception HTML to users.
         log_message('error', 'Invoice correction rejected: {class}', ['class' => get_class($error)]);
+        if ($document) {
+            return redirect()->to(site_url("finance/corrections/$document"))
+                ->with('correction_error', lang('InvoiceCorrections.creditRetry'));
+        }
         return redirect()->to(site_url('finance/' . $invoiceId . '/corrections'))
             ->withInput()->with('correction_error', lang($error instanceof \UnderflowException
                 ? 'InvoiceCorrections.discountTooLarge' : 'InvoiceCorrections.rejected'));
@@ -88,7 +89,8 @@ class InvoiceCorrections extends BaseController
         $position = $service->position($clinicId, $invoiceId);
         $bookedUnit = (new \App\Services\FinanceBookedCurrency(db_connect()))->documentUnit($clinicId, $invoiceId);
         $write = $this->canWrite($actor);
-        return view('finance/corrections/index', [
+        $options = $write ? $service->replacementOptions($clinicId, $position) : [];
+        return $this->view('finance/corrections/index', $options + [
             'priceLines' => $write ? $service->priceLines($position, $bookedUnit) : [],
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
             'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(
@@ -129,7 +131,7 @@ class InvoiceCorrections extends BaseController
         if (!$this->permissions()->maySeeTeamEarnings($actor)) {
             unset($preview['provider_impact']);
         }
-        return view('finance/corrections/preview', [
+        return $this->view('finance/corrections/preview', [
             'title' => lang('InvoiceCorrections.preview'), 'preview' => $preview, 'payload' => $payload,
             'canApprove' => $this->permissions()->hasPermission($actor, 'finance', 'approve_corrections'),
         ]);
@@ -184,10 +186,13 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context();
         $document = $this->visibleDocument($clinicId, $correctionId);
-        return view('finance/corrections/document', [
+        $write = $this->canWrite($actor);
+        $service = new InvoiceCorrectionService();
+        $controls = $service->creditControls($clinicId, $document, $write);
+        return $this->view('finance/corrections/document', $controls + [
             'title' => lang('InvoiceCorrections.document'), 'document' => $document,
             'idempotencyKey' => bin2hex(random_bytes(24)),
-            'canWrite' => $this->canWrite($actor),
+            'canWrite' => $write,
         ]);
     }
 
@@ -195,8 +200,9 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true);
         $service = new InvoiceCorrectionService();
-        $document = $this->visibleDocument($clinicId, $correctionId);
-        $invoiceId = (int) $document['correction']['finance_id'];
+        try { $invoiceId = $service->documentInvoiceId($clinicId, $correctionId); }
+        catch (\DomainException) { throw PageNotFoundException::forPageNotFound(); }
+        $this->assertInvoiceVisible($clinicId, $invoiceId);
         try {
             $payload = $this->payload(['target_finance_id', 'amount_original', 'idempotency_key', 'source_hash']);
             if ($this->request->getPost('confirm') !== '1') {
@@ -206,23 +212,30 @@ class InvoiceCorrections extends BaseController
             return redirect()->to(site_url('finance/corrections/' . $correctionId))
                 ->with('correction_success', lang('InvoiceCorrections.allocated'));
         } catch (\Throwable $error) {
-            return $this->mutationFailure($error, $invoiceId);
+            return $this->mutationFailure($error, $invoiceId, $correctionId);
         }
     }
 
     public function linkReplacement(int $invoiceId)
     {
         [$clinicId, $actor] = $this->context(true);
+        $correctionId = null;
         try {
+            $service = new InvoiceCorrectionService();
+            $resume = $this->request->getPost('resume_credit');
+            if (is_string($resume) && ctype_digit($resume) && $service->documentInvoiceId($clinicId, (int)$resume) === $invoiceId) {
+                $correctionId = (int)$resume;
+            }
             $payload = $this->payload(['target_finance_id']);
             if (!ctype_digit($payload['target_finance_id']) || $this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit valid replacement required.');
             }
-            (new InvoiceCorrectionService())->linkReplacement($clinicId, $invoiceId, (int) $payload['target_finance_id'], $actor);
-            return redirect()->to(site_url('finance/' . $invoiceId . '/corrections'))
+            $back = $correctionId ? "finance/corrections/$correctionId" : "finance/$invoiceId/corrections";
+            $service->linkReplacement($clinicId, $invoiceId, (int) $payload['target_finance_id'], $actor, true);
+            return redirect()->to(site_url($back))
                 ->with('correction_success', lang('InvoiceCorrections.linked'));
         } catch (\Throwable $error) {
-            return $this->mutationFailure($error, $invoiceId);
+            return $this->mutationFailure($error, $invoiceId, $correctionId);
         }
     }
     public function returnApplication(int $correctionId, int $applicationId)
@@ -236,7 +249,7 @@ class InvoiceCorrections extends BaseController
             $payload = $this->payload(['reason', 'idempotency_key']);
             $service->reverseApplication($clinicId, $applicationId, $actor, $payload);
             return redirect()->to(site_url('finance/corrections/' . $correctionId))->with('correction_success', lang('InvoiceCorrections.returned'));
-        } catch (\Throwable $error) { return $this->mutationFailure($error, (int) $document['correction']['finance_id']); }
+        } catch (\Throwable $error) { return $this->mutationFailure($error, (int) $document['correction']['finance_id'], $correctionId); }
     }
 
 }

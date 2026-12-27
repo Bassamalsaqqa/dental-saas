@@ -57,9 +57,14 @@ class InvoiceCorrectionService
     }
     public function documentInvoiceId(int $clinic, int $correction): int
     {
+        return (int) $this->correction($clinic, $correction)['finance_id'];
+    }
+
+    private function correction(int $clinic, int $correction): array
+    {
         $row = $this->supportsSchema() ? ($this->rows('invoice_corrections', ['clinic_id' => $clinic, 'id' => $correction])[0] ?? null) : null;
         if (!$row) { throw new \DomainException('Correction document not available.'); }
-        return (int) $row['finance_id'];
+        return $row;
     }
     private const LEDGER_TABLES = [
         'invoice_corrections', 'invoice_correction_lines', 'invoice_credit_applications',
@@ -281,12 +286,17 @@ class InvoiceCorrectionService
     private function rate(array $row): string
     {
         $currency = (string) ($row['currency'] ?? ''); $rate = (string) ($row['exchange_rate'] ?? '');
-        if (!preg_match('/^[A-Z]{3}$/D', $currency) || !preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,8})?$/D', $rate) || (float) $rate <= 0) { throw new \DomainException('Historical currency or exchange rate requires reconciliation.'); }
+        if (!preg_match('/^[A-Z]{3}$/D', $currency) || !preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,8})?$/D', $rate) || self::rateFactor($rate) <= 0) { throw new \DomainException('Historical currency or exchange rate requires reconciliation.'); }
         return $rate;
+    }
+    private static function rateFactor(string $rate): int
+    {
+        $parts = explode('.', $rate);
+        return (int) $parts[0] * 100000000 + (int) str_pad($parts[1] ?? '', 8, '0');
     }
     private function toBase(int $original, string $rate): int
     {
-        $parts = explode('.', $rate); $factor = (int) $parts[0] * 100000000 + (int) str_pad($parts[1] ?? '', 8, '0');
+        $factor = self::rateFactor($rate);
         if ($factor <= 0 || $original > intdiv(PHP_INT_MAX - 50000000, $factor)) { throw new \DomainException('Exchange amount exceeds supported exact range.'); }
         $base = intdiv($original * $factor + 50000000, 100000000);
         if ($base <= 0 || $base > InvoiceCorrectionMoney::MAX_CENTS) { throw new \DomainException('Credit is below base precision or outside supported range.'); }
@@ -402,8 +412,7 @@ class InvoiceCorrectionService
             throw new \DomainException('Cannot increase a charge without verified currency and settlement.');
         }
         if (!$increase && $base > $state['position']['gross_cents'] - $state['position']['credits_cents']) { throw new \DomainException('Credit exceeds the original uncredited amount.'); }
-        $rateParts = explode('.', $this->rate($row));
-        $factor = (int) $rateParts[0] * 100000000 + (int) str_pad($rateParts[1] ?? '', 8, '0');
+        $factor = self::rateFactor($this->rate($row));
         $gross = $state['position']['gross_cents'];
         if ($gross > intdiv(PHP_INT_MAX - intdiv($factor, 2), 100000000)) { throw new \DomainException('Historical original amount is outside the exact supported range.'); }
         $grossOriginal = intdiv($gross * 100000000 + intdiv($factor, 2), $factor);
@@ -571,12 +580,10 @@ class InvoiceCorrectionService
     }
     public function getDocument(int $clinic, int $correction): array
     {
-        $row = $this->supportsSchema() ? ($this->rows('invoice_corrections', ['clinic_id' => $clinic, 'id' => $correction])[0] ?? null) : null;
-        if (!$row) { throw new \DomainException('Correction document not available.'); }
-        $this->invoice($clinic, (int) $row['finance_id']);
+        $row = $this->correction($clinic, $correction);
+        $state = $this->state($clinic, (int) $row['finance_id'], false);
         $lines = $this->rows('invoice_correction_lines', ['clinic_id' => $clinic, 'correction_id' => $correction]);
         $snapshot = json_decode($row['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
-        $state = $this->state($clinic, (int) $row['finance_id'], false);
         $applications = $this->rows('invoice_credit_applications', ['clinic_id' => $clinic, 'correction_id' => $correction]);
         $returns = $this->returnsByApplication($clinic, $applications);
         foreach ($applications as &$application) {
@@ -587,15 +594,106 @@ class InvoiceCorrectionService
             'invoice' => $snapshot['invoice'], 'position' => $state['position'], 'source_hash' => $this->hash($state),
             'applications' => $applications]);
     }
-    public function linkReplacement(int $clinic, int $source, int $target, int $actor): array
+    public function creditControls(int $clinicId, array $document, bool $write): array
+    {
+        $used = array_column($document['applications'], 'target_finance_id');
+        $references = $used ? array_column($this->db->table('finances')->select('id, transaction_id')
+            ->where(['clinic_id'=>$clinicId, 'patient_id'=>$document['position']['original']['patient_id'], 'transaction_type'=>'invoice'])
+            ->whereIn('id', $used)->get()->getResultArray(), 'transaction_id', 'id') : [];
+        $position = $document['position'];
+        $controls = compact('references');
+        if (!$write || $position['original']['payment_status'] === 'cancelled') return $controls;
+        try {
+            $available = self::availableCredit($document);
+            if (!$available) return $controls;
+            $options = $this->replacementOptions($clinicId, $position);
+            if (!empty($options['creditUnavailable'])) return $controls + $options;
+            $linked = $options['linkedTargets'];
+            $suggested = null;
+            if (count($linked) === 1 && self::canPriceInBookedUnit($position['original'], $options['unit'])) {
+                $due = InvoiceCorrectionMoney::nonNegative($linked[0]['balance_due']);
+                $suggested = InvoiceCorrectionMoney::decimal(min($due, $available));
+            }
+            return $controls + $options + [
+                'canApply' => true, 'suggestedAmount' => $suggested,
+                'creditLimit' => InvoiceCorrectionMoney::decimal($available).' '.$options['unit'],
+            ];
+        } catch (\DomainException) {
+            return $controls + ['creditUnavailable'=>true];
+        }
+    }
+
+    /** Respect both the tender and booked limits after each rounded application. */
+    private static function availableCredit(array $document): int
+    {
+        $correction = $document['correction'];
+        if ($correction['document_mode'] === 'operational_debit') return 0;
+        $remaining = InvoiceCorrectionMoney::nonNegative($correction['amount_base']);
+        $original = InvoiceCorrectionMoney::nonNegative($correction['amount_original']);
+        foreach ($document['applications'] as $use) {
+            if ($use['return_history']) continue;
+            $remaining -= InvoiceCorrectionMoney::nonNegative($use['amount_base']);
+            $original -= InvoiceCorrectionMoney::nonNegative($use['amount_original']);
+        }
+        $position = $document['position'];
+        return $original <= 0 ? 0 : max(0, min($remaining, $position['patient_credit_base_cents'], $position['refundable_base_cents']));
+    }
+
+    /** Only offer open invoices with verified booking evidence. Recheck under lock on submit. */
+    public function replacementOptions(int $clinic, array $position): array
+    {
+        $source = $position['original'];
+        if ((int)$source['clinic_id'] !== $clinic || $source['payment_status'] === 'cancelled') return [];
+        try {
+            $money = new FinanceBookedCurrency($this->db);
+            $unit = $money->reportingUnit($clinic);
+            if (!$unit || !$this->supportsSchema()) return ['creditUnavailable'=>true];
+            $rows = $this->db->table('finances f')
+                ->select('f.id, f.transaction_id, f.transaction_date, f.balance_due, f.created_at, l.source_finance_id')
+                ->join('invoice_replacement_links l', 'l.clinic_id=f.clinic_id AND l.target_finance_id=f.id', 'left')
+                ->where(['f.clinic_id'=>$clinic, 'f.patient_id'=>$source['patient_id'], 'f.transaction_type'=>'invoice',
+                    'f.currency'=>$source['currency'], 'f.exchange_rate'=>$this->rate($source)])
+                ->where('f.id !=', $source['id'])->where('f.payment_status !=', 'cancelled')
+                ->groupStart()->where('l.source_finance_id', null)->orWhere('l.source_finance_id', $source['id'])->groupEnd()
+                ->orderBy('f.transaction_date', 'DESC')->orderBy('f.id', 'DESC')->get()->getResultArray();
+            $valid = $money->compatibleActions($clinic, [$source, ...$rows], $unit);
+            if (empty($valid[$source['id']])) return ['creditUnavailable'=>true];
+            $eligible = [];
+            foreach ($rows as $row) {
+                if (!empty($valid[$row['id']]) && trim((string)$row['transaction_id']) !== '') {
+                    $eligible[] = $row;
+                } elseif ($row['source_finance_id'] !== null) {
+                    return ['creditUnavailable'=>true];
+                }
+            }
+            $options = ['unit'=>$unit, 'targets'=>[], 'linkedTargets'=>[]];
+            foreach ((new \App\Models\FinanceModel($this->db))->withInvoiceCorrectionBalances($eligible, $clinic) as $row) {
+                $due = InvoiceCorrectionMoney::nonNegative($row['balance_due']);
+                if ($due) $options[$row['source_finance_id'] ? 'linkedTargets' : 'targets'][] =
+                    $row + ['due_label'=>InvoiceCorrectionMoney::decimal($due).' '.$unit];
+            }
+            return $options;
+        } catch (\DomainException) {
+            return ['creditUnavailable'=>true];
+        }
+    }
+
+    public function linkReplacement(int $clinic, int $source, int $target, int $actor, bool $forCredit = false): array
     {
         $this->assertEnabled(); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create');
         if ($source === $target) { throw new \DomainException('A replacement must be a separate invoice.'); }
-        return $this->transaction(function () use ($clinic, $source, $target, $actor) {
+        return $this->transaction(function () use ($clinic, $source, $target, $actor, $forCredit) {
             $rows = $this->lockInvoices($clinic, [$source, $target]); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create'); $this->assertMatching($rows[$source], $rows[$target]);
             $existing = $this->rows('invoice_replacement_links', ['clinic_id' => $clinic, 'target_finance_id' => $target], true)[0] ?? null;
             if ($existing) { if ((int) $existing['source_finance_id'] !== $source) { throw new \DomainException('Replacement already belongs to another original invoice.'); } return $existing; }
             $this->assertMutableInvoice($rows[$source]); $this->assertMutableInvoice($rows[$target]);
+            if ($forCredit) {
+                $currency = new FinanceBookedCurrency($this->db);
+                $currency->requireCompatible($clinic, $target, $currency->requireCompatible($clinic, $source));
+                if ($this->position($clinic, $target, true)['remaining_base_cents'] <= 0) {
+                    throw new \DomainException('Replacement has no balance due.');
+                }
+            }
             $id = $this->insert('invoice_replacement_links', ['clinic_id' => $clinic, 'source_finance_id' => $source, 'target_finance_id' => $target, 'patient_id' => $rows[$source]['patient_id'], 'currency' => $rows[$source]['currency'], 'created_by' => $actor, 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
             $this->audit($clinic, $actor, 'invoice_replacement_linked', $source, ['replacement_link_id' => $id, 'target_finance_id' => $target]);
             return ['id' => $id, 'target_finance_id' => $target];
@@ -604,12 +702,12 @@ class InvoiceCorrectionService
     private function assertMatching(array $source, array $target): void
     {
         if ((int) $source['clinic_id'] !== (int) $target['clinic_id'] || (int) $source['patient_id'] !== (int) $target['patient_id'] || ($source['currency'] ?? '') !== ($target['currency'] ?? '')) { throw new \DomainException('Replacement must belong to the same clinic, patient and currency.'); }
-        if ($this->rate($source) !== $this->rate($target) && (float) $this->rate($source) !== (float) $this->rate($target)) { throw new \DomainException('Different historical exchange rates require a separately approved exchange workflow.'); }
+        if (self::rateFactor($this->rate($source)) !== self::rateFactor($this->rate($target))) { throw new \DomainException('Different historical exchange rates require a separately approved exchange workflow.'); }
     }
     public function allocate(int $clinic, int $correctionId, int $actor, array $input): array
     {
         $this->assertEnabled(); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create');
-        $correction = $this->getDocument($clinic, $correctionId);
+        $correction = $this->correction($clinic, $correctionId);
         if ($correction['document_mode'] === 'operational_debit') throw new \DomainException('A price increase provides no credit.');
         $source = (int) $correction['finance_id'];
         $target = filter_var($input['target_finance_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -624,8 +722,13 @@ class InvoiceCorrectionService
             $this->assertReminderIdle($clinic, [$source, $target]);
             $currency = new FinanceBookedCurrency($this->db);
             $currency->requireCompatible($clinic, $target, $currency->requireCompatible($clinic, $source));
-            $correction = $this->getDocument($clinic, $correctionId);
-            $sourceState = $this->state($clinic, $source, true); $targetPosition = $this->position($clinic, $target, true);
+            $sourceState = $this->state($clinic, $source, true);
+            $correction = array_column($sourceState['position']['corrections'], null, 'id')[$correctionId] ?? null;
+            if (!$correction || $correction['document_mode'] === 'operational_debit') {
+                throw new \DomainException('Credit document unavailable.');
+            }
+            json_decode($correction['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
+            $targetPosition = $this->position($clinic, $target, true);
             $this->assertSource($input, $this->hash($sourceState));
             $links = $this->rows('invoice_replacement_links', ['clinic_id' => $clinic, 'source_finance_id' => $source, 'target_finance_id' => $target], true);
             if (count($links) !== 1) { throw new \DomainException('Explicit replacement provenance is required before applying credit.'); }

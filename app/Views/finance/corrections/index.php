@@ -82,15 +82,12 @@
 <?php foreach ($corrections as $correction): ?><tr class="ic-record-row" data-href="<?= esc(site_url('finance/corrections/'.(int)$correction['id']),'attr') ?>"><td><bdi><?= esc($correction['document_number']) ?></bdi></td><td><bdi><?= esc($tr($correction['document_mode'] === 'operational_debit' ? 'increase' : 'reduction')) ?> <?= esc(ltrim($correction['amount_original'], '-')) ?> <?= esc($correction['currency']) ?></bdi></td><td><bdi><?= esc($correction['issued_at']) ?></bdi></td><td><a href="<?= esc(site_url('finance/corrections/' . (int) $correction['id']), 'attr') ?>"><?= esc($tr('view')) ?></a></td></tr><?php endforeach ?>
 </tbody></table></div>
 </section><?php endif ?>
-<?php if ($canWrite): ?>
-<details><summary><?= esc($tr('replacement')) ?></summary>
-<form class="ic-card" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/link-replacement'), 'attr') ?>">
-<?= csrf_field() ?><?= view('components/studio_context') ?><p class="ic-help"><?= esc($tr('replacementHelp')) ?></p>
-<p><a href="<?= esc(site_url('finance/create?patient_id=' . (int) ($invoice['patient_id'] ?? 0)), 'attr') ?>"><?= esc($tr('createReplacement')) ?></a></p>
-<label for="ic-replacement"><?= esc($tr('replacementId')) ?></label><input id="ic-replacement" type="text" inputmode="numeric" name="target_finance_id" pattern="[0-9]+" maxlength="18" required>
-<label class="ic-check"><input type="checkbox" name="confirm" value="1" required><span><?= esc($tr('linkConfirm')) ?></span></label>
-<button class="ic-button" type="submit"><?= esc($tr('linkAction')) ?></button>
-</form></details><?php endif ?>
+<?php if (!empty($creditUnavailable)): ?>
+<p class="ic-note ic-warning"><?= esc($tr('creditUnavailable')) ?></p>
+<?php elseif ($canWrite && isset($targets)): ?>
+<details id="ic-links"><summary><?= esc($tr('replacement')) ?></summary>
+<?php require __DIR__.'/link_replacement.php' ?>
+</details><?php endif ?>
 
 </div>
 <?= $this->endSection() ?>

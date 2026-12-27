@@ -212,6 +212,26 @@ abstract class PhaseBFixture extends CIUnitTestCase
         $serialized=is_array($value)?json_encode($value):(is_bool($value)?($value?'1':'0'):(string)$value);
         $this->db->table('settings')->insert(['clinic_id'=>$this->clinic,'setting_key'=>$key,'setting_value'=>$serialized,'setting_type'=>$type]);
     }
+    protected function assertArchivedDownload(array $file): void
+    {
+        $download = $this->withSession()->get('/file/download/'.$file['id']);
+        $download->assertStatus(200);
+        ob_start();
+        $download->response()->sendBody();
+        $bytes = ob_get_clean();
+        self::assertNotEmpty($bytes);
+        self::assertSame(file_get_contents(WRITEPATH.'uploads/'.$file['file_path']), $bytes);
+    }
+
+    protected function expireClinic(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            self::markTestSkipped('Requires subscription grace schema.');
+        }
+        $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)
+            ->update(['end_at'=>gmdate('Y-m-d H:i:s', time() - 86400), 'grace_days'=>0]);
+    }
+
     protected function login(string $locale='en'): void
     {
         ApiRuntimeContext::clear();

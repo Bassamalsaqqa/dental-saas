@@ -202,6 +202,28 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testExpiredClinicCanStillReadAndExportVisitChart(): void
+    {
+        $this->tooth(5, 'healthy', $this->id);
+        $this->expireClinic();
+        $base = "/odontogram/$this->patient";
+        $page = $this->withSession()->get("$base?examination_id=$this->id");
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertSee(lang('Examination.chart_view_only'));
+        $visit = ['examination_id'=>(string)$this->id];
+        $key = bin2hex(random_bytes(16));
+        $download = $this->submit("$base/download-pdf", $key, $visit);
+        $replay = $this->submit("$base/download-pdf", $key, $visit);
+        self::assertCount(1, $this->files());
+        $file = $this->files()[0];
+        $bytes = file_get_contents(WRITEPATH.'uploads/'.$file['file_path']);
+        $this->attachment($download, $file, $bytes);
+        $this->attachment($replay, $file, $bytes);
+        $this->assertArchivedDownload($file);
+        $this->missing(fn() => $this->submit('/odontogram/update-tooth', bin2hex(random_bytes(16)), $visit));
+    }
+
     public function testChartReplayRechecksVisitPermissionAndPlan(): void
     {
         $url = "/odontogram/$this->patient/download-pdf";
