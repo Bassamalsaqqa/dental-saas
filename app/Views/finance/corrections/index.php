@@ -7,6 +7,7 @@
 <div class="ic-wrap" dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
 <header class="ic-heading"><div><h1><?= esc($tr('title')) ?></h1></div><a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId),'attr') ?>"><?= esc($tr('back')) ?></a></header>
 <div class="ic-note ic-warning"><?= esc($tr('operationalNotice')) ?></div>
+<?php if (isset($transferDraft)): ?><div class="ic-note ic-error" role="alert"><?= esc($tr('rejected')) ?></div><?php endif ?>
 <?php if (session()->getFlashdata('correction_error')): ?><div class="ic-note ic-error" role="alert"><?= esc(session()->getFlashdata('correction_error')) ?></div><?php endif ?>
 <?php if (session()->getFlashdata('correction_success')): ?><div class="ic-note" role="status"><?= esc(session()->getFlashdata('correction_success')) ?></div><?php endif ?>
 <section class="ic-card ic-original" aria-labelledby="ic-original">
@@ -40,14 +41,19 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
     <?php endforeach ?>
 </section>
 <?php elseif (!empty($transferAmount)): ?>
-<details class="ic-card"><summary><?= esc($tr('move')) ?></summary>
+<details class="ic-card" <?= isset($transferDraft) ? 'open' : '' ?>><summary><?= esc($tr('move')) ?></summary>
 <form method="post" action="<?= esc(site_url('finance/'.$invoiceId.'/corrections/preview'), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?>
 <input type="hidden" name="idempotency_key" value="<?= bin2hex(random_bytes(24)) ?>">
 <input type="hidden" name="amount_original" value="<?= esc($transferAmount, 'attr') ?>">
-<input type="hidden" name="reason" value="<?= esc($tr('wrongPatient'), 'attr') ?>">
+<input type="hidden" name="transfer_intent" value="1">
 <label for="replacementPatient"><?= esc($tr('destination')) ?></label>
 <?= view('finance/partials/destination_patient', ['isDraftOp'=>false]) ?>
+<label for="ic-transfer-reason"><?= esc($tr('reason')) ?></label>
+<textarea id="ic-transfer-reason" name="reason" dir="auto" required maxlength="2000" aria-describedby="ic-transfer-help"
+    data-reason-choices="<?= esc(json_encode([$tr('wrongPatient')]), 'attr') ?>"
+    data-required-message="<?= esc($tr('reasonRequired'), 'attr') ?>"><?= esc($transferDraft['reason'] ?? $tr('wrongPatient')) ?></textarea>
+<p id="ic-transfer-help" class="ic-help"><?= esc($tr('transferReasonHelp')) ?></p>
 <button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button>
 </form></details>
 <?php endif ?>

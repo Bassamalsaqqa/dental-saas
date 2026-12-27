@@ -77,6 +77,8 @@ $focus = $draft['focus'] ?? null;
                 <div class="form-field">
                     <label for="note_addendum_reason"><?= esc($tr('addendum_reason')) ?></label>
                     <input id="note_addendum_reason" name="reason" maxlength="255" dir="auto" required
+                           data-reason-choices="<?= esc(json_encode([$tr('addendumCorrection'), $tr('addendumClarification')]), 'attr') ?>"
+                           data-required-message="<?= esc($tr('addendumReasonRequired'), 'attr') ?>"
                            <?php if ($focus === 'note_addendum_reason'): ?>autofocus aria-invalid="true" aria-describedby="addendum-feedback"<?php endif ?>
                            value="<?= esc($draft['reason'] ?? '', 'attr') ?>">
                 </div>

@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Libraries\FormRetry;
 use App\Services\InvoiceCorrectionService;
 use App\Services\PermissionService;
 use CodeIgniter\Exceptions\PageNotFoundException;
@@ -76,6 +77,13 @@ class InvoiceCorrections extends BaseController
             return redirect()->to(site_url("finance/corrections/$document"))
                 ->with('correction_error', lang('InvoiceCorrections.creditRetry'));
         }
+        // Keep transfer reasons out of the separate price correction form.
+        if ($this->request->getPost('destination_patient') !== null || $this->request->getPost('transfer_intent') === '1') {
+            $path = "finance/$invoiceId/corrections";
+            $reason = $this->request->getPost('reason');
+            $token = FormRetry::issue(session(), $path, ['reason'=>is_string($reason) ? mb_substr($reason, 0, 2000) : '']);
+            return redirect()->to(site_url("$path?transfer_retry=$token"));
+        }
         return redirect()->to(site_url('finance/' . $invoiceId . '/corrections'))
             ->withInput()->with('correction_error', lang($error instanceof \UnderflowException
                 ? 'InvoiceCorrections.discountTooLarge' : 'InvoiceCorrections.rejected'));
@@ -101,6 +109,7 @@ class InvoiceCorrections extends BaseController
             'sourceReview' => (new \App\Services\MoneyTrailService())->correctionReview($position['original']),
             'requestedCharge' => $this->request->getGet('charge'),
             'priceLines' => $write ? $this->displayPrices($clinicId, $invoiceId, $service->priceLines($position, $bookedUnit)) : [],
+            'transferDraft' => $write ? FormRetry::take(session(), "finance/$invoiceId/corrections", $this->request->getGet('transfer_retry'), false) : null,
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
             'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(
                 $position['original'], $this->permissions()->hasPermission($actor, 'treatments', 'view'),
@@ -121,6 +130,9 @@ class InvoiceCorrections extends BaseController
         [$clinicId, $actor] = $this->context(true);
         try {
             $payload = $this->payload(['destination_patient', 'price_line', 'amount_original', 'reason', 'idempotency_key']);
+            if ($this->request->getPost('transfer_intent') === '1' && $payload['destination_patient'] === '') {
+                throw new \InvalidArgumentException('Missing transfer destination.');
+            }
             if ($this->request->getPost('new_total') !== null) {
                 $payload += $this->payload(['new_total','reviewed_total']);
                 $payload['new_total'] = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($payload['new_total'])));

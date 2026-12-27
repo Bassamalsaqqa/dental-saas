@@ -2,6 +2,7 @@
 
 return [
     'move' => 'Move invoice to another patient',
+    'transferReasonHelp' => 'Edit the suggested reason or add a note if needed.',
     'wrongPatient' => 'Wrong patient',
     'from' => 'From',
     'destination' => 'New patient',

@@ -23,6 +23,7 @@ $hasApproval = !empty($payload['approval_id']);
 <section class="ic-card">
     <?php if (!empty($preview['transfer'])): ?>
     <h1><?= esc($tr('move')) ?></h1>
+    <p><?= esc($tr('reason')) ?> · <bdi><?= esc($payload['reason']) ?></bdi></p>
     <dl class="ic-grid">
         <div><dt><?= esc($tr('from')) ?></dt><dd><bdi><?= esc($preview['transfer']['from']) ?></bdi></dd></div>
         <div><dt><?= esc($tr('destination')) ?></dt><dd><bdi><?= esc($preview['transfer']['to']) ?></bdi></dd></div>

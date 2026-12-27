@@ -15,7 +15,7 @@ function helper($name) {}
 function asset_version($path) { return 'fixture'; }
 function base_url($path) { return '/' . $path; }
 function site_url($path) { return '/' . $path; }
-function view($name) { if ($name !== 'components/studio_context') throw new RuntimeException($name); return '<input type="hidden" name="rendered_context" value="fixture">'; }
+function view($name) { if ($name === 'finance/partials/destination_patient') return '<select name="destination_patient" required></select>'; if ($name !== 'components/studio_context') throw new RuntimeException($name); return '<input type="hidden" name="rendered_context" value="fixture">'; }
 function csrf_field() { return '<input type="hidden" name="csrf" value="fixture">'; }
 function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function lang($key)
@@ -44,7 +44,7 @@ final class CorrectionDocumentView
     public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
     public function section($name) {}
     public function endSection() {}
-    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true): string
+    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true, ?string $transferAmount = null, ?array $transferDraft = null): string
     {
         $invoice = ['id'=>23, 'patient_id'=>1, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
         $bookedUnit = 'ILS';
@@ -55,6 +55,15 @@ final class CorrectionDocumentView
         $idempotencyKey = 'correction-fixture-key';
         ob_start();
         require APPPATH . 'Views/finance/corrections/index.php';
+        return ob_get_clean();
+    }
+    public function transferPreview(string $reason): string
+    {
+        $preview = ['invoice'=>['id'=>23, 'currency'=>'ILS'], 'transfer'=>['from'=>'A', 'to'=>'B'],
+            'projected_position'=>['patient_credit_cents'=>0], 'source_hash'=>'reviewed'];
+        $payload = ['reason'=>$reason, 'amount_original'=>'100.00', 'destination_patient'=>'2', 'idempotency_key'=>'same-key'];
+        ob_start();
+        require APPPATH . 'Views/finance/corrections/preview.php';
         return ob_get_clean();
     }
     public function render(array $document, bool $canWrite): string
@@ -108,6 +117,17 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     check(!str_contains($unavailable, 'name="amount_original"') && str_contains($unavailable, esc($labels['reviewTarget'])), 'No fallback amount form');
     check(str_contains($unavailable, 'href="/finance/23/corrections">'.esc($labels['reviewInvoice']).'</a>')
         && !str_contains($unavailable, 'name="price_line"'), 'Explicit invoice review without a replacement target');
+    $move = $view->compose(true, transferAmount:'100.00');
+    check(str_contains($move, 'id="ic-transfer-reason" name="reason" dir="auto" required maxlength="2000"')
+        && str_contains($move, esc(json_encode([$labels['wrongPatient']])))
+        && str_contains($move, '>'.esc($labels['wrongPatient']).'</textarea>'), 'Editable transfer suggestion');
+    $reason = $labels['wrongPatient'].' <extra> & note';
+    $draft = $view->compose(true, transferAmount:'100.00', transferDraft:['reason'=>$reason]);
+    check(str_contains($draft, '<details class="ic-card" open>') && substr_count($draft, esc($reason)) === 1,
+        'Keep transfer draft out of price corrections');
+    $preview = $view->transferPreview($reason);
+    check(str_contains($preview, '<bdi>'.esc($reason).'</bdi>') && str_contains($preview, 'name="reason" value="'.esc($reason).'"')
+        && str_contains($preview, 'name="idempotency_key" value="same-key"'), 'Reviewed reason survives issue form');
     $compose = $view->compose(true);
     foreach (['name="new_total"', 'name="rendered_context"', 'name="reviewed_total" value="100.00"', esc($labels['editPrice'])] as $control) {
         check(str_contains($compose, $control), "Missing $control");

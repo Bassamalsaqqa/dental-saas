@@ -183,6 +183,11 @@ foreach (['history-view','clinical'] as $permissionMode) {
         'count(//form[@id="note-addendum"])='.($permissionMode === 'clinical' ? 1 : 0),
     ]);
 }
+$reason = lang('Examination.addendumClarification').' <detail>';
+clinicalHtml(view('examination/show', $state + ['addendumDraft'=>['reason'=>$reason,'body'=>'Original <body>']]), [
+    '//input[@id="note_addendum_reason" and @required and @maxlength="255" and @data-reason-choices and @data-required-message and @value="'.$reason.'"]',
+    '//textarea[@id="note_addendum_body" and @required and @minlength="3" and not(@data-reason-choices) and .="Original <body>"]',
+]);
 $fields = ['created_by','chief_complaint','history_of_present_illness','medical_history','dental_history',
     'health_update_medical_changes','health_update_medication_changes','health_update_allergies_reactions',
     'health_update_pregnancy','health_update_current_symptoms','health_update_details','clinical_findings',
