@@ -933,13 +933,32 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $query = "patient_id=$this->patient&appointment_id=$visit";
         $page = $this->withSession()->get("examination/create?$query");
         self::assertStringContainsString('name="after_save" value="treatment"', $page->getBody());
-        $response = $this->postWithCsrf('examination/store', [
-            'patient_id'=>$this->patient, 'appointment_id'=>$visit, 'source_schedule_revision'=>'0',
-            'source_provider_user_id'=>$form['treating_user_id'], 'examination_date'=>date('Y-m-d'),
+        $dom = new \DOMDocument();
+        @$dom->loadHTML($page->getBody());
+        $xpath = new \DOMXPath($dom);
+        $input = [
+            'patient_id'=>$this->patient, 'appointment_id'=>$visit, 'examination_date'=>date('Y-m-d'),
             'examination_type'=>'follow_up', 'chief_complaint'=>'Synthetic follow-up visit', 'after_save'=>'treatment',
-        ]);
+        ];
+        foreach (['source_provider_user_id'=>(string)$form['treating_user_id'], 'source_schedule_revision'=>'0'] as $key=>$expected) {
+            $controls = $xpath->query("//input[@name='$key']");
+            self::assertSame(1, $controls->length);
+            $input[$key] = $controls->item(0)->getAttribute('value');
+            self::assertSame($expected, $input[$key]);
+        }
+        foreach (['source_provider_user_id'=>'99999999', 'source_schedule_revision'=>'1'] as $key=>$stale) {
+            $missing = $input;
+            unset($missing[$key]);
+            foreach ([$missing, [$key=>$stale] + $input] as $invalid) {
+                $this->postWithCsrf('examination/store', $invalid)->assertRedirect();
+                self::assertSame(0, $this->db->table('examinations')->where(['clinic_id'=>$this->clinic,'appointment_id'=>$visit])->countAllResults());
+            }
+        }
+        $response = $this->postWithCsrf('examination/store', $input);
         $rows = $this->db->table('examinations')->where(['clinic_id'=>$this->clinic,'appointment_id'=>$visit])->get()->getResultArray();
         self::assertCount(1, $rows);
+        self::assertSame((int)$form['treating_user_id'], (int)$rows[0]['treating_user_id']);
+        self::assertSame('0', (string)$rows[0]['source_schedule_revision']);
         $response->assertRedirectTo(base_url("treatment/create?$query&examination_id=" . $rows[0]['id']));
     }
 

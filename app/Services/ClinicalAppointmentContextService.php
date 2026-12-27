@@ -35,6 +35,12 @@ class ClinicalAppointmentContextService
             throw new DomainException('Appointment context does not match the active clinic and patient.');
         }
 
+        if (!isset($appointment['schedule_revision'])) {
+            if (config('ClinicOperations')->linkedScheduleAmendments) {
+                throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
+            $appointment['schedule_revision'] = 0;
+        }
         return $appointment;
     }
 
@@ -43,13 +49,21 @@ class ClinicalAppointmentContextService
     {
         $revision = null;
         if ($visit) {
-            $locked = $this->db->query('SELECT * FROM appointments
+            $result = $this->db->query('SELECT * FROM appointments
                 WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
-                [$clinicId, $patientId, $visit['id']])->getRowArray();
+                [$clinicId, $patientId, $visit['id']]);
+            $locked = $result ? $result->getRowArray() : null;
             if (!$locked || AppointmentEffectiveSchedule::needsChair($locked)) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
-            $head = $this->db->query('SELECT revision, provider_user_id FROM appointment_schedule_amendments
-                WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
-                [$clinicId, $visit['id']])->getRowArray();
+            $head = null;
+            if ((new AppointmentEffectiveSchedule($this->db))->ready()) {
+                $result = $this->db->query('SELECT revision, provider_user_id FROM appointment_schedule_amendments
+                    WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
+                    [$clinicId, $visit['id']]);
+                if (!$result) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+                $head = $result->getRowArray();
+            } elseif (config('ClinicOperations')->linkedScheduleAmendments) {
+                throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
             $revision = (int) ($head['revision'] ?? 0);
             if (!is_scalar($input['source_schedule_revision'] ?? null) || (string) $input['source_schedule_revision'] !== (string) $revision
                 || !is_scalar($input['source_provider_user_id'] ?? null)
