@@ -106,6 +106,7 @@ namespace {
     }
 
     final class Workflow extends App\Controllers\Inventory {
+        protected function clinicToday(int $clinicId): string { if ($clinicId !== 7) throw new Error("Clinic scope"); return "2026-12-20"; }
         protected $validator;
         public array $flash = [], $input = [], $saved = ['Existing'], $line = [];
         public string $url = '', $name = '';

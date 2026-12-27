@@ -786,7 +786,7 @@ class Inventory extends BaseController
         return $this->view('inventory/low_stock', $data);
     }
 
-    private function clinicToday(int $clinicId): string
+    protected function clinicToday(int $clinicId): string
     {
         return (new \App\Services\ClinicSchedulingSettings($this->db))->today($clinicId);
     }
