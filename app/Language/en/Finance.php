@@ -777,6 +777,7 @@ return [
     'profitCostGap' => 'Profit unavailable. The clinic has no confirmed total for materials used, staff costs and overhead for this period.',
     'invoiceIncreases' => 'Price increase',
     'invoicePrice' => 'Invoice price',
+    'sourceReviewRequired' => 'Review this charge before collecting payment. The account balance has not changed.',
     'clinicalChargeLine' => 'Clinical charge line',
     'originalTreatmentPrices' => 'Original treatment prices',
     'clinicalWorkBilled' => 'Clinical Work Billed',

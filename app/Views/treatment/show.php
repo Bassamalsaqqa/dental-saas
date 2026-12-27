@@ -43,9 +43,9 @@ if ($procedureStatus !== '' && $procedureStatusLabel === 'Treatment.procedure_st
     $procedureStatusLabel = ucfirst(str_replace('_', ' ', $procedureStatus));
 }
 
-$careMode = $careMode ?? 'review';
+$careMode = empty($enteredInError) ? ($careMode ?? 'review') : 'review';
 $canEdit = $v4Can('treatments', 'edit') && $careMode !== 'review';
-$canDelete = !empty($removable) && $v4Can('treatments', 'delete');
+$canDelete = empty($enteredInError) && !empty($removable) && $v4Can('treatments', 'delete');
 $canComplete = $statusRaw === 'active' && $canEdit && $careMode === 'edit';
 $editLabel = $careMode === 'supplement' ? lang('ClinicalReview.supplement') : $tr('edit_treatment');
 $tooth = trim((string) ($treatment['tooth_number'] ?? ''));
@@ -171,7 +171,7 @@ $timeline = [
                 <?php endif ?>
                 <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($editLabel) ?></a>
             <?php endif ?>
-            <?php if ($v4Can('treatments', 'view')): ?>
+            <?php if (empty($enteredInError) && $v4Can('treatments', 'view')): ?>
                 <?= view('components/clinical_print', ['printPath' => $treatmentReturnTarget]) ?>
             <?php endif ?>
             <?php if ($canDelete): ?>
@@ -179,6 +179,9 @@ $timeline = [
             <?php endif ?>
         </nav>
     </header>
+    <?php if (!empty($enteredInError)): ?>
+        <p class="form-notice form-notice--error" role="status"><?= esc(lang('ClinicalReview.wrongVisitTreatment')) ?></p>
+    <?php endif ?>
     <?php if (session('error')): ?>
         <p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p>
     <?php endif ?>

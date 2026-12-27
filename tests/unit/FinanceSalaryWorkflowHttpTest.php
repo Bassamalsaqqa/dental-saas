@@ -47,7 +47,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $path = WRITEPATH . 'uploads/clinic_' . $this->clinic . '/' . basename($file['file_name']);
                 if (is_file($path)) unlink($path);
             }
-            foreach (['treatment_earning_terms','file_attachments','invoice_credit_application_reversals','invoice_credit_applications',
+            foreach (['examination_note_addenda','examination_note_signatures','treatment_earning_terms','file_attachments','invoice_credit_application_reversals','invoice_credit_applications',
                 'invoice_replacement_links','invoice_correction_lines','finance_employee_payees','clinic_doctor_employees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_batches','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
             }
@@ -2382,6 +2382,94 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 }
             }
         }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testCashierSeesOnlyFinancialWarningOnMixedPartialInvoice(string $locale): void
+    {
+        $db = $this->db;
+        $scope = ['clinic_id'=>$this->clinic,'patient_id'=>$this->patient];
+        $insert = static function (string $table, array $fields) use ($db): int {
+            self::assertTrue($db->table($table)->insert($fields));
+            return (int)$db->insertID();
+        };
+        $exam = $insert('examinations',$scope + [
+            'examination_id'=>$this->prefix,'examination_date'=>'2026-01-01','examination_type'=>'initial',
+            'chief_complaint'=>'Private finding 73','status'=>'completed','created_by'=>$this->actor,
+        ]);
+        $treatment = $insert('treatments',$scope + [
+            'examination_id'=>$exam,'treatment_id'=>$this->prefix,'treatment_type'=>'filling',
+            'treatment_name'=>'Private treatment 73','status'=>'completed','created_by'=>$this->actor,
+        ]);
+        $invoice = $insert('finances',$scope + [
+            'transaction_id'=>$this->prefix,'transaction_type'=>'invoice','transaction_date'=>'2026-01-01',
+            'payment_status'=>'partial','service_type'=>'treatment','amount'=>55,'amount_original'=>55,
+            'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash','total_amount'=>55,'amount_paid'=>20,'balance_due'=>35,
+        ]);
+        $insert('finance_payments',[
+            'clinic_id'=>$this->clinic,'finance_id'=>$invoice,'type'=>'payment','amount'=>20,'amount_original'=>20,
+            'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash','payment_date'=>'2026-01-01','created_by'=>$this->actor,
+        ]);
+        $line = $scope + ['finance_id'=>$invoice,'charge_date'=>'2026-01-01','currency'=>'ILS','status'=>'invoiced'];
+        $valid = $insert('clinical_charge_lines',$line + [
+            'procedure_name'=>'Unaffected service','net_production_amount'=>15,
+        ]);
+        $affected = $insert('clinical_charge_lines',$line + [
+            'treatment_id'=>$treatment,'procedure_name'=>'Private procedure 73','tooth_numbers'=>'21,22',
+            'net_production_amount'=>40,
+        ]);
+        $actor = $this->visitStaff('Cashier',['finance'=>['view']]);
+        $read = function () use ($db,$invoice,$actor,$locale): string {
+            $this->login($locale);
+            session()->set(['user_id'=>$actor,'identity'=>$db->table('users')->where('id',$actor)->get()->getRow('email')]);
+            $page = $this->withSession(session()->get())->get("/finance/$invoice");
+            $page->assertOK();
+            return html_entity_decode($page->getBody());
+        };
+        $before = $read();
+        $warning = lang('Finance.sourceReviewRequired');
+        self::assertNotEmpty($warning);
+        self::assertNotSame('Finance.sourceReviewRequired',$warning);
+        self::assertStringNotContainsString($warning,$before);
+        $this->login($locale);
+        $this->markVisitAndCheckOriginals($exam,$this->actor);
+        $html = $read();
+        self::assertStringContainsString($warning,strip_tags($html));
+        self::assertStringContainsString('href="#payment-history"', $html);
+        self::assertStringContainsString('Unaffected service', $html);
+        foreach (['15.00','40.00','35.00','20.00'] as $amount) self::assertStringContainsString($amount,strip_tags($html));
+        foreach (['Private finding 73','Private treatment 73','Private procedure 73','21,22',
+            "href=\"".site_url("examination/$exam"),"href=\"".site_url("treatment/$treatment"),
+            \App\Services\ExaminationError::REASON,\App\Services\ExaminationError::BODY] as $private) {
+            self::assertStringNotContainsString($private,$html);
+        }
+        $lines = (new \App\Services\MoneyTrailService($db))->invoiceLines($this->clinic,$invoice);
+        self::assertCount(2,$lines);
+        $flags = array_column($lines,'entered_in_error','id');
+        self::assertCount(2,$flags);
+        self::assertSame(0,(int)$flags[$valid]);
+        self::assertSame(1,(int)$flags[$affected]);
+    }
+
+    private function markVisitAndCheckOriginals(int $id, int $signer): void
+    {
+        $db = $this->db;
+        $exam = $db->table('examinations')->where(['clinic_id'=>$this->clinic,'id'=>$id])->get()->getRowArray();
+        $notes = new \App\Services\ExaminationNoteGovernanceService($db);
+        $signed = $notes->sign($this->clinic,$id,$signer,'Signer',$notes::revision($exam));
+        $review = \App\Services\ExaminationError::review($db,$this->clinic,$id,$signed['signature']['content_hash']);
+        self::assertSame(1,$review['documents']);
+        $snapshot = fn() => array_map(fn($table) => $db->table($table)->where('clinic_id',$this->clinic)
+            ->orderBy('id')->get()->getResultArray(), [
+                'examinations','examination_note_signatures','treatments','clinical_procedures','appointments',
+                'clinical_charge_lines','finances','finance_payments','inventory','inventory_usage',
+                'inventory_stock_movements','provider_payouts','provider_payout_payments',
+            ]);
+        $before = $snapshot();
+        $after = $notes->markEnteredInError($this->clinic,$id,$signer,'Signer',$review['revision']);
+        self::assertTrue(\App\Services\ExaminationError::marked($after['addenda']));
+        self::assertSame($before,$snapshot());
     }
 
     public function testInvoiceEvidenceInBothLanguagesAndPrint(): void
@@ -8193,6 +8281,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $loginAs($cashier);
         }
         if ($handoff) {
+            // The paid handoff already has real stock movements, a receipt and settled provider compensation.
+            $loginAs($treatmentAuthor);
+            $examId = $treatmentInput['examination_id'];
+            self::assertTrue($db->table('examinations')->where(['clinic_id'=>$clinic,'id'=>$examId])
+                ->update(['status'=>'completed']));
+            $this->markVisitAndCheckOriginals($examId,$treatmentAuthor);
             // The original operator cases cover corrections and payroll for a doctor without a login.
             return;
         }

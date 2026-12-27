@@ -5,6 +5,7 @@ return [
     'confirmError' => 'I checked the file number. This examination belongs to someone else.',
     'markError' => 'Mark as entered in error',
     'errorStatus' => 'Entered in error',
+    'wrongVisitTreatment' => 'The linked visit was filed under the wrong patient. Keep this treatment for history only.',
     'enteredError' => 'Entered in error on the wrong file. Keep for history only. Do not use for care.',
     'freshExam' => 'Start a blank examination for another patient',
     'reviewBilling' => 'Review billing',

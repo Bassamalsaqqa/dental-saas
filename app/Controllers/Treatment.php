@@ -692,7 +692,10 @@ class Treatment extends BaseController
         $returnTo = $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0),
             $this->request->getPost('return_to'), null) ?? $detail;
         try {
-            $this->treatmentProcedureService->acceptForTreatment($clinicId, (int) $id, $actorId);
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $actorId, $treatment) {
+                $this->lockTreatment($clinicId, (int)$id, $treatment, $treatment['patient_id']);
+                $this->treatmentProcedureService->acceptForTreatment($clinicId, (int)$id, $actorId);
+            });
             $this->activityLogger->logTreatmentActivity('accept', (int) $id, 'Treatment work accepted for scheduling');
             return $this->redirectAfterWorkflow($returnTo, readPostedReturnTo: false)
                 ->with('success', lang('Treatment.accepted_for_scheduling'));
@@ -749,6 +752,9 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        if (\App\Services\ExaminationError::blocked($this->db, (int)$clinicId, (int)($treatment['examination_id'] ?? 0), false)) {
+            return $this->clinicalCommandFailure('treatment/'.(int)$id);
+        }
         if ($this->request->getGet('lookup') === 'stock') {
             return $this->stockOptions((int) $clinicId);
         }
@@ -973,6 +979,9 @@ class Treatment extends BaseController
         
         if (!$treatment) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
+        }
+        if (\App\Services\ExaminationError::blocked($this->db, (int)$clinicId, (int)($treatment['examination_id'] ?? 0), false)) {
+            return $this->clinicalCommandFailure('treatment/'.(int)$id);
         }
         ClinicalFormRetry::checkPatient($treatment, $this->request->getPost());
         $revision = $this->reviewedRecordRevision();
@@ -1199,7 +1208,8 @@ class Treatment extends BaseController
             $treatment['examination_id'], (int) $treatment['patient_id']
         );
         $lockedTreatment = ClinicalWriteTransaction::lockTreatmentForReview($this->db, $clinicId, $id);
-        if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
+        if (!$lockedTreatment || \App\Services\ExaminationError::blocked($this->db, $clinicId, (int)($lockedTreatment['examination_id'] ?? 0))
+            || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
             || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
             || (int) $lockedTreatment['treating_user_id'] !== (int) $treatment['treating_user_id']
             || $lockedTreatment['status'] !== $treatment['status']
@@ -1338,6 +1348,9 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        if (\App\Services\ExaminationError::blocked($this->db, (int)$clinicId, (int)($treatment['examination_id'] ?? 0), false)) {
+            return $this->response->noCache()->setStatusCode(409)->setBody(esc(lang('ClinicalReview.wrongVisitTreatment')));
+        }
         $html = view('treatment/print', ['treatment' => $treatment, 'clinic' => settings()->getClinicInfo()]);
         return $this->recordPrint($html, sprintf('treatment_%06d.html', $id), (int) $clinicId,
             'treatment', (int) $id, 'treatment_print', "treatment/$id/print", $treatment);

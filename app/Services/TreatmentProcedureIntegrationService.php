@@ -269,6 +269,10 @@ final class TreatmentProcedureIntegrationService
         if (!$procedure || (string) ($procedure['status'] ?? '') !== 'accepted') {
             throw new DomainException('Accepted treatment work was not found for this patient.');
         }
+        if (ExaminationError::blocked($this->db, $clinicId, (int)($procedure['examination_id'] ?? 0))
+            || (!empty($procedure['treatment_id']) && ExaminationError::treatmentBlocked($this->db, $clinicId, (int)$procedure['treatment_id'], true))) {
+            throw new DomainException(lang('Studio.recordNeedsReview'));
+        }
         if (!empty($procedure['scheduled_appointment_id'])) {
             throw new DomainException('This treatment work already has a scheduled appointment.');
         }

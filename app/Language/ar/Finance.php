@@ -777,6 +777,7 @@ return [
     'profitCostGap' => 'الربح غير متاح. لا يوجد إجمالي مؤكد لتكاليف المواد المستهلكة والموظفين والمصاريف العامة لهذه الفترة.',
     'invoiceIncreases' => 'زيادة السعر',
     'invoicePrice' => 'سعر الفاتورة',
+    'sourceReviewRequired' => 'راجع هذه الرسوم قبل تحصيل الدفعة. رصيد الحساب لم يتغيّر.',
     'clinicalChargeLine' => 'مطالبة سريرية',
     'originalTreatmentPrices' => 'أسعار العلاجات الأصلية',
     'clinicalWorkBilled' => 'العمل السريري المفوتر',

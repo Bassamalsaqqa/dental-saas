@@ -447,6 +447,12 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a>
     </div>
 </header>
+<?php if ($isInvoice && !empty($sourceReviewRequired)): ?>
+    <div class="form-notice form-notice--error" role="status">
+        <?= esc(lang('Finance.sourceReviewRequired')) ?>
+        <a class="button secondary" href="#payment-history"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
+    </div>
+<?php endif ?>
 <?php if (!empty($receiptDraft['back']) && !$canRecordPayment): ?>
     <a class="button secondary" href="<?= esc($receiptDraft['back'],'attr') ?>"><?= esc(lang('ReceiptHandoff.back')) ?></a>
 <?php endif ?>
@@ -650,7 +656,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                             ?>
                                             <tr >
                                                 <td>
-                                                    <?php $procedure = ($line['procedure_name'] ?? '') ?: lang('Finance.clinicalChargeLine'); ?>
+                                                    <?php $procedure = !empty($line['entered_in_error']) ? lang('Finance.sourceReviewRequired')
+                                                        : (($line['procedure_name'] ?? '') ?: lang('Finance.clinicalChargeLine')); ?>
                                                     <?php if ($treatmentId && $showTreatments): ?>
                                                         <a href="<?= esc(workflow_context_url('treatment/'.$treatmentId, $return_to ?? null), 'attr') ?>"><?= esc($procedure) ?></a>
                                                     <?php else: ?><?= esc($procedure) ?><?php endif ?>

@@ -29,6 +29,7 @@ namespace App\Services {
         }
     }
     class ExaminationError {
+        public const REASON = "DENTA:entered-in-error:v1";
         public static function blocked($db, int $clinic, int $exam, bool $lock = true): bool {
             if (!$exam) return false;
             if ($clinic !== 1 || !isset($GLOBALS['exams'][$exam])) throw new \Exception('Unscoped examination');

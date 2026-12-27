@@ -10,7 +10,9 @@ final class FinanceDocumentSummary
         $work = [];
         $items = '';
         foreach ($lines as $line) {
-            $work[] = ($line['procedure_name'] ?? lang('Finance.clinicalChargeLine')) . ' - '
+            $label = !empty($line['entered_in_error']) ? lang('Finance.sourceReviewRequired')
+                : ($line['procedure_name'] ?? lang('Finance.clinicalChargeLine'));
+            $work[] = $label . ' - '
                 . \App\Services\ProviderCurrencySummary::native($line['invoice_price'] ?? $line['net_production_amount'] ?? null, $line['currency'] ?? null);
         }
         $notes = str_replace("\r\n", "\n", trim((string)($finance['service_details'] ?? '')));

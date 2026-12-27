@@ -57,6 +57,11 @@ trait ClinicalPrint
             }
         }
 
+        // Optional archive failure and session replay must never bypass a concurrent correction.
+        if (\App\Services\ExaminationError::outputBlocked(db_connect(), $clinicId, $entity, $id, $purpose, $fileName)) {
+            return $response->setStatusCode(409)->setBody('');
+        }
+
         // Keep the archive passive. Only the live print tab opens the native dialog.
         return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $live));
     }

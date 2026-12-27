@@ -146,6 +146,9 @@ class Odontogram extends BaseController
             }
         }
         try {
+            if ($exam && \App\Services\ExaminationError::blocked($this->examinationModel->db, $clinic, (int)$visit, false)) {
+                throw new \DomainException();
+            }
             $rows = $exam
                 ? $this->odontogramModel->getEffectiveOdontogramForExamination((int) $patientId, (int) $visit)
                 : $this->odontogramModel->getOdontogramByPatient($patientId);

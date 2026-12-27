@@ -2324,6 +2324,7 @@ class Finance extends BaseController
             $payments = (new \App\Services\MoneyTrailService($this->db))->documentPayments((int)$clinicId, (int)$finance['id']);
         }
         $billedClinicalChargeLines = $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']);
+        $sourceReviewRequired = $this->reviewInvoiceSource($finance, $examination, $billedClinicalChargeLines);
         $billedTreatmentIds = [];
         foreach ($billedClinicalChargeLines as $line) {
             $treatmentId = (int) ($line['treatment_id'] ?? 0);
@@ -2472,6 +2473,7 @@ class Finance extends BaseController
                 ? \App\Libraries\SettlementReview::history($this->settlementRequests(), (int) $clinicId,
                     $this->resolveActorUserId(), (int) $id, $payments, null, $reviewPayments)
                 : [],
+            'sourceReviewRequired' => $sourceReviewRequired,
             'billed_clinical_charge_lines' => $billedClinicalChargeLines,
             'billed_inventory_usage_rows' => $billedInventoryUsageRows,
             'canEditTeamFinance' => $canEditTeamFinance,
@@ -4794,6 +4796,18 @@ class Finance extends BaseController
             ->update($updateData);
     }
 
+    /** Legacy free text can contain copied chart labels. Redact the display copy only. */
+    private function reviewInvoiceSource(array &$finance, ?array &$examination, array $lines): bool
+    {
+        if ($finance['transaction_type'] !== 'invoice' || (!array_filter(array_column($lines, 'entered_in_error'))
+            && !\App\Services\ExaminationError::blocked($this->db, (int)$finance['clinic_id'], (int)($finance['examination_id'] ?? 0), false))) {
+            return false;
+        }
+        $examination = null;
+        $finance['description'] = $finance['notes'] = $finance['service_details'] = '';
+        return true;
+    }
+
     public function generateInvoice($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -4827,10 +4841,12 @@ class Finance extends BaseController
                     ->withBalances([$finance + ['booked_currency' => $bookedUnit]], (int) $clinicId)[0];
             }
         }
+        $billedClinicalChargeLines = $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']);
+        $this->reviewInvoiceSource($finance, $examination, $billedClinicalChargeLines);
         $data = [
             'receipt_links' => $receiptLinks,
             'standalone_receipt' => $standaloneReceipt,
-            'billed_clinical_charge_lines' => $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']),
+            'billed_clinical_charge_lines' => $billedClinicalChargeLines,
             'finance' => $finance,
             'patient' => $patient,
             'examination' => $examination,

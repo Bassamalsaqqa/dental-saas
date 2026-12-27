@@ -2,6 +2,7 @@
 // Reuse the synthetic session, model doubles and transaction boundary. No framework or database.
 if (PHP_SAPI !== 'cli') exit(2);
 require __DIR__.'/TreatmentRecovery.php';
+require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
 require APPPATH.'Controllers/Prescription.php';
 require APPPATH.'Controllers/Examination.php';
 require APPPATH.'Services/PrescriptionMedicines.php';

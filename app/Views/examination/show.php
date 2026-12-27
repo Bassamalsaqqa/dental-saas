@@ -56,7 +56,7 @@ $missing = [];
         </div>
         <nav class="clinical-actions">
             <a class="button secondary" href="<?= esc(workflow_back('examinations', $return_to ?? null), 'attr') ?>"><?= esc($tr('back')) ?></a>
-            <?php if ($canViewFile): ?>
+            <?php if (!$enteredInError && $canViewFile): ?>
                 <a class="button primary" href="<?= $recordLink('odontogram/' . $patientId . '?examination_id=' . $examId) ?>"><?= $studioIcon('tooth') ?><?= esc($tr('open_visit_chart')) ?></a>
             <?php endif ?>
             <?php if ($clinicalNoteSigned && $clinicalNoteAddenda): ?>
@@ -198,7 +198,7 @@ $missing = [];
                         <?php if ($v4Can('finance', 'create') && $invoiceableChargeLineIds && $quote): ?>
                             <a class="button secondary" href="<?= $recordLink('finance/create?' . http_build_query(['patient_id' => $patientId, 'transaction_type' => 'invoice', 'clinical_charge_line_ids' => $invoiceableChargeLineIds])) ?>"><?= esc($tr('create_invoice_from_work')) ?> · <bdi><?= esc($invoiceableChargeTotal) ?></bdi></a>
                         <?php endif ?>
-                        <?php if ($v4Can('appointments', 'create')): ?>
+                        <?php if (!$enteredInError && $v4Can('appointments', 'create')): ?>
                             <a class="button secondary" href="<?= $recordLink('appointment/create?' . http_build_query(['patient_id' => $patientId, 'appointment_type' => 'follow_up', 'examination_id' => $examId])) ?>"><?= esc(lang('ClinicalReview.followUp')) ?></a>
                         <?php endif ?>
                     </nav>

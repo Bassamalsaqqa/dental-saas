@@ -48,6 +48,29 @@ final class ExaminationError
             . ' AS blocked')->getRow('blocked');
     }
 
+    public static function treatmentBlocked(BaseConnection $db, int $clinic, int $id, bool $lock): bool
+    {
+        $query = $db->table('treatments')->select('examination_id')->where(['clinic_id'=>$clinic, 'id'=>$id]);
+        $row = $db->query($query->getCompiledSelect() . ($lock ? ' FOR UPDATE' : ''))->getRowArray();
+        return !$row || self::blocked($db, $clinic, (int)$row['examination_id'], $lock);
+    }
+
+    /** Visit charts are patient attachments. The generated name retains the visit scope. */
+    public static function outputBlocked(BaseConnection $db, int $clinic, string $entity, int $id,
+        string $purpose, string $name, bool $lock = false): bool
+    {
+        $purpose = strtolower(trim($purpose));
+        if ($entity === 'examination' && $purpose === 'exam_print') {
+            return self::blocked($db, $clinic, $id, $lock);
+        }
+        if ($entity === 'treatment' && $purpose === 'treatment_print') {
+            return self::treatmentBlocked($db, $clinic, $id, $lock);
+        }
+        return $entity === 'patient' && str_starts_with($purpose, 'odontogram_')
+            && preg_match('/_visit_([1-9][0-9]*)\.html$/D', $name, $match)
+            && self::blocked($db, $clinic, (int)$match[1], $lock);
+    }
+
     /** Add the historical source alternative inside an already scoped charge group (alias c). */
     public static function orExamSource(\CodeIgniter\Database\BaseBuilder $charges, array $examIds): void
     {

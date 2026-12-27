@@ -269,6 +269,7 @@ class MoneyTrailService
             is_array($value) ? $builder->whereIn($field, $value) : $builder->where($field, $value);
         }
 
+        $builder->select(ExaminationError::chargePredicate($this->db, 'ccl') . ' AS entered_in_error', false);
         if ($invoice) {
             $rows = $builder->select('u.first_name AS provider_first_name, u.last_name AS provider_last_name')
                 ->join('users u', 'u.id = ccl.provider_user_id AND EXISTS (
@@ -277,14 +278,13 @@ class MoneyTrailService
                 ->orderBy('ccl.service_date')->orderBy('ccl.id')->get()->getResultArray();
             // Retain billed values even when old patient references disagree. Never expose another chart.
             foreach ($rows as $key=>$row) {
-                if (!$row['matched_invoice']) {
-                    $rows[$key] = array_intersect_key($row, array_flip(['id','finance_id','net_production_amount','invoice_price','currency','service_date']));
+                if (!$row['matched_invoice'] || !empty($row['entered_in_error'])) {
+                    $rows[$key] = array_intersect_key($row, array_flip(['id','finance_id','net_production_amount','invoice_price','currency','service_date','entered_in_error']));
                 }
             }
             return $rows;
         }
 
-        $builder->select(ExaminationError::chargePredicate($this->db, 'ccl') . ' AS entered_in_error', false);
         $builder->select(\App\Models\ClinicalChargeLineModel::conflictProjection($this->db) . ' AS charge_conflict', false);
         return $builder
             ->orderBy('ccl.charge_date', 'DESC')
