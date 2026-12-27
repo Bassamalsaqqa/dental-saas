@@ -249,7 +249,7 @@ if ($clinicOwes !== null) {
         <?php endif; ?>
         <dl class="analysis-aging">
             <?php foreach ($buckets as $key => $label): ?>
-                <div><dt><a class="analysis-detail" href="<?= esc($detailUrl($key), 'attr') ?>"><?= esc(lang('Finance.' . $label)) ?></a></dt><dd><bdi><?= esc($money($aging[$key] ?? null)) ?></bdi></dd></div>
+                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi><?= esc($money($aging[$key] ?? null)) ?></bdi></dd></div>
             <?php endforeach; ?>
         </dl>
         <table data-stack-records class="studio-grid analysis-aging-table" data-grid-widths="21,23,16,12,14,14">

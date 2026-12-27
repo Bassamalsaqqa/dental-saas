@@ -77,6 +77,16 @@ namespace {
         foreach (['Finance','Studio'] as $group) $labels[$group] = require APPPATH . "Language/$locale/$group.php";
         foreach (['billed','gross_collections'] as $detail) {
             $html = $report->render($detail,true);
+            preg_match_all('/href="([^"]+)"/', $html, $links);
+            $seen = [];
+            foreach ($links[1] as $url) {
+                parse_str(parse_url($url, PHP_URL_QUERY) ?? '', $params);
+                if (empty($params['detail'])) continue;
+                $key = $params['detail'];
+                check($key === 'billed' || isset(Cash::DETAILS[$key]), 'Unsupported detail ' . $key);
+                $seen[] = $key;
+            }
+            check(!array_diff(['billed', ...array_keys(Cash::DETAILS)], $seen), 'Missing report detail');
             foreach (['2024-02-15&end_date=2024-02-29','2024-03-01&end_date=2024-03-10'] as $range) {
                 check(str_contains($html,$range.'&detail=gross_collections#analysis-events'), 'month range');
             }
