@@ -105,6 +105,14 @@ final class FinanceCreateRetry
         if (!$drawer && is_string($key) && preg_match('/^[A-Za-z0-9_-]{24,128}$/D', $key)) {
             $draft['checkout_request_key'] = $key;
             $draft += FormRetry::fields($request, ['initial_payment_amount', 'initial_receipt']);
+            $rows = $post['initial_credit']['rows'] ?? null;
+            if ($type === 'invoice' && is_array($rows) && count($rows) <= \App\Services\ReceiptAllocation::MAX_LEG_COUNT) {
+                foreach ($rows as $id=>$row) {
+                    if (is_int($id) && $id > 0 && is_string($row['amount'] ?? null) && strlen($row['amount']) <= 18) {
+                        $draft['credit_amounts'][$id] = $row['amount'];
+                    }
+                }
+            }
         }
 
         // A half-mounted provider editor must recover the original rows, never the partial POST.

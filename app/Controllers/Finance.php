@@ -1046,6 +1046,7 @@ class Finance extends BaseController
             'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
             'receipt_day' => $receiptDay,
             'commission_review' => (new \App\Services\ProviderEarnings($this->db))->enabled(),
+            'can_checkout_credit' => $this->canCheckoutCredit(),
             'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'daily_receipts' => $receipts,
             // Studio handles current-page CSV and print in studio-money.js.
@@ -1115,6 +1116,7 @@ class Finance extends BaseController
 
         $data = $choices + [
             'commission_review' => (new \App\Services\ProviderEarnings($this->db))->enabled(),
+            'can_checkout_credit' => $this->canCheckoutCredit(),
             'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'teamEarnings' => $this->teamEarningsAllowed(),
             'incomeRoute' => $income,
@@ -1641,6 +1643,33 @@ class Finance extends BaseController
         return redirect()->to($return, 303)->with('success', lang('Finance.employeeSaved'));
     }
 
+    private function canCheckoutCredit(): bool
+    {
+        return config('FinanceCheckout')->enabled && \App\Services\ReceiptAllocation::correctionsAvailable($this->db)
+            && $this->db->tableExists('finance_checkout_requests') && $this->db->tableExists('finance_settlement_requests')
+            && $this->clinicWorkAllowed() && $this->hasActorPermission('finance', 'view')
+            && $this->hasActorPermission('finance', 'edit') && $this->hasActorPermission('patients', 'view');
+    }
+
+    public function checkoutCredit($id)
+    {
+        $clinic = (int)session('active_clinic_id');
+        $patient = \App\Services\ClinicSchedulingSettings::positiveInt($id);
+        $this->response->noCache();
+        if (!$patient || !$this->canCheckoutCredit() || !$this->patientModel->where('clinic_id', $clinic)->find($patient)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $receipts = new \App\Services\ReceiptAllocation($this->db);
+        $receipts->requireWriteSchema();
+        $this->settlementRequests()->requireSchema();
+        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+        $sources = $unit ? $receipts->availableSources($clinic, $patient, $unit, $this->dbClinicToday($clinic), true) : [];
+        $limit = $receipts::MAX_LEG_COUNT;
+        $rows = [];
+        foreach (array_slice($sources, 0, $limit, true) as $source=>$row) $rows[] = ['id'=>$source] + $row;
+        return $this->response->setJSON(compact('rows', 'unit') + ['limited'=>count($sources) > $limit]);
+    }
+
     public function store()
     {
         if (!$this->expenseAllowed($this->request->getPost('expense_category'), 'create')) {
@@ -1666,12 +1695,18 @@ class Finance extends BaseController
             return $this->retryCreate(lang('ReceiptHandoff.changedSplit'));
         }
 
-        $checkoutRequested = $this->request->getPost('initial_receipt') === '1';
+        $credit = $this->request->getPost('initial_credit');
+        $usingCredit = $credit !== null;
         $rawCheckout = $this->request->getPost('initial_receipt');
+        $checkoutRequested = $usingCredit || $rawCheckout === '1';
+        if ($usingCredit && (!is_array($credit) || $rawCheckout !== null
+            || $this->request->getPost('initial_payment_amount') !== null || ($credit['confirm'] ?? null) !== '1')) {
+            return $this->retryCreate(lang('ReceiptLink.creditReviewRequired'));
+        }
         if ($rawCheckout !== null && $rawCheckout !== '' && $rawCheckout !== '0' && $rawCheckout !== '1') {
             return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
         }
-        if ($checkoutRequested && (!config('FinanceCheckout')->enabled
+        if ($checkoutRequested && (!config('FinanceCheckout')->enabled || ($usingCredit && !$this->canCheckoutCredit())
             || !$this->permissionService->hasPermission($this->resolveActorUserId(), 'finance', 'edit')
             || $this->request->getPost('transaction_type') !== 'invoice')) {
             return $this->response->setStatusCode(403)->setBody(esc(lang('Finance.checkoutUnavailable')));
@@ -1759,7 +1794,7 @@ class Finance extends BaseController
                         (int) $clinicId,
                         (int) $checkoutClaim['finance_id'],
                         $patientId > 0 ? $patientId : null,
-                        lang('Finance.checkoutAlreadyRecorded')
+                        lang($usingCredit ? 'ReceiptLink.creditReplayed' : 'Finance.checkoutAlreadyRecorded')
                     );
                 }
                 if (!\App\Services\ProviderAllocationInput::validShape($this->request->getPost())) {
@@ -1882,9 +1917,13 @@ class Finance extends BaseController
             }
 
             (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, $baseCurrency);
-            if (filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN)
-                && (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('create'))) {
-                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            if (filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN)) {
+                if (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('create')) {
+                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
+                }
+                if ($usingCredit && !(new \App\Services\ProviderEarnings($this->db))->enabled()) {
+                    throw new \DomainException(lang('ReceiptLink.creditReviewRequired'));
+                }
             }
             if ($this->financeModel->insert($financeData)) {
             $financeId = $this->financeModel->getInsertID();
@@ -1911,7 +1950,7 @@ class Finance extends BaseController
                 }
             }
 
-            if ($checkoutRequested) {
+            if ($checkoutRequested && !$usingCredit) {
                 $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $financeId);
                 $state = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
                 $settlement = $this->normalizeFinanceSettlementInput($finance, (float) $state['remaining_base'], [
@@ -1934,15 +1973,6 @@ class Finance extends BaseController
                 $transactionStarted = false;
                 return $this->retryCreate(lang('Finance.chargeSelectionUnavailable'));
             }
-
-            $this->upsertProviderPayouts(
-                (int) $clinicId,
-                (int) $financeId,
-                (int) $financeData['patient_id'],
-                (float) $totalAmount,
-                lockedRows: [], received: round($totalAmount - $balanceDue, 2),
-                charges: $usingClinicalChargeLines ? $clinicalChargeSelection['rows'] : []
-            );
 
             // Get patient name for the activity log
             $patient = $this->patientModel->find($financeData['patient_id']);
@@ -1986,6 +2016,20 @@ class Finance extends BaseController
             );
 
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }
+            // The new invoice needs booking evidence before allocation. Commission uses the resulting balance.
+            if ($usingCredit) {
+                $change = $checkoutService->finalize((int)$clinicId, (int)$checkoutClaim['request_id'], (int)$financeId, null, $payload);
+                $balanceDue = $change['after'];
+            }
+            $this->upsertProviderPayouts(
+                (int) $clinicId,
+                (int) $financeId,
+                (int) $financeData['patient_id'],
+                (float) $totalAmount,
+                lockedRows: [], received: round($totalAmount - $balanceDue, 2),
+                charges: $usingClinicalChargeLines ? $clinicalChargeSelection['rows'] : []
+            );
+
             if ($intent === 'distribute') {
                 $receipts->distributeCreated((int)$clinicId, $this->resolveActorUserId(), (int)$financeId, $distribution);
             }
@@ -2026,12 +2070,14 @@ class Finance extends BaseController
                 $this->rollbackFinanceUpload($undoUpload ?? null);
             }
             if ($e instanceof \App\Services\FinanceSettlementConflict) {
+                if ($usingCredit) return $this->retryCreate(lang($e->reason === 'CREDIT_PERIOD_CLOSED'
+                    ? 'ReceiptLink.creditPeriodClosed' : 'ReceiptLink.creditReviewRequired'));
                 return $this->retryCreate(lang($intent === 'distribute' && $e->reason === 'SETTLEMENT_STALE'
                     ? 'ReceiptHandoff.changedSplit' : 'Finance.settlementConflictHelp'));
             }
             log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
             return $this->retryCreate($e instanceof \DomainException ? $e->getMessage()
-                : lang($checkoutRequested ? 'Finance.checkoutFailed' : 'Finance.saveUnconfirmed'));
+                : lang($usingCredit ? 'ReceiptLink.creditUncertain' : ($checkoutRequested ? 'Finance.checkoutFailed' : 'Finance.saveUnconfirmed')));
         } finally {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
@@ -2058,12 +2104,15 @@ class Finance extends BaseController
             (int) $clinicId,
             $committedFinanceId,
             $committedPatientId,
-            $checkoutRequested ? lang('Finance.collectedAtIssue', [
+            $usingCredit ? lang('Finance.creditAtIssue', [
+                \App\Services\ProviderCurrencySummary::native($credit['used'], $baseCurrency),
+                \App\Services\ProviderCurrencySummary::native($committedBalanceDue, $baseCurrency),
+            ]) : ($checkoutRequested ? lang('Finance.collectedAtIssue', [
                 \App\Services\ProviderCurrencySummary::native($totalAmount, $baseCurrency),
                 \App\Services\ProviderCurrencySummary::native($settlement['amount_base'], $baseCurrency)
                     . ($settlement['currency'] === $baseCurrency ? '' : ' ('.\App\Services\ProviderCurrencySummary::native($settlement['amount_original'], $settlement['currency']).')'),
                 \App\Services\ProviderCurrencySummary::native($committedBalanceDue, $baseCurrency),
-            ]) : lang('Studio.noticeTransactionCreated')
+            ]) : lang('Studio.noticeTransactionCreated'))
         );
     }
 

@@ -482,7 +482,7 @@ final class ReceiptAllocation
     }
 
     /** Read only receipts and their evidence. No clinical trail, invoice ledger or payout history. */
-    public function availableSources(int $clinic, int $patient, string $unit, string $today): array
+    public function availableSources(int $clinic, int $patient, string $unit, string $today, bool $checkout = false): array
     {
         $projection = new StandaloneReceiptProjection($this->db);
         $booking = (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at');
@@ -499,7 +499,18 @@ final class ReceiptAllocation
             $children = $projection->ledgerPayments($rows, $clinic);
             $documents = $projection->withBalances($rows, $clinic, $children);
             [$credits] = $this->projectedCreditState($clinic, $documents, $today, $children);
-            $sources += self::creditSources($documents, $credits, $unit);
+            $batch = self::creditSources($documents, $credits, $unit);
+            if ($checkout && $batch) {
+                $latest = $this->db->table(self::TABLE)->select('receipt_id, MAX(id) AS last_link')
+                    ->where('clinic_id', $clinic)->whereIn('receipt_id', array_keys($batch))->groupBy('receipt_id')->get()->getResultArray();
+                $links = array_column($latest, 'last_link', 'receipt_id');
+                foreach ($rows as $row) {
+                    $id = (int)$row['id'];
+                    if (!isset($batch[$id])) continue;
+                    $batch[$id]['revision'] = self::sourceRevision($row, $today, $batch[$id]['free'], (int)($links[$id] ?? 0));
+                }
+            }
+            $sources += $batch;
         } while (count($rows) === 500);
         uksort($sources, static fn($a, $b) => [$sources[$a]['date'], $a] <=> [$sources[$b]['date'], $b]);
         return $sources;
@@ -2288,6 +2299,37 @@ final class ReceiptAllocation
     /** A web review covers one invoice and every selected receipt. No cash payment is created. */
     public function applyCredit(int $clinic, int $actor, int $patient, array $input, ?string $revision = null): array
     {
+        return $this->runCredit($clinic, $actor, $patient, $input, $revision);
+    }
+
+    public static function sourceRevision(array $row, string $date, int $free, int $lastLink): string
+    {
+        return self::requestHash([$row['transaction_id'], FinanceSettlementRequestService::parentVersion($row), $date, $free, $lastLink], null);
+    }
+
+    /** Only checkout owns commit/rollback. A completed claim may verify links but never recreate them. */
+    public function checkoutCredit(array $request, int $invoice, array $credit, bool $replay): array
+    {
+        if ($this->db->transDepth !== 1 || !$this->db->transStatus() || !config('FinanceCheckout')->enabled
+            || !self::writesEnabled() || ($credit['confirm'] ?? null) !== '1' || !is_array($credit['rows'] ?? null)
+            || count($credit['rows']) > self::MAX_LEG_COUNT) {
+            throw new FinanceSettlementConflict('CREDIT_REVIEW_REQUIRED');
+        }
+        $splits = [];
+        foreach ($credit['rows'] as $id=>$row) {
+            if (!is_string($row['amount'] ?? null)) throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT');
+            $amount = $row['amount'];
+            if ($amount !== '') $splits[] = ['receipt'=>$id, 'amount'=>str_starts_with($amount, '.') ? '0'.$amount : $amount];
+        }
+        $input = ['key'=>substr(hash('sha256', 'checkout:'.$request['request_key']), 0, 32),
+            'unit'=>$credit['unit'] ?? null, 'invoice'=>$invoice, 'reason'=>'Invoice checkout', 'splits'=>$splits];
+        return $this->runCredit((int)$request['clinic_id'], (int)$request['created_by'], (int)$request['patient_id'],
+            $input, $request['request_hash'], $credit, $replay);
+    }
+
+    private function runCredit(int $clinic, int $actor, int $patient, array $input, ?string $revision,
+        ?array $checkout = null, bool $replay = false): array
+    {
         $key = $input['key'] ?? null;
         $unit = $input['unit'] ?? null;
         $invoice = self::id($input['invoice'] ?? null);
@@ -2320,19 +2362,22 @@ final class ReceiptAllocation
         $terms = ['account_apply', $clinic, $actor, $patient, $invoice, $unit, $legs, $reason, $note];
         $hash = self::requestHash($terms, $revision);
         $this->requireWriteSchema();
-        if ($this->db->transDepth || !$this->db->transStatus() || !$this->db->transBegin()) throw new \DomainException();
+        if ($checkout === null && ($this->db->transDepth || !$this->db->transStatus() || !$this->db->transBegin())) throw new \DomainException();
         try {
             try {
                 (new TreasuryWriteGuard($this->db))->lockClinicAndAuthorize($clinic, $actor, 'edit', definitions: true);
             } catch (FinanceSettlementConflict) {
                 throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
             }
-            if (!(new PermissionService($this->db))->hasPermission($actor, 'patients', 'view')) {
+            $access = new PermissionService($this->db);
+            if (!$access->hasPermission($actor, 'patients', 'view')
+                || ($checkout !== null && !$access->hasPermission($actor, 'finance', 'create'))) {
                 throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
             }
             $snapshot = (new FinanceSettlementRequestService($this->db))->receiptSnapshot($clinic, [$invoice, ...array_keys($legs)]);
             $sql = $this->db->table(self::TABLE)->where(['clinic_id'=>$clinic, 'request_key'=>$key])->orderBy('leg')->getCompiledSelect();
             $prior = $this->db->query($sql.' FOR UPDATE')->getResultArray();
+            if ($checkout !== null && (bool)$prior !== $replay) throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT');
             if ($prior) {
                 if ($revision === null || count($prior) !== count($legs)) throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT');
                 $index = 0;
@@ -2345,7 +2390,7 @@ final class ReceiptAllocation
                         throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT');
                     }
                 }
-                $this->db->transRollback();
+                if ($checkout === null) $this->db->transRollback();
                 return ['replayed'=>true];
             }
             $rollbackReason = 'CREDIT_REVIEW_REQUIRED';
@@ -2374,6 +2419,10 @@ final class ReceiptAllocation
                 if ($kind === 'unclassified_historical' || (!$history && !$stored && self::hasClassification($this->db, $clinic, $source, true))) {
                     throw new FinanceSettlementConflict('RECEIPT_CLASSIFICATION_REQUIRED');
                 }
+                if ($checkout !== null && ($checkout['rows'][$source]['revision'] ?? null) !==
+                    self::sourceRevision($row, $date, $state['free'], (int)(end($history)['id'] ?? 0))) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+                }
                 if ($amount > $state['free']) throw new FinanceSettlementConflict('RECEIPT_FUNDS_INSUFFICIENT');
                 $linked = array_filter($state['linked']);
                 $linked[$invoice] = true;
@@ -2384,11 +2433,15 @@ final class ReceiptAllocation
                     'original_receipt_date'=>$row['paid_date'], 'original_transaction_date'=>$row['transaction_date']];
             }
             $current = self::requestHash([$terms, $snapshot['revision'], $identity, $date, $proof, $key], null);
-            if ($revision !== null && !hash_equals($current, $revision)) throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+            if ($checkout === null && $revision !== null && !hash_equals($current, $revision)) throw new FinanceSettlementConflict('SETTLEMENT_STALE');
             foreach ($snapshot['entries'] as $id=>$entry) {
                 $this->validateAllocationParent($clinic, $patient, $unit, $date, $entry, $id !== $invoice, 'apply');
             }
             $change = $this->invoiceChange($clinic, $snapshot['parents'][$invoice], $total, 'apply');
+            if ($checkout !== null && (($checkout['total'] ?? null) !== $change['before']
+                || ($checkout['used'] ?? null) !== Money::decimal($total))) {
+                throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+            }
             $rollbackReason = 'CREDIT_PERIOD_CLOSED';
             FinancePeriod::requireOpen($this->db, $clinic, $date);
             $rollbackReason = 'CREDIT_REVIEW_REQUIRED';
@@ -2417,12 +2470,17 @@ final class ReceiptAllocation
             }
             $this->updateInvoices($clinic, [$invoice=>$change], $snapshot, $date, $now);
             if (!$this->db->transStatus()) throw new \RuntimeException();
+            if ($checkout !== null) return $change;
             $rollbackReason = null; // From here the caller may only retry the exact confirmed request.
             if (!$this->db->transCommit()) throw new \RuntimeException();
             return ['replayed'=>false];
         } catch (FinanceSettlementConflict $error) {
             throw $error;
         } catch (\Throwable $error) {
+            if ($checkout !== null) {
+                if ($error instanceof \DomainException) throw new FinanceSettlementConflict($rollbackReason ?? 'CREDIT_REVIEW_REQUIRED');
+                throw $error;
+            }
             if (!isset($rollbackReason) || !$this->db->transDepth || !$this->db->transRollback()) {
                 throw new \RuntimeException('Credit outcome unknown', 0, $error);
             }
@@ -2432,7 +2490,7 @@ final class ReceiptAllocation
             }
             throw new FinanceSettlementConflict($rollbackReason);
         } finally {
-            if ($this->db->transDepth) $this->db->transRollback();
+            if ($checkout === null && $this->db->transDepth) $this->db->transRollback();
         }
     }
 

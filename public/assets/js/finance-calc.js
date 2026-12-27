@@ -130,7 +130,8 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
         if (mode === 'percent' && basis.value === 'collected' && basis.form.elements.transaction_type?.value === 'invoice') {
           const paid = fields.initial_receipt?.checked ? scaled(fields.initial_payment_amount?.value, 2) ?? 0n : 0n;
           const rate = scaled(fields.exchange_rate?.value || '1', 6) ?? 0n;
-          const collected = (paid * rate + 500000n) / 1000000n;
+          const collected = fields.initial_receipt?.checked ? (paid * rate + 500000n) / 1000000n
+            : scaled(basis.form.dataset.appliedCredit, 2) ?? 0n;
           if (collected < gross) gross = collected;
         }
       }
@@ -243,6 +244,132 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
     decimalInput(form.elements.exchange_rate, true);
   };
 
+  const bindCheckoutCredit = (form, offer, cash, total, currency, base, refresh) => {
+    const patient = form.elements.patient_id;
+    const toggle = offer.querySelector('[data-use-credit]');
+    const label = toggle.closest('label');
+    const panel = offer.querySelector('fieldset');
+    const rows = panel.querySelector('[data-credit-rows]');
+    const status = offer.querySelector('[role="status"]');
+    const retry = offer.querySelector('button');
+    const confirm = panel.querySelector('[type="checkbox"]');
+    const [used, due] = panel.querySelectorAll('output bdi');
+    let draft = JSON.parse(offer.dataset.draft);
+    const reviewedTotal = panel.querySelector('[name="initial_credit[total]"]');
+    const reviewedUse = panel.querySelector('[name="initial_credit[used]"]');
+    let active = '', inputs = [], edited = false, generation = 0;
+    const preview = () => {
+      panel.hidden = panel.disabled = !toggle.checked;
+      for (const {input, name} of inputs) input.name = toggle.checked ? name : '';
+      if (!toggle.checked) {
+        confirm.checked = false;
+        form.dataset.appliedCredit = '';
+        return;
+      }
+      const balance = scaled(total.value, 2) || 0n;
+      let left = balance, invalid = false;
+      for (const {input, free} of inputs) {
+        if (!edited) {
+          const amount = left < free ? left : free;
+          input.value = amount ? money(amount) : '';
+        }
+        const amount = scaled(input.value || '0', 2);
+        const error = amount === null || amount > free || (input.value !== '' && !amount);
+        invalid ||= error;
+        input.setCustomValidity(error ? offer.dataset.error : '');
+        left -= amount || 0n;
+      }
+      const valid = !invalid && left >= 0n && left < balance;
+      const applied = valid ? money(balance - left) : '';
+      if (reviewedTotal.value !== total.value) confirm.checked = false;
+      reviewedTotal.value = total.value;
+      reviewedUse.value = applied;
+      confirm.setCustomValidity(valid ? '' : offer.dataset.error);
+      used.textContent = valid ? applied + ' ' + base : '—';
+      due.textContent = valid ? money(left) + ' ' + base : '—';
+      form.dataset.appliedCredit = applied;
+    };
+    const sync = async () => {
+      const id = form.elements.transaction_type.value === 'invoice' && currency.value === base
+        && !patient.disabled && /^[1-9]\d*$/.test(patient.value) ? patient.value : '';
+      if (id === active) return preview();
+      const request = ++generation;
+      const reset = toggle.checked;
+      active = id;
+      toggle.checked = false;
+      offer.hidden = !id;
+      retry.hidden = label.hidden = true;
+      inputs = [];
+      rows.replaceChildren();
+      preview();
+      if (reset) refresh();
+      if (!id) return;
+      status.textContent = offer.dataset.loading;
+      try {
+        const response = await fetch(offer.dataset.creditOffer + '/' + id, {cache:'no-store', redirect:'error'});
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (request !== generation) return;
+        status.textContent = '';
+        if (data.unit !== base || !data.rows.length) {
+          offer.hidden = true;
+          return;
+        }
+        let available = 0n;
+        edited = false;
+        for (const row of data.rows) {
+          const free = BigInt(row.free);
+          available += free;
+          const field = document.createElement('label');
+          field.className = 'form-field';
+          const caption = document.createElement('bdi');
+          caption.textContent = [row.number, row.date, money(free) + ' ' + base].join(' · ');
+          const name = 'initial_credit[rows][' + row.id + ']';
+          const input = document.createElement('input');
+          input.type = 'number';
+          decimalInput(input, true);
+          if (Object.hasOwn(draft, row.id)) {
+            input.value = draft[row.id];
+            edited = true;
+          }
+          const revision = document.createElement('input');
+          revision.type = 'hidden';
+          revision.name = name + '[revision]';
+          revision.value = row.revision;
+          field.append(caption, input, revision);
+          rows.append(field);
+          inputs.push({input, free, name:name + '[amount]'});
+        }
+        draft = {};
+        panel.querySelector('[data-credit-limit]').hidden = !data.limited;
+        label.querySelector('bdi').textContent = money(available) + ' ' + base;
+        label.hidden = false;
+        toggle.checked = edited && !cash.checked;
+        if (toggle.checked) refresh();
+      } catch {
+        if (request !== generation) return;
+        status.textContent = offer.dataset.failed;
+        retry.hidden = false;
+      }
+    };
+    retry.addEventListener('click', () => { active = ''; sync(); });
+    toggle.addEventListener('change', () => {
+      if (toggle.checked && cash.checked) {
+        cash.checked = false;
+        cash.dispatchEvent(new Event('change'));
+      } else refresh();
+    });
+    cash.addEventListener('change', () => { if (cash.checked) toggle.checked = false; });
+    rows.addEventListener('input', () => {
+      edited = true;
+      confirm.checked = false;
+      form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
+    });
+    patient.addEventListener('change', refresh);
+    patient.addEventListener('patientselection', refresh);
+    form.addEventListener('finance:totalsUpdated', sync, true);
+  };
+
   const initForm = (target) => {
     const form = target?.matches?.('form') ? target : target?.closest?.('form');
     if (!form || form.dataset.financeCalcBound === '1') return;
@@ -291,6 +418,7 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
     const receiptSection = field('[data-initial-receipt-section]');
     const receiptCheckbox = field('[data-initial-receipt]');
     const receiptAmount = field('[data-initial-payment-amount]');
+    const creditOffer = field('[data-credit-offer]');
 
     const remaining = field('[data-checkout-balance]');
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
@@ -483,8 +611,9 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
       const collecting = isInvoice && receiptCheckbox?.checked;
+      const usingCredit = isInvoice && creditOffer?.querySelector('[data-use-credit]').checked;
       const invoiceHelp = field('[data-invoice-only]');
-      if (invoiceHelp) invoiceHelp.hidden = !isInvoice || collecting;
+      if (invoiceHelp) invoiceHelp.hidden = !isInvoice || collecting || usingCredit;
       const label = field('[data-method-label]');
       if (label) label.textContent = isInvoice && !collecting ? label.dataset.expected : label.dataset.method;
       const detail = field('[data-receipt-detail]');
@@ -492,7 +621,7 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
       const submit = field('[data-invoice-label]') || (transactionTypeSelect && form.closest('#finance-create-dialog')?.querySelector('[data-native-submit]'));
       if (submit) {
         submit.dataset.defaultLabel ??= submit.textContent;
-        submit.textContent = collecting ? submit.dataset.checkoutLabel : isInvoice ? submit.dataset.invoiceLabel
+        submit.textContent = collecting ? submit.dataset.checkoutLabel : usingCredit ? creditOffer.dataset.submit : isInvoice ? submit.dataset.invoiceLabel
           : transactionType === 'payment' ? submit.dataset.paymentLabel : submit.dataset.defaultLabel;
       }
       const paymentHelp = field('[data-payment-only]');
@@ -615,6 +744,7 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
       updateConverted();
     });
 
+    if (creditOffer) bindCheckoutCredit(form, creditOffer, receiptCheckbox, totalOutput, currencySelect, baseCurrency, syncClinicalChargePicker);
     receiptCheckbox?.addEventListener('change', () => {
       syncClinicalChargePicker();
       toggleTransactionDates();

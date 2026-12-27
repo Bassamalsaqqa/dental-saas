@@ -31,6 +31,13 @@ final class FinanceCheckoutRequestService
         return $payload;
     }
 
+    private function payloadHash(array $canonicalPayload): string
+    {
+        $json = json_encode($this->canonical($canonicalPayload), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        if (strlen($json) > 131072) { throw new \DomainException('Checkout request terms exceed the supported size.'); }
+        return hash('sha256', $json);
+    }
+
     /**
      * Canonical payload must include all submitted invoice/receipt/provider/charge terms.
      * It must not include CSRF tokens or return-navigation state. No transaction is started here.
@@ -42,9 +49,7 @@ final class FinanceCheckoutRequestService
         if ($actorId <= 0 || !preg_match('/^[A-Za-z0-9_-]{24,128}$/D', $key)) {
             throw new \DomainException('Invalid checkout request identity.');
         }
-        $json = json_encode($this->canonical($canonicalPayload), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-        if (strlen($json) > 131072) { throw new \DomainException('Checkout request terms exceed the supported size.'); }
-        $hash = hash('sha256', $json);
+        $hash = $this->payloadHash($canonicalPayload);
         (new FinanceCreationGuard($this->db))->lockParents($clinicId, $patientId, $examinationId, true);
         $result = $this->db->query('SELECT * FROM ' . $this->table('finance_checkout_requests') . ' WHERE clinic_id = ? AND request_key = ? FOR UPDATE', [$clinicId, $key]);
         if ($result === false) { throw new \RuntimeException('Unable to lock checkout request.'); }
@@ -63,11 +68,12 @@ final class FinanceCheckoutRequestService
             if ((int) $row['created_by'] !== $actorId || !hash_equals((string) $row['request_hash'], $hash) || (int) $row['patient_id'] !== $patientId || (int) ($row['examination_id'] ?? 0) !== (int) $examinationId) {
                 throw new \DomainException('Checkout request identity was already used for different terms.');
             }
-            if (empty($row['completed_at']) || empty($row['finance_id']) || empty($row['payment_id'])) {
+            if (empty($row['completed_at']) || empty($row['finance_id'])) {
                 throw new \DomainException('Incomplete checkout request requires operator investigation.');
             }
-            $this->verifyLinks($row, (int) $row['finance_id'], (int) $row['payment_id']);
-            return ['request_id' => (int) $row['id'], 'idempotent' => true, 'finance_id' => (int) $row['finance_id'], 'payment_id' => (int) $row['payment_id']];
+            $paymentId = isset($row['payment_id']) ? (int)$row['payment_id'] : null;
+            $this->resolveResult($row, (int)$row['finance_id'], $paymentId, $canonicalPayload);
+            return ['request_id' => (int) $row['id'], 'idempotent' => true, 'finance_id' => (int) $row['finance_id'], 'payment_id' => $paymentId];
         }
         if (!$this->db->table('finance_checkout_requests')->insert([
             'clinic_id' => $clinicId, 'patient_id' => $patientId, 'examination_id' => $examinationId,
@@ -79,9 +85,12 @@ final class FinanceCheckoutRequestService
         return ['request_id' => $id, 'idempotent' => false, 'finance_id' => null, 'payment_id' => null];
     }
 
-    private function verifyLinks(array $request, int $financeId, int $paymentId): void
+    private function resolveResult(array $request, int $financeId, ?int $paymentId, array $payload): ?array
     {
-        if ($financeId <= 0 || $paymentId <= 0) { throw new \DomainException('Invalid checkout result identity.'); }
+        $credit = $payload['initial_credit'] ?? null;
+        if ($financeId <= 0 || ($paymentId === null ? !is_array($credit) : ($paymentId <= 0 || $credit !== null))) {
+            throw new \DomainException('Invalid checkout result identity.');
+        }
         $invoice = $this->db->query('SELECT id, clinic_id, patient_id, examination_id, transaction_type FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT', [(int) $request['clinic_id'], $financeId]);
         if ($invoice === false) { throw new \RuntimeException('Unable to verify checkout invoice.'); }
         $invoice = $invoice->getRowArray();
@@ -94,15 +103,20 @@ final class FinanceCheckoutRequestService
         if (!empty($invoice['examination_id'])) {
             (new FinanceCreationGuard($this->db))->lockParents((int) $request['clinic_id'], (int) $request['patient_id'], (int) $invoice['examination_id'], true);
         }
+        if ($paymentId === null) {
+            if (!hash_equals($request['request_hash'], $this->payloadHash($payload))) throw new \DomainException('Checkout terms changed.');
+            return (new ReceiptAllocation($this->db))->checkoutCredit($request, $financeId, $credit, !empty($request['completed_at']));
+        }
         $payment = $this->db->query('SELECT id, finance_id, type FROM ' . $this->table('finance_payments') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT', [(int) $request['clinic_id'], $paymentId]);
         if ($payment === false) { throw new \RuntimeException('Unable to verify checkout receipt.'); }
         $payment = $payment->getRowArray();
         if (!$payment || (int) $payment['finance_id'] !== $financeId || $payment['type'] !== 'payment') {
             throw new \DomainException('Checkout receipt does not match its protected invoice.');
         }
+        return null;
     }
 
-    public function finalize(int $clinicId, int $requestId, int $financeId, int $paymentId): void
+    public function finalize(int $clinicId, int $requestId, int $financeId, ?int $paymentId, array $payload = []): ?array
     {
         $this->requireTransaction();
         // Read immutable parent identity first, then acquire the canonical parent locks
@@ -114,15 +128,16 @@ final class FinanceCheckoutRequestService
         if ($result === false) { throw new \RuntimeException('Unable to lock checkout result.'); }
         $row = $result->getRowArray();
         if (!$row) { throw new \DomainException('Checkout request is unavailable in this clinic.'); }
-        $this->verifyLinks($row, $financeId, $paymentId);
+        $change = $this->resolveResult($row, $financeId, $paymentId, $payload);
         if (!empty($row['completed_at'])) {
-            if ((int) $row['finance_id'] !== $financeId || (int) $row['payment_id'] !== $paymentId) {
+            if ((int) $row['finance_id'] !== $financeId || (int) $row['payment_id'] !== (int)$paymentId) {
                 throw new \DomainException('Completed checkout identity is immutable.');
             }
-            return;
+            return $change;
         }
         if (!$this->db->table('finance_checkout_requests')->where('clinic_id', $clinicId)->where('id', $requestId)->where('completed_at', null)->update([
             'finance_id' => $financeId, 'payment_id' => $paymentId, 'completed_at' => date('Y-m-d H:i:s'),
         ]) || $this->db->affectedRows() !== 1) { throw new \RuntimeException('Unable to finalize checkout request.'); }
+        return $change;
     }
 }

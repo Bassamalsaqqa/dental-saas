@@ -498,27 +498,21 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <button type="button" class="button secondary" data-finance-close-balance="<?= (int) $finance['id'] ?>"><?= esc(lang('ReceiptLink.waive')) ?></button>
             <?php endif ?>
         </div>
-        <?php if (!empty($finance['correction_position']['patient_credit_cents'])): ?>
-            <strong><?= esc(lang('Finance.remainingPatientCredit')) ?> <bdi dir="ltr"><?= esc($settlementRows['remainingPatientCredit']) ?></bdi></strong>
-        <?php endif ?>
-        <details>
-            <summary><?= esc($settlementCardTitle) ?></summary>
-            <dl class="fr-invoice-totals">
-                <?php if (isset($currentInvoice['recordedDue'])): ?>
-                    <div><dt><?= esc(lang('Finance.recordedInvoice').' · '.lang('Finance.balanceDue')) ?></dt><dd><bdi dir="ltr"><?= esc($currentInvoice['recordedDue']) ?></bdi></dd></div>
-                <?php endif ?>
-                <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
-                <?php foreach ($settlementRows as $label => $value): if ($label === 'remainingPatientCredit' && !empty($finance['correction_position']['patient_credit_cents'])) continue; ?>
-                    <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
-                <?php endforeach ?>
-            </dl>
-        </details>
+        <dl class="fr-invoice-totals" aria-label="<?= esc($settlementCardTitle, 'attr') ?>">
+            <?php if (isset($currentInvoice['recordedDue'])): ?>
+                <div><dt><?= esc(lang('Finance.recordedInvoice').' · '.lang('Finance.balanceDue')) ?></dt><dd><bdi dir="ltr"><?= esc($currentInvoice['recordedDue']) ?></bdi></dd></div>
+            <?php endif ?>
+            <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
+            <?php foreach ($settlementRows as $label => $value): ?>
+                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
+            <?php endforeach ?>
+        </dl>
     </section>
 <?php endif ?>
 <div class="fr-layout">
     <div class="fr-main">
-        <details class="fr-panel fr-record-details"<?= $isInvoice || ($isExpense && !$isConverted) ? '' : ' open' ?>>
-            <summary><?= esc($ui['details']) ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?></summary>
+        <section class="fr-panel">
+            <h2><?= esc($ui['details']) ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?></h2>
             <?php if (!$isInvoice): ?><p><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></p><?php endif ?>
 <dl class="fr-context">
     <div><dt><?= esc(lang($recordedOnly ? 'ReceiptLink.recordedStatus' : 'Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div>
@@ -604,17 +598,19 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         <span dir="ltr">+<?= number_format($finance['tax_amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
                                     <?php endif; ?>
+                                    <?php if (!$isInvoice): ?>
                                     <div >
                                         <span ><?= lang('Finance.total') ?></span>
                                         <span dir="ltr"><?= number_format($totalAmount, 2) ?> <span ><?= esc($documentUnit) ?></span></span>
                                     </div>
+                                    <?php endif ?>
 
                                 </div>
                             </div>
                         <?php endif ?>
                         </div>
                     </div>
-        </details>
+        </section>
 
                 <?php if ($billedClinicalChargeLines):
                     $showTreatments = $v4Can('treatments', 'view');

@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'issueWithCredit' => 'Issue invoice and apply credit',
+    'creditConfirm' => 'I checked the amounts. Use existing credit only. No new payment will be recorded.',
+    'creditLoadFailed' => 'Could not load patient credit.',
+    'creditAtIssue' => 'Invoice issued. Credit applied {0}. Amount due {1}. No new payment recorded.',
     'linkedEarningsReview' => 'Recorded doctor payments stay unchanged. Ask a manager to review any difference in provider payouts. Nothing is deducted automatically.',
     'linkedPrivateReview' => 'If a doctor earns a share of collections, ask a manager to check it after saving.',
     'destinationCredit' => 'Credit added to the other patient’s account',

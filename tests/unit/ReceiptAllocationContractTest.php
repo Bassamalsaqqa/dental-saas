@@ -746,12 +746,27 @@ SQL;
         self::assertStringNotContainsString("['corrections']['receipt_links'] ?? []", $serviceSource);
         $lines = file(APPPATH . 'Services/ReceiptAllocation.php');
         foreach (['classify'=>'self::lockedHistory', 'lockedReceipt'=>'self::lockedHistory',
-            'execute'=>'$this->run', 'run'=>'$this->lockedReceipt', 'applyCredit'=>'$this->lockedReceipt'] as $method=>$read) {
+            'execute'=>'$this->run', 'run'=>'$this->lockedReceipt', 'applyCredit'=>'$this->runCredit',
+            'checkoutCredit'=>'$this->runCredit', 'runCredit'=>'$this->lockedReceipt'] as $method=>$read) {
             $reflection = new \ReflectionMethod(ReceiptAllocation::class, $method);
             $body = implode('', array_slice($lines, $reflection->getStartLine() - 1,
                 $reflection->getEndLine() - $reflection->getStartLine() + 1));
             self::assertStringContainsString($read.'(', $body, "$method must use the locked receipt history");
         }
+    }
+
+    public function testCheckoutReviewTracksSourceIdentityTermsDayAndReallocatedFunds(): void
+    {
+        $row = ['id'=>4, 'clinic_id'=>7, 'patient_id'=>9, 'transaction_id'=>'R1', 'total_amount'=>'50.00',
+            'currency'=>'ILS', 'updated_at'=>null, 'payment_method'=>'cash'];
+        $revision = ReceiptAllocation::sourceRevision($row, '2026-12-27', 2500, 12);
+        foreach (['patient_id'=>8, 'clinic_id'=>8, 'id'=>5, 'transaction_id'=>'R2', 'total_amount'=>'51.00',
+            'currency'=>'USD', 'payment_method'=>'card'] as $field=>$value) {
+            self::assertNotSame($revision, ReceiptAllocation::sourceRevision([$field=>$value] + $row, '2026-12-27', 2500, 12));
+        }
+        self::assertNotSame($revision, ReceiptAllocation::sourceRevision($row, '2026-12-28', 2500, 12));
+        self::assertNotSame($revision, ReceiptAllocation::sourceRevision($row, '2026-12-27', 2499, 12));
+        self::assertNotSame($revision, ReceiptAllocation::sourceRevision($row, '2026-12-27', 2500, 14));
     }
 
     public function testReceiptSnapshotRequiresCompleteLockedHistoryWithoutChangingRevision(): void

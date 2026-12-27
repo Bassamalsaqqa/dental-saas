@@ -2949,6 +2949,73 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return $this->linkRequest('account_apply', compact('invoice', 'splits') + ['unit'=>'ILS']);
     }
 
+    public function testInvoiceCheckoutAppliesReviewedCreditOnceWithoutPostingCash(): void
+    {
+        $this->ensureLinkSchema();
+        $config = config('FinanceCheckout');
+        $previous = $config->enabled;
+        $config->enabled = true;
+        try {
+            $a = $this->record(60, true);
+            $b = $this->record(80, true);
+            $rows = fn($table) => $this->db->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+            $snapshot = fn() => array_map($rows, ['finances','finance_payments','finance_receipt_links','finance_checkout_requests','clinical_charge_lines']);
+            $cash = fn() => (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic,$this->day())['day']['totals']['net'];
+            foreach (['70.00'=>'30.00', '40.00'=>'0.00'] as $used=>$due) {
+                $full = $due === '0.00';
+                $this->db->table('clinical_charge_lines')->insert([
+                    'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'procedure_name'=>'Synthetic treatment',
+                    'unit_price'=>$full ? 40 : 100, 'gross_amount'=>$full ? 40 : 100, 'net_production_amount'=>$full ? 40 : 100,
+                    'currency'=>'ILS', 'charge_date'=>$this->day(), 'status'=>'completed',
+                ]);
+                $offers = $this->withSession()->get('/finance/checkout-credit/'.$this->patient);
+                $offers->assertStatus(200);
+                $sources = array_column(json_decode($offers->getBody(), true, flags:JSON_THROW_ON_ERROR)['rows'], 'revision', 'id');
+                $credit = ['unit'=>'ILS', 'total'=>$full ? '40.00' : '100.00', 'used'=>$used, 'confirm'=>'1', 'rows'=>[
+                    $a=>['amount'=>'20.00','revision'=>$sources[$a]],
+                    $b=>['amount'=>$full ? '20.00' : '50.00','revision'=>$sources[$b]],
+                ]];
+                $before = $snapshot();
+                $terms = ['patient_id'=>(string)$this->patient, 'transaction_type'=>'invoice', 'currency'=>'ILS', 'exchange_rate'=>'1',
+                    'clinical_charge_line_ids'=>[(string)end($before[4])['id']], 'service_type'=>'treatment', 'payment_method'=>'cash',
+                    'transaction_date'=>$this->day(), 'initial_credit'=>$credit, 'checkout_request_key'=>bin2hex(random_bytes(24))];
+                foreach (['confirm'=>'0', 'total'=>'41.00', 'used'=>'41.00', 'unit'=>'USD',
+                    'rows'=>[$a=>['revision'=>str_repeat('0',64)] + $credit['rows'][$a]] + $credit['rows']] as $key=>$value) {
+                    $this->postFinance('/finance/store', ['initial_credit'=>[$key=>$value] + $credit] + $terms)->assertRedirect();
+                    self::assertSame($before, $snapshot());
+                }
+                $this->setReceiptLinksEnabled(false);
+                $this->postFinance('/finance/store', $terms)->assertStatus(403);
+                $this->setReceiptLinksEnabled(true);
+                $config->enabled = false;
+                $this->postFinance('/finance/store', $terms)->assertStatus(403);
+                $config->enabled = true;
+                $this->postFinance('/finance/store', ['initial_receipt'=>'1','initial_payment_amount'=>'10.00'] + $terms)->assertRedirect();
+                self::assertSame($before, $snapshot());
+                $this->postFinance('/finance/store', $terms)->assertRedirect();
+                $saved = $snapshot();
+                self::assertCount(count($before[0])+1, $saved[0]);
+                $invoice = end($saved[0]);
+                self::assertSame([$full ? 'paid' : 'partial', '0.00', $due], [$invoice['payment_status'],$invoice['amount_paid'],$invoice['balance_due']]);
+                self::assertSame($invoice['id'], end($saved[4])['finance_id']);
+                self::assertSame([], $saved[1]);
+                self::assertCount(count($before[2])+2, $saved[2]);
+                self::assertNull(end($saved[3])['payment_id']);
+                self::assertSame(14000, $cash());
+                $this->postFinance('/finance/store', $terms)->assertRedirect();
+                self::assertSame(lang('ReceiptLink.creditReplayed'), session()->getFlashdata('success'));
+                $terms['initial_credit']['rows'][$a]['amount'] = '19.99';
+                $this->postFinance('/finance/store', $terms)->assertRedirect();
+                self::assertSame($saved, $snapshot());
+            }
+        } finally {
+            $config->enabled = $previous;
+            foreach (['finance_checkout_requests','clinical_charge_lines'] as $table) {
+                if ($this->db->tableExists($table)) $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
+            }
+        }
+    }
+
     public function testTargetedCreditUsesOldestReceiptsAndNeverPostsTheSuggestion(): void
     {
         $this->ensureLinkSchema();

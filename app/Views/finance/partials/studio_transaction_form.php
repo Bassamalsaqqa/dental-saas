@@ -250,9 +250,37 @@ $supplierPrompt = lang($supplierRequired ? 'Finance.creationFields.supplier_id' 
     <?= view('finance/partials/discount_mode', ['invoice'=>$type === 'invoice', 'unit'=>$baseCurrency, 'mode'=>$value('discount_mode')]) ?>
 <?php endif ?>
 <input type="number" <?= $metadataOnlyPayment ? 'disabled' : 'name="' . $name . '"' ?> id="<?= $id ?>" step="0.01" min="0" <?= $name === 'tax_percentage' || (!$editing && $value('discount_mode') === 'percent') ? 'max="100"' : '' ?> value="<?= esc($value($name,$default),'attr') ?>"></div><?php endforeach; ?></div></details><div class="finance-entry-total form-field"><label for="totalAmountLive"><?= esc(lang('Finance.total').' · '.$baseCurrency) ?></label><input readonly id="totalAmountLive" data-finance-total value="0.00"></div></section>
-<?php if(!$editing&&!empty($can_initial_receipt)): ?><fieldset class="form-section" data-initial-receipt-section><input type="hidden" name="checkout_request_key" value="<?= esc($value('checkout_request_key',$checkout_request_key??''),'attr') ?>"><label class="finance-inline-check"><input type="checkbox" name="initial_receipt" value="1" data-initial-receipt <?= $value('initial_receipt')==='1'?'checked':'' ?>><span><?= esc(lang('Finance.checkoutTitle')) ?></span></label><div class="form-field" data-receipt-detail><label for="initialPaymentAmount"><?= esc(lang('Finance.checkoutAmount')) ?> · <bdi data-receipt-unit></bdi></label><input type="number" id="initialPaymentAmount" name="initial_payment_amount" min="0.01" step="0.01" data-initial-payment-amount value="<?= esc($value('initial_payment_amount'),'attr') ?>">
+<?php if(!$editing&&!empty($can_initial_receipt)): ?><fieldset class="form-section" data-initial-receipt-section><input type="hidden" name="checkout_request_key" value="<?= esc($value('checkout_request_key',$checkout_request_key??''),'attr') ?>">
+<?php if (!empty($can_checkout_credit)): ?>
+    <div data-credit-offer="<?= site_url('finance/checkout-credit') ?>" hidden
+         data-draft="<?= esc(json_encode($picker['blocked'] ? [] : $value('credit_amounts', [])), 'attr') ?>"
+         data-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>" data-failed="<?= esc(lang('Finance.creditLoadFailed'), 'attr') ?>"
+         data-submit="<?= esc(lang('Finance.issueWithCredit'), 'attr') ?>" data-error="<?= esc(lang('Finance.invalidPaymentAmount'), 'attr') ?>">
+        <span role="status"></span>
+        <button type="button" class="button secondary" hidden><?= esc(lang('Studio.retry')) ?></button>
+        <label class="finance-inline-check" hidden><input type="checkbox" data-use-credit>
+            <span><?= esc(lang('ReceiptLink.applyCredit')) ?> · <bdi dir="ltr"></bdi></span>
+        </label>
+        <fieldset hidden disabled>
+            <legend><?= esc(lang('ReceiptLink.creditProposal')) ?> · <?= esc($baseCurrency) ?></legend>
+            <p><?= esc(lang('ReceiptLink.creditChoose')) ?></p>
+            <p data-credit-limit hidden><?= esc(lang('ReceiptLink.creditLimit')) ?></p>
+            <div class="form-grid" data-credit-rows></div>
+            <input type="hidden" name="initial_credit[unit]" value="<?= esc($baseCurrency,'attr') ?>">
+            <input type="hidden" name="initial_credit[total]">
+            <input type="hidden" name="initial_credit[used]">
+            <output aria-live="polite"><?= esc(lang('ReceiptLink.creditUsed')) ?> <bdi dir="ltr"></bdi> ·
+                <?= esc(lang('ReceiptLink.creditDue')) ?> <bdi dir="ltr"></bdi></output>
+            <label class="finance-inline-check"><input type="checkbox" name="initial_credit[confirm]" value="1" required>
+                <span><?= esc(lang('Finance.creditConfirm')) ?></span>
+            </label>
+        </fieldset>
+    </div>
+<?php endif ?>
+<label class="finance-inline-check"><input type="checkbox" name="initial_receipt" value="1" data-initial-receipt <?= $value('initial_receipt')==='1'?'checked':'' ?>><span><?= esc(lang('Finance.checkoutTitle')) ?></span></label><div class="form-field" data-receipt-detail><label for="initialPaymentAmount"><?= esc(lang('Finance.checkoutAmount')) ?> · <bdi data-receipt-unit></bdi></label><input type="number" id="initialPaymentAmount" name="initial_payment_amount" min="0.01" step="0.01" data-initial-payment-amount value="<?= esc($value('initial_payment_amount'),'attr') ?>">
 <output data-checkout-balance data-error="<?= esc(lang('Finance.invalidPaymentAmount'),'attr') ?>" aria-live="polite" data-label="<?= esc(lang('Finance.balanceDue'),'attr') ?>"></output>
-<p class="form-help"><?= esc(lang('Finance.checkoutHelp')) ?></p></div></fieldset><?php endif; ?>
+<p class="form-help"><?= esc(lang('Finance.checkoutHelp')) ?></p></div>
+</fieldset><?php endif; ?>
 <section class="form-section finance-entry-section--settlement"><div class="form-field"><label for="paymentMethod" <?= $editing ? '' : 'data-method-label' ?> data-method="<?= esc(lang('Finance.paymentMethod'),'attr') ?>" data-expected="<?= esc(lang('Finance.expectedMethod'),'attr') ?>"><?= esc(lang('Finance.paymentMethod')) ?></label><select <?= $metadataOnlyPayment ? 'disabled' : 'name="payment_method"' ?> id="paymentMethod" <?= !$editing && !$metadataOnlyPayment ? 'required' : '' ?>><option value=""><?= esc(lang('Finance.selectMethod')) ?></option><?php foreach(['cash'=>'cash','card'=>'card','bank_transfer'=>'bankTransfer','check'=>'check','other'=>'other'] as $key=>$label): ?><option value="<?= $key ?>" <?= $value('payment_method')===$key?'selected':'' ?>><?= esc(lang('Finance.'.$label)) ?></option><?php endforeach; ?></select></div><div data-check-scan-field class="form-field finance-entry-attachment"><label for="checkScanInput"><?= esc(lang('Finance.checkScanOptional')) ?></label><?php if(!empty($check_attachment)): ?><a href="<?= base_url('file/download/'.(int)$check_attachment['id']) ?>" target="_blank" rel="noopener"><?= esc($check_attachment['original_name']??lang('Finance.download')) ?></a><?php endif; ?><input type="file" <?= $metadataOnlyPayment ? 'disabled' : 'name="check_scan"' ?> id="checkScanInput" accept=".pdf,.jpg,.jpeg,.png"><span data-check-scan-name></span></div></section>
 <?php if (!$editing): ?>
     <?= view('finance/partials/receipt_handoff', [

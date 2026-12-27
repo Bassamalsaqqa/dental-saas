@@ -170,6 +170,11 @@ class MockNode {
     return sel.split(',').some(part => {
       const s = part.trim();
       if (!s) return false;
+      if (['fieldset','label','bdi'].includes(s)) return this.tagName === s.toUpperCase();
+      if (s === 'output bdi') return this.tagName === 'BDI' && this.parentElement?.tagName === 'OUTPUT';
+      if (s === '[type="checkbox"]') return this.type === 'checkbox';
+      if (s === '[role="status"]') return this.getAttribute('role') === 'status';
+      if (s.startsWith('[name="initial_credit[')) return s === '[name="' + this.name + '"]';
       if (s === 'form' || s === 'p' || s === 'ul' || s === 'a' || s === 'button' || s === 'input' || s === 'select' || s === 'textarea' || s === 'dialog') return this.tagName === s.toUpperCase();
       if (s.startsWith('#')) return this.id === s.slice(1);
       if (s.startsWith('.')) return this.classList.contains(s.slice(1));
@@ -245,7 +250,7 @@ class MockNode {
 {
   const financeCalcSource = fs.readFileSync(path.join(root, 'public/assets/js/finance-calc.js'), 'utf8');
 
-  function runFinanceCalc(initialType) {
+  function runFinanceCalc(initialType, credit = null) {
     const doc = new MockNode('document');
     doc.readyState = 'complete';
     const form = new MockNode('form', { 'data-finance-calc': '', 'data-base-currency': 'ILS' });
@@ -301,12 +306,31 @@ class MockNode {
     balance.dataset.error = 'Excess';
     const section = new MockNode('fieldset', {'data-initial-receipt-section':''});
     section.append(receive, paid, balance, new MockNode('bdi', {'data-receipt-unit':''}));
+    if (credit) {
+      const node = (tag, attrs) => new MockNode(tag, attrs);
+      const offer = node('div', {'data-credit-offer':''});
+      offer.dataset = {creditOffer:'/finance/checkout-credit', draft:'{}', error:'Excess'};
+      const label = node('label'), output = node('output');
+      const toggle = node('input', {'data-use-credit':'',type:'checkbox'});
+      const panel = node('fieldset'), rows = node('div', {'data-credit-rows':''});
+      const confirm = node('input', {type:'checkbox'});
+      label.append(toggle, node('bdi'));
+      output.append(node('bdi'), node('bdi'));
+      panel.append(rows, output, confirm, node('p', {'data-credit-limit':''}),
+        node('input', {name:'initial_credit[total]'}), node('input', {name:'initial_credit[used]'}));
+      offer.append(node('span', {role:'status'}), node('button'), label, panel);
+      section.append(offer);
+      form.elements = {transaction_type:typeSelect, patient_id:node('select', {value:'8'})};
+      doc.createElement = node;
+      Object.assign(credit, {toggle, panel, rows, confirm, output});
+    }
     form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker, section);
     doc.append(form);
 
     const timers = [];
     const window = {};
     vm.runInNewContext(financeCalcSource, {
+      fetch:credit?.fetch,
       document: doc,
       window,
       CustomEvent: class { constructor(type) { this.type = type; } },
@@ -317,6 +341,44 @@ class MockNode {
 
     return { receive, paid, balance, receipt: window.financeReceiptPreview, discount, mode, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
+
+  (async () => {
+    const credit = {fetch:async url => {
+      assert.equal(url, '/finance/checkout-credit/8');
+      return {ok:true, json:async () => ({unit:'ILS', rows:[{id:7,free:5000},{id:9,free:9000}]})};
+    }};
+    const form = runFinanceCalc('invoice', credit);
+    await new Promise(resolve => setImmediate(resolve));
+    const {toggle, panel, rows, confirm, output} = credit;
+    assert.equal(panel.disabled, true);
+    toggle.checked = true;
+    toggle.fire('change');
+    const [first, second] = rows.children.map(field => field.querySelector('input'));
+    assert.equal(panel.disabled, false);
+    assert.deepEqual([first.value, second.value], ['50.00','70.00']);
+    assert.equal(output.children[1].textContent, '0.00 ILS');
+    confirm.checked = true;
+    first.value = '10.50';
+    first.fire('input');
+    assert.equal(confirm.checked, false);
+    assert.equal(output.children[1].textContent, '39.50 ILS');
+    assert.equal(form.form.dataset.appliedCredit, '80.50');
+    first.value = '50.01';
+    first.fire('input');
+    assert.equal(first.validation, 'Excess');
+    form.receive.checked = true;
+    form.receive.fire('change');
+    assert.equal(panel.disabled, true);
+    assert.equal(toggle.checked, false);
+    toggle.checked = true;
+    toggle.fire('change');
+    assert.equal(form.receive.checked, false);
+    assert.equal(form.paid.disabled, true);
+    form.typeSelect.value = 'payment';
+    form.typeSelect.fire('change');
+    assert.equal(panel.disabled, true);
+    assert.equal(rows.children.length, 0);
+  })().catch(error => { console.error(error); process.exitCode = 1; });
 
   const checkout = runFinanceCalc('invoice');
   assert.equal(checkout.paid.disabled, true);

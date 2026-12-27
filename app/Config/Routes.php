@@ -361,6 +361,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('cash-count', 'Finance::cashCount', ['filter' => ['permission:finance,create', 'studioform']]);
     $routes->get('income/create', 'Finance::create', ['filter' => 'permission:finance,create']);
     $routes->get('create', 'Finance::create', ['filter' => 'permission:finance,create']);
+    $routes->get('checkout-credit/(:num)', 'Finance::checkoutCredit/$1', ['filter' => 'permission:finance,create']);
     $routes->post('store', 'Finance::store', ['filter' => ['permission:finance,create', 'studioform']]);
     $routes->get('expenses/create', 'Finance::createExpense', ['filter' => 'permission:finance,create']);
     $routes->post('expenses/store', 'Finance::storeExpense', ['filter' => ['permission:finance,create', 'studioform']]);
