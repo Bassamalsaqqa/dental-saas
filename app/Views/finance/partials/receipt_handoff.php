@@ -8,11 +8,14 @@
         ]));
         $handoff = ['fields' => \App\Services\ReceiptDraft::FIELDS, 'summary' => lang('ReceiptHandoff.summary', ['count' => '%COUNT%', 'total' => '%TOTAL%']),
             'loading' => lang('Studio.loadingList'), 'remaining' => lang('Finance.remainingNow')];
-        foreach (['none', 'uncertain', 'incompatible', 'failed', 'loadFailed', 'draftFailed', 'attachment', 'separate'] as $label) {
+        if (!empty($offerAllocation) && ($paymentDraft['after_payment'] ?? '') === 'distribute') {
+            $handoff['draft'] = ['patient'=>$paymentDraft['patient_id'], 'rows'=>$paymentDraft['distribution'] ?? []];
+        }
+        foreach (['applied', 'creditLeft', 'invalidSplit', 'changedSplit', 'none', 'uncertain', 'incompatible', 'failed', 'loadFailed', 'draftFailed', 'attachment', 'separate'] as $label) {
             $handoff[$label] = lang('ReceiptHandoff.' . $label);
         }
         ?>
-        <div data-receipt-handoff="<?= esc(json_encode($handoff, JSON_UNESCAPED_UNICODE), 'attr') ?>"
+        <div data-receipt-handoff="<?= esc(json_encode($handoff, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), 'attr') ?>"
              data-module="<?= esc(base_url('assets/js/studio-receipt-handoff.js') . '?v=' . asset_version('assets/js/studio-receipt-handoff.js'), 'attr') ?>"
              data-draft-url="<?= esc(base_url('finance/receipt-draft'), 'attr') ?>"
              data-finance-url="<?= esc(base_url('finance'), 'attr') ?>"
@@ -20,9 +23,19 @@
             <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
             <?php if (!empty($offerAllocation)): ?>
                 <p data-invoice-limited hidden><?= esc(lang('ReceiptHandoff.limited')) ?></p>
-                <fieldset data-invoice-distribution disabled hidden aria-label="<?= esc(lang('Finance.receiveInvoicePayment'), 'attr') ?>">
-                    <label><input type="radio" name="after_payment" value="allocate" <?= empty($keepCredit) ? 'checked' : '' ?>> <?= esc(lang('ReceiptHandoff.allocate')) ?></label>
-                    <label><input type="radio" name="after_payment" value="credit" <?= !empty($keepCredit) ? 'checked' : '' ?>> <?= esc(lang('ReceiptHandoff.continue')) ?></label>
+                <?php $keepCredit = ($paymentDraft['after_payment'] ?? '') === 'credit'; ?>
+                <fieldset data-invoice-distribution disabled hidden>
+                    <legend><?= esc(lang('Finance.receiveInvoicePayment')) ?></legend>
+                    <label><input type="radio" name="after_payment" value="distribute" <?= !$keepCredit ? 'checked' : '' ?>> <?= esc(lang('ReceiptHandoff.distribute')) ?></label>
+                    <label><input type="radio" name="after_payment" value="credit" <?= $keepCredit ? 'checked' : '' ?>> <?= esc(lang('ReceiptHandoff.continue')) ?></label>
+                    <fieldset data-invoice-editor disabled hidden>
+                        <legend><?= esc(lang('ReceiptHandoff.oldest')) ?></legend>
+                        <div data-invoice-rows></div>
+                        <button class="button secondary" type="button" data-invoice-more hidden><?= esc(lang('ReceiptHandoff.more')) ?></button>
+                        <button class="button secondary" type="button" data-invoice-suggest><?= esc(lang('ReceiptHandoff.suggest')) ?></button>
+                        <input type="hidden" data-invoice-credit name="distribution[credit]">
+                        <p data-invoice-summary role="status" tabindex="-1"></p>
+                    </fieldset>
                 </fieldset>
             <?php endif ?>
             <div class="money-export-actions">

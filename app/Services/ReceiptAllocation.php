@@ -1662,6 +1662,37 @@ final class ReceiptAllocation
     /** A preview and its confirmation both start with a fresh ordered lock set. */
     public function execute(int $clinic, int $actor, int $source, array $input, ?string $revision = null, bool $directConfirm = false, string $channel = 'web'): array
     {
+        return $this->run($clinic, $actor, $source, $input, $revision, $directConfirm, $channel);
+    }
+
+    /** Creation owns the transaction and replay claim, including this exact distribution. */
+    public function distributeCreated(int $clinic, int $actor, int $source, array $distribution): void
+    {
+        $rows = $distribution['rows'] ?? null;
+        $credit = $distribution['credit'] ?? null;
+        if ($this->db->transDepth !== 1 || \App\Libraries\ApiRuntimeContext::getUserId() !== null
+            || !is_array($rows) || !$rows || count($rows) > FinanceStatementReadService::PAGE_SIZE
+            || !is_string($credit) || !preg_match('/^[0-9]{1,10}\.[0-9]{2}$/D', $credit)) {
+            throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
+        }
+        $legs = $due = [];
+        foreach ($rows as $id => $row) {
+            $id = self::id($id);
+            if (!is_string($row['amount'] ?? null) || !is_string($row['due'] ?? null)) {
+                throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT');
+            }
+            $legs[$id] = self::amount($row['amount']);
+            $due[$id] = self::amount($row['due']);
+        }
+        ksort($legs, SORT_NUMERIC);
+        $this->run($clinic, $actor, $source, [
+            'operation'=>'apply', 'reason'=>lang('ReceiptHandoff.distribute'), 'key'=>bin2hex(random_bytes(16)),
+        ], null, true, 'web', compact('legs', 'due', 'credit'));
+    }
+
+    private function run(int $clinic, int $actor, int $source, array $input, ?string $revision,
+        bool $directConfirm, string $channel, ?array $creation = null): array
+    {
         $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
         $note = $input['note'] ?? '';
         $key = $input['key'] ?? '';
@@ -1710,21 +1741,22 @@ final class ReceiptAllocation
             $requestedDate = $value;
         }
 
-        [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount] = self::parseInputs($operation, $source, $input);
+        [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount] = $creation === null
+            ? self::parseInputs($operation, $source, $input) : [$creation['legs'], null, 0, null, null];
         $explicitInvoiceIds = array_keys($legs);
         if ($refundFrom !== null) $explicitInvoiceIds[] = $refundFrom;
         if (in_array($source, $explicitInvoiceIds, true)) {
             throw new FinanceSettlementConflict('RECEIPT_SAME_INVOICE', 400);
         }
 
-        if ($this->db->transDepth || !$this->db->transBegin()) {
+        if ($creation === null && ($this->db->transDepth || !$this->db->transBegin())) {
             throw new \DomainException();
         }
         try {
             // Membership and role writers take the clinic mutex first. Exact query preserved for race observers.
             $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
             SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
-            $this->assertAuthorized($clinic, $actor, $replacement !== null || ($channel === 'api' && $operation === 'refund'));
+            $this->assertAuthorized($clinic, $actor, $creation !== null || $replacement !== null || ($channel === 'api' && $operation === 'refund'));
 
             $terms = [
                 $actor, $source, $operation, $reason, $note, $legs,
@@ -1760,7 +1792,7 @@ final class ReceiptAllocation
             $priorRows = $this->db->query($previous . ' ORDER BY leg FOR UPDATE')->getResultArray();
             if ($priorRows) {
                 $matched = ($revision !== null || $directConfirm) && hash_equals((string)$priorRows[0]['input_hash'], $hash);
-                if (!$matched) {
+                if ($creation !== null || !$matched) {
                     throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
                 }
                 $resultRow = $priorRows[0];
@@ -1866,6 +1898,10 @@ final class ReceiptAllocation
             $effectiveClassification = $history !== [] ? 'linked_funds'
                 : ($classValid ? $storedClass['classification'] : ($voidOnly ? 'mistaken_entry' : ($needsClassify ? 'patient_advance' : 'same_day_direct')));
 
+            if ($creation !== null && ($history || !$classValid || (int)$receipt['created_by'] !== $actor
+                || $total !== array_sum($legs) + Money::nonNegative($creation['credit']))) {
+                throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+            }
             $releaseLegs = [];
             if ($operation === 'apply') {
                 if (array_sum($legs) > $state['free']) {
@@ -1952,6 +1988,9 @@ final class ReceiptAllocation
                 }
                 $position = (new InvoiceCorrectionService($this->db))->position($clinic, $id, true);
                 $before = $position['outstanding_cents'];
+                if ($creation !== null && $before !== $creation['due'][$id]) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+                }
                 $credit = $position['patient_credit_cents'];
                 $cached = Money::cents($row['balance_due']);
                 // A price reduction preserves the original invoice. Release only its cash-backed excess.
@@ -2184,7 +2223,7 @@ final class ReceiptAllocation
             if (!$this->db->table('activity_logs')->insert($audit + [
                 'action'=>$event, 'entity_id'=>$source, 'description'=>$event,
                 'metadata'=>json_encode($meta, JSON_THROW_ON_ERROR),
-            ]) || !$this->db->transStatus() || !$this->db->transCommit()) {
+            ]) || !$this->db->transStatus() || ($creation === null && !$this->db->transCommit())) {
                 throw new \RuntimeException();
             }
             return [
@@ -2196,7 +2235,7 @@ final class ReceiptAllocation
                 'operation' => $operation,
             ];
         } catch (\Throwable $e) {
-            $this->db->transRollback();
+            if ($creation === null) $this->db->transRollback();
             throw $e;
         }
     }

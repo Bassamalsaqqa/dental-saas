@@ -272,10 +272,10 @@ final class FinanceStatementReadService
     /** Resolve the heading, historical payee and current action currency in the detail snapshot. */
     public function selectedStatement(int $clinic, string $kind, int $id, ?string $anchor, string $start,
         string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit,
-        ?string $salaryTag = null, bool $receive = false): array
+        ?string $salaryTag = null, bool $receive = false, bool $distribute = false): array
     {
         return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $salaryTag, $start, $end, $withSettlements,
-            $page, $eventPage, $currency, $emit, $receive) {
+            $page, $eventPage, $currency, $emit, $receive, $distribute) {
             $account = $this->accounts($clinic, $kind, '', $id, $anchor ?? $end, exactDate: $anchor !== null)[0] ?? null;
             if (!$account || ($kind === 'salary' && $salaryTag !== null
                 && !hash_equals(self::salaryTag($clinic, $account['name']), $salaryTag))) {
@@ -285,7 +285,12 @@ final class FinanceStatementReadService
             if ($receive && $kind === 'patient' && $withSettlements && $page !== null && !$emit
                 && $start === '' && $end === '9999-12-31') {
                 $base = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN';
-                $open = $this->openInvoices($clinic, $scope, $base, $page);
+                $distribute = $distribute && ReceiptAllocation::correctionsAvailable($this->db);
+                $open = $this->openInvoices($clinic, $scope, $base, $page, $distribute);
+                if ($distribute) {
+                    $open = (new ReceiptAllocation($this->db))->annotateChoices($clinic, $scope, $base,
+                        ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate(), $open);
+                }
                 $statement = ['open_invoices' => $open, 'rows_count' => $open['count'], 'rows_page' => $open['page']];
                 return compact('account', 'scope', 'base', 'statement');
             }

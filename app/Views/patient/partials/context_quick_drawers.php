@@ -217,12 +217,12 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'isPayment' => true,
             'receiptInDrawer' => true,
             'offerAllocation' => !empty($offerAllocation),
-            'keepCredit' => $drawerPicker['restore'] && ($financeRetry['draft']['after_payment'] ?? '') === 'credit',
+            'paymentDraft' => $drawerPicker['restore'] ? ($financeRetry['draft'] ?? []) : [],
             'receiptPatientId' => (string) $patientId,
             'canReceiveInvoicePayment' => $v4Can('finance', 'view') && $v4Can('finance', 'edit'),
             'receiptReturned' => false,
         ]) : '';
-        $body = $formWrap($financeFormId, base_url('finance/store'), $reminder . view('finance/partials/form_fields', [
+        $body = $formWrap($financeFormId, base_url('finance/store'), view('finance/partials/form_fields', [
             'inPatientDrawer' => true,
             'financeRetry' => $drawerPicker['restore'] ? $financeRetry : null,
             'contextual' => true,
@@ -238,7 +238,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'clinical_charge_lines' => $lines,
             'drawer_picker' => $drawerPicker,
             'is_rtl' => $isRtl,
-        ]), $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
+        ]) . $reminder, $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
         ?>
         <?= view('components/app_drawer', $drawerIdentity + [
             'id' => $drawerId,

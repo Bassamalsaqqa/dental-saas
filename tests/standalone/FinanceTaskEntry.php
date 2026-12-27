@@ -143,6 +143,9 @@ foreach (['en', 'ar'] as $locale) {
     $active = view('finance/index', $data + ['receipt_corrections_enabled' => true]);
     check(str_contains($active, esc(lang('ReceiptLink.linkRefund'))) && !str_contains($active, esc(lang('ReceiptLink.refundPaused'))),
         'active receipt refund handoff');
+    check(str_contains($active, 'name="after_payment" value="distribute"')
+        && str_contains($active, 'name="after_payment" value="credit"')
+        && !str_contains($ledger, 'data-invoice-editor'), 'distribution respects the receipt switch');
     $quick = explode('</template>', explode('data-native-template="expense">', $ledger, 2)[1], 2)[0];
     check(!str_contains($quick, 'value="inventory_purchase"') && str_contains($ledger, 'data-native-create="full-page" href="/finance/expenses/create?category=laboratory'), 'specialized bills stay separate');
     if (($argv[1] ?? '') === '--render' && ($argv[2] ?? '') === $locale) {

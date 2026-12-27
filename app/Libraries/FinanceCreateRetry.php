@@ -66,11 +66,21 @@ final class FinanceCreateRetry
             $path = 'finance';
         } elseif ($patient && (($type === 'payment' && $source === 'patientPaymentDrawer')
             || ($type === 'invoice' && in_array($source, ['patientChargeDrawer', 'patientChargeDrawer_reselect'], true)))) {
-            if ($type === 'payment' && ($post['after_payment'] ?? '') === 'credit') {
-                $draft['after_payment'] = 'credit';
-            }
             $form = $type === 'payment' ? 'patientPaymentDrawer' : 'patientChargeDrawer';
             $path = 'patient/' . $patient . '/finance';
+        }
+        if ($type === 'payment' && in_array($post['after_payment'] ?? null, ['credit', 'distribute'], true)) {
+            $draft['after_payment'] = $post['after_payment'];
+            $rows = $post['distribution']['rows'] ?? null;
+            if ($draft['after_payment'] === 'distribute' && is_array($rows)
+                && count($rows) <= \App\Services\FinanceStatementReadService::PAGE_SIZE) {
+                foreach ($rows as $id=>$row) {
+                    if (is_int($id) && $id > 0 && is_string($row['amount'] ?? null) && strlen($row['amount']) <= 32
+                        && is_string($row['due'] ?? null) && strlen($row['due']) <= 16) {
+                        $draft['distribution'][$id] = ['amount'=>$row['amount'], 'due'=>$row['due']];
+                    }
+                }
+            }
         }
         $drawer = str_starts_with($path, 'patient/');
         if (!$drawer) {

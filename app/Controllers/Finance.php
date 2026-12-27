@@ -1101,6 +1101,7 @@ class Finance extends BaseController
         );
 
         $data = $choices + [
+            'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'incomeRoute' => $income,
             'title' => 'New Financial Transaction',
             'can_initial_receipt' => config('FinanceCheckout')->enabled && $this->hasActorPermission('finance', 'edit'),
@@ -1634,6 +1635,16 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
+        $intent = $this->request->getPost('after_payment');
+        $distribution = $this->request->getPost('distribution');
+        if (!in_array($intent, [null, 'allocate', 'credit', 'distribute'], true)
+            || ($intent !== null && $this->request->getPost('transaction_type') !== 'payment')
+            || ($intent === 'distribute' ? !is_array($distribution) || !isset($distribution['rows'])
+                || !\App\Services\FinanceSettlementRequestService::validCreationKey($this->request->getPost('request_key'))
+                : $distribution !== null)) {
+            return $this->retryCreate(lang('ReceiptHandoff.changedSplit'));
+        }
+
         $checkoutRequested = $this->request->getPost('initial_receipt') === '1';
         $rawCheckout = $this->request->getPost('initial_receipt');
         if ($rawCheckout !== null && $rawCheckout !== '' && $rawCheckout !== '0' && $rawCheckout !== '1') {
@@ -1915,19 +1926,22 @@ class Finance extends BaseController
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
             if ($transactionType === 'payment') {
-                $advance = (new \App\Services\ReceiptAllocation($this->db))->recordAdvance(
+                $receipts = new \App\Services\ReceiptAllocation($this->db);
+                $advance = $receipts->recordAdvance(
                     $this->lockOwnedFinanceRow((int) $clinicId, (int) $financeId), $this->resolveActorUserId(), $baseCurrency, $today
                 );
-                if ($this->request->getPost('after_payment') === 'allocate') {
+                if ($intent === 'allocate' || $intent === 'distribute') {
                     if (!$advance || filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN)
                         || !\App\Services\ReceiptAllocation::writesEnabled() || !$this->clinicWorkAllowed()
                         || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')) {
                         throw new \DomainException(lang('ReceiptHandoff.limited'));
                     }
-                    $allocationTarget = 'finance/' . $financeId . '?' . http_build_query([
-                        'correct' => 1, 'receipt_action' => 'apply',
-                        'return_to' => $this->resolveTransactionReturnTo($this->request->getPost('return_to'), (int) $clinicId, (int) $financeData['patient_id']),
-                    ]) . '#receipt-links';
+                    if ($intent === 'allocate') {
+                        $allocationTarget = 'finance/' . $financeId . '?' . http_build_query([
+                            'correct' => 1, 'receipt_action' => 'apply',
+                            'return_to' => $this->resolveTransactionReturnTo($this->request->getPost('return_to'), (int) $clinicId, (int) $financeData['patient_id']),
+                        ]) . '#receipt-links';
+                    }
                 }
             }
             $audit = ['booked_currency' => $baseCurrency];
@@ -1949,6 +1963,9 @@ class Finance extends BaseController
             );
 
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }
+            if ($intent === 'distribute') {
+                $receipts->distributeCreated((int)$clinicId, $this->resolveActorUserId(), (int)$financeId, $distribution);
+            }
             if ($creationClaim) {
                 $this->settlementRequests()->completeCreation($creationClaim, (int) $financeId,
                     billedExam: $usingClinicalChargeLines ? (int)$financeData['examination_id'] : null);
@@ -1986,7 +2003,8 @@ class Finance extends BaseController
                 $this->rollbackFinanceUpload($undoUpload ?? null);
             }
             if ($e instanceof \App\Services\FinanceSettlementConflict) {
-                return $this->retryCreate(lang('Finance.settlementConflictHelp'));
+                return $this->retryCreate(lang($intent === 'distribute' && $e->reason === 'SETTLEMENT_STALE'
+                    ? 'ReceiptHandoff.changedSplit' : 'Finance.settlementConflictHelp'));
             }
             log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
             return $this->retryCreate($e instanceof \DomainException ? $e->getMessage()
@@ -3077,7 +3095,9 @@ class Finance extends BaseController
                 $salaryKey ? $anchor[1] : null, $start, $through, $interactive && $this->hasActorPermission('finance', 'edit'),
                 $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit, $anchor[3] ?? null,
                 receive: $interactive && $kind === 'patient' && $this->request->getGet('task') === 'receive'
-                    && $start === '' && $end === '' && $this->hasActorPermission('finance','edit'));
+                    && $start === '' && $end === '' && $this->hasActorPermission('finance','edit'),
+                distribute: $read('lookup') === 'invoices' && $read('distribute') === '1'
+                    && $this->clinicWorkAllowed() && $this->hasActorPermission('finance', 'create'));
             if (!$selection && isset($anchor[3])) {
                 return ['stale_salary' => true];
             }

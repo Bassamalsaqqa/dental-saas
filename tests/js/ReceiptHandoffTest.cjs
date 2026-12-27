@@ -11,7 +11,7 @@ const calculator = readFileSync(join(root, 'public/assets/js/finance-calc.js'), 
 const sections = readFileSync(join(root, 'public/assets/js/studio-patient-sections.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(returning = '', {drawer = false, allocation = false, approvedReturn} = {}) {
+function setup(returning = '', {drawer = false, allocation = false, draft, approvedReturn} = {}) {
     const requests = [], drafts = [], nodes = {};
     let focused, destination;
     const element = (value = '') => Object.assign(new EventTarget(), {
@@ -19,7 +19,7 @@ function setup(returning = '', {drawer = false, allocation = false, approvedRetu
         focus() { focused = this; },
         setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
         click() { this.dispatchEvent(Object.assign(new Event('click', {cancelable: true}), {button: 0})); },
-        append(child) { this.children.push(child); },
+        append(...children) { this.children.push(...children); },
         replaceChildren() { this.children = []; },
         querySelector(selector) {
             if (selector === 'button') return this.children[0]?.children[0];
@@ -28,7 +28,7 @@ function setup(returning = '', {drawer = false, allocation = false, approvedRetu
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        draft, applied:'applied', creditLeft:'credit', invalidSplit:'invalid', changedSplit:'review', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -36,7 +36,7 @@ function setup(returning = '', {drawer = false, allocation = false, approvedRetu
         patient_id:element(returning), amount_original:element('74.00'), exchange_rate:element(''), payment_method:element('card'),
         notes:element('private reference'), paid_date:element('2026-09-11')
     };
-    if (allocation) fields.after_payment = element('allocate');
+    if (allocation) fields.after_payment = element('distribute');
     fields.amount_original.type = fields.exchange_rate.type = 'number';
     form.dataset.baseCurrency = 'ILS';
     form.isConnected = true;
@@ -86,7 +86,7 @@ function setup(returning = '', {drawer = false, allocation = false, approvedRetu
 }
 
 const page = (patient, overrides = {}) => ({patient, count:101, page:1, pages:2, total:'350.01', currency:'ILS',
-    uncertain:false, incompatible:false, rows:[{id:81, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
+    uncertain:false, incompatible:false, rows:[{id:81, eligible:true, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
 
 test('distribution follows verified invoices and cannot carry over to a different patient', async () => {
     const app = setup('', {allocation:true});
@@ -94,7 +94,7 @@ test('distribution follows verified invoices and cannot carry over to a differen
     app.requests[0].respond(page(7));
     await settle();
     assert.equal(app.node('distribution').disabled, false);
-    assert.equal(app.choose.hidden, true);
+    assert.equal(app.choose.hidden, false);
     app.fields.payment_method.value = 'check';
     app.form.dispatchEvent(new Event('change'));
     assert.equal(app.node('distribution').disabled, true);
@@ -107,6 +107,72 @@ test('distribution follows verified invoices and cannot carry over to a differen
     app.requests[1].respond(page(8, {count:0, rows:[]}));
     await settle();
     assert.equal(app.node('distribution').hidden, true);
+});
+
+const invoices = [
+    {id:8, number:'INV-8', due:'500.00', eligible:true},
+    {id:9, number:'INV-9', due:'1000.00', eligible:true},
+    {id:10, number:'INV-10', due:'8.00', eligible:true},
+].map(row => ({date:'2026-10-01', ...row}));
+
+test('suggests oldest eligible amounts, retains edits, checks cents and allows explicit credit', async () => {
+    const app = setup('', {allocation:true});
+    app.fields.amount_original.value = '700.00';
+    app.pick('7');
+    const submit = () => app.form.dispatchEvent(new Event('submit', {cancelable:true}));
+    assert.equal(submit(), false);
+    assert.equal(app.requests[0].url.searchParams.get('distribute'), '1');
+    app.requests[0].respond(page(7, {rows:[{...invoices[0], id:6, eligible:false}, ...invoices]}));
+    await settle();
+    const rows = app.node('rows').children;
+    const [first, second, third] = rows.map(row => row.children[0]);
+    assert.deepEqual([first.value,second.value,third.value], ['500.00','200.00','']);
+    assert.equal(rows[2].hidden, true);
+    app.node('more').click();
+    assert.equal(app.focus(), third);
+    assert.equal(rows[2].hidden, false);
+    const edit = (field,value) => {
+        field.value = value;
+        field.dispatchEvent(new Event('input'));
+        app.form.dispatchEvent(new Event('input'));
+    };
+    edit(first, '٤٠٠٫٠٠');
+    edit(second, '299.99');
+    assert.equal(app.node('credit').value, '0.01');
+    assert.equal(submit(), true);
+    assert.equal(first.value, '400.00');
+    assert.equal(first.name, 'distribution[rows][8][amount]');
+    assert.equal(rows[1].children[1].value, '1000.00');
+    assert.equal(third.name, '');
+    edit(third, '0.001');
+    assert.equal(submit(), false);
+    edit(third, '0.02');
+    assert.equal(submit(), false);
+    edit(third, '0.01');
+    assert.equal(app.node('credit').value, '0.00');
+    edit(app.fields.amount_original, '600.00');
+    assert.equal(submit(), false);
+    assert.equal(first.value, '400.00');
+    app.fields.after_payment.value = 'credit';
+    app.form.dispatchEvent(new Event('change'));
+    assert.equal(app.node('editor').disabled, true);
+    assert.equal(submit(), true);
+    app.fields.after_payment.value = 'distribute';
+    app.form.dispatchEvent(new Event('change'));
+    app.node('suggest').click();
+    assert.equal(second.value,'100.00');
+    assert.equal(submit(), true);
+});
+
+test('retry keeps entered amounts against fresh dues without silently moving them', async () => {
+    const app = setup('7', {allocation:true, draft:{patient:'7', rows:{8:{due:'600.00',amount:'550.00'}}}});
+    app.fields.amount_original.value = '600.00';
+    app.requests[0].respond(page(7, {rows:invoices}));
+    await settle();
+    assert.equal(app.node('rows').children[0].children[0].value, '550.00');
+    assert.equal(app.node('rows').children[1].children[0].value, '');
+    assert.equal(app.form.dispatchEvent(new Event('submit', {cancelable:true})), false);
+    assert.match(app.node('status').textContent, /review/);
 });
 
 test('drawer waits for module and verified lookup, recovers in place after failed import', async () => {

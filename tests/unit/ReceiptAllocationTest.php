@@ -312,7 +312,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
-    private function recordWebPayment(int $clinic, string $paid, array $terms = []): string
+    private function recordWebPayment(int $clinic, string $paid, array $terms = [], bool $expectRetry = false): string
     {
         $hash = service('security')->getHash();
         $sec = config('Security');
@@ -326,6 +326,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             'rendered_context'=>\App\Libraries\StudioContext::marker(), $sec->tokenName=>$hash,
         ]);
         $normalPost->assertRedirect();
+        if ($expectRetry) {
+            self::assertStringContainsString('retry=', $normalPost->getRedirectUrl());
+            return $normalPost->getRedirectUrl();
+        }
         if (str_contains($normalPost->getRedirectUrl(), 'retry=')) {
             $retry = \App\Libraries\FormRetry::take(session(), 'finance/create', explode('retry=', $normalPost->getRedirectUrl())[1]);
             self::fail(json_encode([$retry['error'] ?? null, $retry['errors'] ?? []], JSON_UNESCAPED_UNICODE));
@@ -383,6 +387,59 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->withSession()->get("/patient/$patient?tab=finances")->assertSee('400.00 ILS');
         $stats = json_decode($this->withSession()->get('/finance/stats')->getJSON(), true, flags:JSON_THROW_ON_ERROR);
         self::assertEquals([400,0,400], [$stats['money_received'],$stats['money_paid'],$stats['recorded_funds']]);
+    }
+
+    public function testPaymentDistributionIsAtomicAndReplayBound(): void
+    {
+        $this->ensureLinkSchema();
+        $today = $this->day();
+        $second = $this->record(1000);
+        $first = $this->record(500, false, $this->shiftDay($today, -1));
+        $url = "/finance/statements?kind=patient&task=receive&lookup=invoices&distribute=1&account={$this->patient}";
+        $lookup = $this->withSession()->withHeaders(['X-Studio-Context'=>\App\Libraries\StudioContext::marker(),
+            'X-Requested-With'=>'XMLHttpRequest'])->get($url);
+        $lookup->assertOK();
+        $rows = json_decode($lookup->getJSON(), true, flags:JSON_THROW_ON_ERROR)['rows'];
+        self::assertSame([$first, $second], array_column($rows, 'id'));
+        self::assertSame([true, true], array_column($rows, 'eligible'));
+        $terms = ['amount_original'=>'700.00', 'request_key'=>bin2hex(random_bytes(24)), 'after_payment'=>'distribute',
+            'distribution'=>['credit'=>'0.00', 'rows'=>[
+                $first=>['due'=>'500.00', 'amount'=>'400.00'], $second=>['due'=>'1000.00', 'amount'=>'300.00'],
+            ]]];
+        $save = fn(array $post, bool $retry = true) => $this->recordWebPayment($this->clinic, $today, $post, $retry);
+        $balances = fn() => array_column($this->db->table('finances')->where('clinic_id', $this->clinic)
+            ->whereIn('id', [$first, $second])->orderBy('id')->get()->getResultArray(), 'balance_due');
+        $count = fn(string $table) => $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults();
+        $initial = $count('finances');
+        $stale = $terms;
+        $stale['distribution']['rows'][$second]['due'] = '1100.00';
+        $save($stale);
+        $invalid = $terms;
+        $invalid['distribution']['rows'][$first]['amount'] = '400.001';
+        $save($invalid);
+        $save(['request_key'=>''] + $terms);
+        $save(['after_payment'=>'credit'] + $terms);
+        $this->setReceiptLinksEnabled(false);
+        $save($terms);
+        $this->setReceiptLinksEnabled(true);
+        $this->withFailureTrigger('fail_split', 'finance_receipt_links', 'NEW.leg=2', function () use ($save, $terms) {
+            $save($terms);
+            $this->db->resetTransStatus();
+        });
+        self::assertSame($initial, $count('finances'));
+        self::assertSame(0, $count('finance_receipt_links'));
+        self::assertSame(['1000.00','500.00'], $balances());
+        $save($terms, false);
+        $save($terms, false);
+        $save($stale);
+        self::assertSame($initial + 1, $count('finances'));
+        self::assertSame(2, $count('finance_receipt_links'));
+        self::assertSame(['700.00','100.00'], $balances());
+        $this->withSession()->withHeaders([])->get("/patient/{$this->patient}?tab=finances")->assertSee('800.00 ILS');
+        $save(['request_key'=>bin2hex(random_bytes(24))] + $terms);
+        $save(['after_payment'=>'credit', 'request_key'=>bin2hex(random_bytes(24))], false);
+        self::assertSame(['700.00','100.00'], $balances());
+        self::assertSame($initial + 2, $count('finances'));
     }
 
     public function testReviewingANewPaymentLeavesInvoicesUntouchedUntilConfirmation(): void
