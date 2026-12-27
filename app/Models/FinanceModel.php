@@ -573,9 +573,10 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        $this->applyDirectorySearch($builder, (string) $search);
+        $this->applyDirectorySearch($builder, (string) $search, (int)$clinicId);
 
         $rows = $builder->orderBy($orderColumn, $orderDir)->limit($limit, $offset)->find();
+        $rows = (new \App\Services\MoneyTrailService($this->db))->displayDocuments((int)$clinicId, $rows);
         return $this->withInvoiceCorrectionBalances($rows, (int) $clinicId);
     }
 
@@ -588,12 +589,12 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        $this->applyDirectorySearch($builder, (string) $search);
+        $this->applyDirectorySearch($builder, (string) $search, (int)$clinicId);
 
         return $builder->countAllResults();
     }
 
-    private function applyDirectorySearch($builder, string $search): void
+    private function applyDirectorySearch($builder, string $search, int $clinic): void
     {
         $normalized = \App\Libraries\PersonNameSearch::normalize($search);
         if ($normalized === '') {
@@ -605,7 +606,9 @@ class FinanceModel extends TenantAwareModel
             ->like('finances.id', $literal);
         \App\Libraries\PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $normalized);
         $builder->orLike('patients.phone', $literal)
-            ->orLike('finances.description', $literal)
+            ->orGroupStart()->like('finances.description', $literal)
+                ->whereNotIn('finances.id', (new \App\Services\MoneyTrailService($this->db))->affectedDocuments($clinic))
+            ->groupEnd()
             ->orLike('finances.transaction_id', $literal)
             ->orLike('finances.counterparty_name', $literal)
             ->orLike('finances.expense_category', $literal)

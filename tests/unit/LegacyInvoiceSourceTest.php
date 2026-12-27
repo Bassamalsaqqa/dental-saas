@@ -38,6 +38,20 @@ final class LegacyInvoiceSourceTest extends CIUnitTestCase
             'source_entity_id'=>11],true,true);
         self::assertCount(1,$links);
         self::assertStringContainsString('examination/11',array_key_first($links));
+        $db->query("CREATE TABLE {$prefix}clinical_charge_lines (clinic_id,patient_id,finance_id,treatment_id,examination_id,source_entity_type,source_entity_id)");
+        $db->resetDataCache();
+        $db->query("INSERT INTO {$prefix}clinical_charge_lines VALUES (1,7,4,NULL,NULL,'treatment',3),
+            (1,7,4,NULL,11,'examination',11), (1,7,5,3,NULL,NULL,NULL), (2,7,6,NULL,9,NULL,NULL)");
+        $rows = [];
+        foreach (range(1,7) as $id) {
+            $rows[] = ['id'=>$id, 'description'=>'copied', 'service_type'=>'copied'];
+        }
+        $visible = $trail->displayDocuments(1, $rows);
+        foreach ($visible as $row) {
+            self::assertSame($row['id'] > 5, $row['description'] === 'copied');
+            self::assertSame($row['id'] > 5, $row['service_type'] === 'copied');
+        }
+        self::assertSame('copied', $rows[0]['description']);
         $db->close();
     }
 }

@@ -189,8 +189,26 @@ class MoneyTrailService
         );
     }
 
-    private function documentSources(): \CodeIgniter\Database\BaseBuilder
+    private function chargeError(): string
     {
+        $treatments = $this->db->escapeIdentifiers($this->db->prefixTable('treatments'));
+        return ExaminationError::predicate($this->db, 'ccl.clinic_id',
+            "ccl.examination_id,t.examination_id,CASE WHEN ccl.source_entity_type='examination' THEN ccl.source_entity_id END,
+             (SELECT src.examination_id FROM $treatments src WHERE ccl.source_entity_type='treatment'
+                AND src.id=ccl.source_entity_id AND src.clinic_id=ccl.clinic_id AND src.patient_id=ccl.patient_id)");
+    }
+
+    private function documentSources(bool $onlyAffected = false): \CodeIgniter\Database\BaseBuilder
+    {
+        $lineError = '';
+        // A trace can contain only a subset of the invoice's lines.
+        if (ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') !== '0' && $this->db->tableExists('clinical_charge_lines')) {
+            $lines = $this->db->table('clinical_charge_lines ccl')->select('1', false)
+                ->join('treatments t', 't.id=ccl.treatment_id AND t.clinic_id=ccl.clinic_id AND t.patient_id=ccl.patient_id', 'left')
+                ->where('ccl.clinic_id=f.clinic_id AND ccl.finance_id=f.id', null, false)
+                ->where($this->chargeError(), null, false);
+            $lineError = ' OR EXISTS (' . $lines->getCompiledSelect() . ')';
+        }
         $builder = $this->db->table('finances f');
         $exams = 'f.examination_id';
         // Older invoices can retain a copied description without any charge lines.
@@ -199,14 +217,37 @@ class MoneyTrailService
                 . ' AND ft.clinic_id = f.clinic_id AND ft.patient_id = f.patient_id', 'left');
             $exams .= ", CASE WHEN f.source_entity_type = 'examination' THEN f.source_entity_id END, ft.examination_id";
         }
-        return $builder->select(ExaminationError::predicate($this->db, 'f.clinic_id', $exams) . ' AS entered_in_error', false);
+        $error = ExaminationError::predicate($this->db, 'f.clinic_id', $exams);
+        $error = "($error$lineError)";
+        return $onlyAffected ? $builder->select('f.id')->where($error . ' = 1', null, false)
+            : $builder->select($error . ' AS entered_in_error', false);
+    }
+
+    public function affectedDocuments(int $clinic): \CodeIgniter\Database\BaseBuilder
+    {
+        return $this->documentSources(true)->where('f.clinic_id', $clinic);
+    }
+
+    public function displayDocuments(int $clinic, array $rows): array
+    {
+        if (!$rows) return [];
+        $affected = $this->affectedDocuments($clinic)->whereIn('f.id', array_column($rows, 'id'))->get()->getResultArray();
+        $ids = array_flip(array_column($affected, 'id'));
+        foreach ($rows as $key=>$row) {
+            if (isset($ids[$row['id']])) $rows[$key] = self::concealDocument($row);
+        }
+        return $rows;
+    }
+
+    public static function concealDocument(array $row): array
+    {
+        $row['description'] = lang('Finance.affectedCharge');
+        $row['notes'] = $row['service_details'] = $row['service_type'] = '';
+        return $row;
     }
 
     public function documentNeedsReview(array $invoice): bool
     {
-        if (empty($invoice['examination_id']) && !in_array($invoice['source_entity_type'] ?? '', ['examination','treatment'], true)) {
-            return false;
-        }
         return (bool)$this->documentSources()->where(['f.clinic_id'=>$invoice['clinic_id'], 'f.id'=>$invoice['id']])
             ->get()->getRow('entered_in_error');
     }
@@ -224,11 +265,15 @@ class MoneyTrailService
             is_array($value) ? $builder->whereIn($field, $value) : $builder->where($field, $value);
         }
 
-        return $builder
+        $rows = $builder
             ->orderBy('COALESCE(f.transaction_date, f.paid_date, DATE(f.created_at))', 'DESC', false)
             ->orderBy('f.id', 'DESC')
             ->get()
             ->getResultArray();
+        foreach ($rows as $key=>$row) {
+            if (!empty($row['entered_in_error'])) $rows[$key] = self::concealDocument($row);
+        }
+        return $rows;
     }
 
     public function correctionSources(array $invoice, bool $treatments, bool $exams): array
@@ -293,7 +338,7 @@ class MoneyTrailService
             is_array($value) ? $builder->whereIn($field, $value) : $builder->where($field, $value);
         }
 
-        $builder->select(ExaminationError::chargePredicate($this->db, 'ccl') . ' AS entered_in_error', false);
+        $builder->select($this->chargeError() . ' AS entered_in_error', false);
         if ($invoice) {
             $rows = $builder->select('u.first_name AS provider_first_name, u.last_name AS provider_last_name')
                 ->join($this->db->escapeIdentifiers($this->db->prefixTable('users')).' u', 'u.id = ccl.provider_user_id AND EXISTS (
@@ -310,11 +355,18 @@ class MoneyTrailService
         }
 
         $builder->select(\App\Models\ClinicalChargeLineModel::conflictProjection($this->db) . ' AS charge_conflict', false);
-        return $builder
+        $rows = $builder
             ->orderBy('ccl.charge_date', 'DESC')
             ->orderBy('ccl.id', 'DESC')
             ->get()
             ->getResultArray();
+        foreach ($rows as $key=>$row) {
+            if (empty($row['entered_in_error'])) continue;
+            $rows[$key]['procedure_name'] = lang('Finance.affectedCharge');
+            unset($rows[$key]['linked_treatment'], $rows[$key]['linked_examination'], $rows[$key]['treatment_name'],
+                $rows[$key]['treatment_number'], $rows[$key]['examination_number']);
+        }
+        return $rows;
     }
 
     public function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
@@ -380,6 +432,7 @@ class MoneyTrailService
             return [];
         }
         $query = $this->db->table('inventory_usage iu')
+            ->select(ExaminationError::predicate($this->db, 't.clinic_id', 't.examination_id').' AS entered_in_error', false)
             ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, e.id AS examination_id, e.examination_id AS examination_number')
             ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id')
             ->join('patients p', 'p.id = t.patient_id AND p.clinic_id = t.clinic_id')
@@ -388,11 +441,18 @@ class MoneyTrailService
             ->where('t.patient_id', $patientId);
         if ($examination !== null) $query->where('e.id', $examination);
         if ($treatments !== null) $query->whereIn('t.id', $treatments);
-        return \App\Models\InventoryUsageModel::attachCostUnit(
+        $rows = \App\Models\InventoryUsageModel::attachCostUnit(
             $query,
             $this->db->escapeIdentifiers($this->db->prefixTable('finances')),
             $this->db->fieldExists('deleted_at', 'finances')
         )->orderBy('iu.usage_date', 'DESC')->orderBy('iu.id', 'DESC')->get()->getResultArray();
+        foreach ($rows as $key=>$row) {
+            if (empty($row['entered_in_error'])) continue;
+            $rows[$key]['treatment_name'] = lang('Finance.affectedCharge');
+            unset($rows[$key]['treatment_id'], $rows[$key]['treatment_number'], $rows[$key]['examination_id'],
+                $rows[$key]['examination_number'], $rows[$key]['notes']);
+        }
+        return $rows;
     }
 
     private function projectDocuments(array $financeRows, array $paymentRows, bool $ledger = false): array

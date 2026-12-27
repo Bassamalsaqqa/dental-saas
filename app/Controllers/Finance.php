@@ -4835,7 +4835,7 @@ class Finance extends BaseController
             return false;
         }
         $examination = null;
-        $finance['description'] = $finance['notes'] = $finance['service_details'] = '';
+        $finance = \App\Services\MoneyTrailService::concealDocument($finance);
         return true;
     }
 
@@ -5223,7 +5223,7 @@ class Finance extends BaseController
                 $documents->where('finances.id <', $before);
             }
             $batch = $documents->orderBy('finances.id', 'DESC')->findAll($batchSize);
-            foreach ($batch as $row) {
+            foreach ((new \App\Services\MoneyTrailService($this->db))->displayDocuments($clinic, $batch) as $row) {
                 $before = $row['id'];
                 yield $row;
             }
