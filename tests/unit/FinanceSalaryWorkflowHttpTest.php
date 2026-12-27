@@ -2441,7 +2441,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->markVisitAndCheckOriginals($exam,$this->actor);
         $db->transBegin();
         try {
-            self::assertSame(['direct'=>false,'charges'=>[$affected]], $trail->correctionReview($document, true));
+            $review = $trail->correctionReview($document, true);
+            self::assertFalse($review['direct']);
+            self::assertSame([$affected], $review['charges']);
+            self::assertArrayHasKey('revision', $review);
         } finally {
             $db->transRollback();
         }
@@ -2487,6 +2490,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
             self::assertSame('Copied finding 73',$db->table('finances')->where('id',$id)->get()->getRow('description'));
         }
+        $this->login($locale);
+        $second = $insert('examinations',$scope + [
+            'examination_id'=>'E'.bin2hex(random_bytes(5)), 'examination_date'=>'2026-01-02',
+            'examination_type'=>'initial','chief_complaint'=>'Second assessment','status'=>'completed','created_by'=>$this->actor,
+        ]);
+        $legacy = $insert('finances', ['transaction_id'=>'LEG'.bin2hex(random_bytes(6)), 'examination_id'=>$second,
+            'source_entity_type'=>'treatment','source_entity_id'=>$treatment] + $copy);
+        $mixed = ['id'=>$legacy] + $scope;
+        $before = $trail->correctionReview($mixed);
+        self::assertTrue($before['direct']);
+        $this->markVisitAndCheckOriginals($second,$this->actor);
+        $after = $trail->correctionReview($mixed);
+        self::assertTrue($after['direct']);
+        self::assertNotSame($before['revision'], $after['revision']);
     }
 
     private function markVisitAndCheckOriginals(int $id, int $signer): void

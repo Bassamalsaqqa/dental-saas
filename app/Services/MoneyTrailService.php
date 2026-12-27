@@ -189,20 +189,20 @@ class MoneyTrailService
         );
     }
 
-    private function chargeError(bool $lock = false): string
+    private function chargeError(bool $lock = false, bool $identities = false): string
     {
         $treatments = $this->db->escapeIdentifiers($this->db->prefixTable('treatments'));
         return ExaminationError::predicate($this->db, 'ccl.clinic_id',
             "ccl.examination_id,t.examination_id,CASE WHEN ccl.source_entity_type='examination' THEN ccl.source_entity_id END,
              (SELECT src.examination_id FROM $treatments src WHERE ccl.source_entity_type='treatment'
-                AND src.id=ccl.source_entity_id AND src.clinic_id=ccl.clinic_id AND src.patient_id=ccl.patient_id" . ($lock ? ' FOR UPDATE' : '') . ')', $lock);
+                AND src.id=ccl.source_entity_id AND src.clinic_id=ccl.clinic_id AND src.patient_id=ccl.patient_id" . ($lock ? ' FOR UPDATE' : '') . ')', $lock, $identities);
     }
 
-    private function documentSources(bool $onlyAffected = false, bool $lock = false, bool $includeLines = true): \CodeIgniter\Database\BaseBuilder
+    private function documentSources(bool $onlyAffected = false, bool $lock = false, bool $identities = false): \CodeIgniter\Database\BaseBuilder
     {
         $lineError = '';
         // A trace can contain only a subset of the invoice's lines.
-        if ($includeLines && ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') !== '0' && $this->db->tableExists('clinical_charge_lines')) {
+        if (!$identities && ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') !== '0' && $this->db->tableExists('clinical_charge_lines')) {
             $lines = $this->db->table('clinical_charge_lines ccl')->select('1', false)
                 ->join('treatments t', 't.id=ccl.treatment_id AND t.clinic_id=ccl.clinic_id AND t.patient_id=ccl.patient_id', 'left')
                 ->where('ccl.clinic_id=f.clinic_id AND ccl.finance_id=f.id', null, false)
@@ -217,7 +217,7 @@ class MoneyTrailService
                 . ' AND ft.clinic_id = f.clinic_id AND ft.patient_id = f.patient_id', 'left');
             $exams .= ", CASE WHEN f.source_entity_type = 'examination' THEN f.source_entity_id END, ft.examination_id";
         }
-        $error = ExaminationError::predicate($this->db, 'f.clinic_id', $exams, $lock);
+        $error = ExaminationError::predicate($this->db, 'f.clinic_id', $exams, $lock, $identities);
         $error = "($error$lineError)";
         return $onlyAffected ? $builder->select('f.id')->where($error . ' = 1', null, false)
             : $builder->select($error . ' AS entered_in_error', false);
@@ -232,22 +232,39 @@ class MoneyTrailService
     public function correctionReview(array $invoice, bool $lock = false): array
     {
         if ($lock && !$this->db->transDepth) throw new \LogicException('A locked review requires a transaction.');
-        $query = $this->documentSources(lock:$lock, includeLines:false)
+        $query = $this->documentSources(lock:$lock, identities:true)
             ->where(['f.clinic_id'=>$invoice['clinic_id'], 'f.id'=>$invoice['id'], 'f.patient_id'=>$invoice['patient_id']]);
         $hasLines = $this->db->tableExists('clinical_charge_lines');
         if ($hasLines) {
             $query->join('clinical_charge_lines ccl', 'ccl.clinic_id=f.clinic_id AND ccl.finance_id=f.id', 'left')
                 ->join('treatments t', 't.id=ccl.treatment_id AND t.clinic_id=ccl.clinic_id AND t.patient_id=ccl.patient_id', 'left')
-                ->select('ccl.id AS charge_id')->select($this->chargeError($lock).' AS affected', false)
+                ->select('ccl.id AS charge_id')->select($this->chargeError($lock, true).' AS affected', false)
                 ->orderBy('ccl.id');
         }
         $rows = $this->db->query($query->getCompiledSelect().($lock ? ' FOR UPDATE NOWAIT' : ''))->getResultArray();
         if (!$rows) throw new \DomainException('Invoice unavailable.');
-        $ids = [];
+        return self::reviewSummary($rows);
+    }
+
+    private static function reviewSummary(array $rows): array
+    {
+        // One legacy source can reference multiple exams. Bind all matches without exposing their IDs.
+        $matches = static function (string $list): array {
+            $ids = array_map('intval', explode(',', $list));
+            sort($ids, SORT_NUMERIC);
+            return $ids;
+        };
+        $direct = !empty($rows[0]['entered_in_error']);
+        $sources = $direct ? ['document'=>$matches($rows[0]['entered_in_error'])] : [];
+        $charges = [];
         foreach ($rows as $row) {
-            if (!empty($row['affected'])) $ids[] = (int)$row['charge_id'];
+            if (empty($row['affected'])) continue;
+            $charges[] = $id = (int)$row['charge_id'];
+            $sources[$id] = $matches($row['affected']);
         }
-        return ['direct'=>(bool)$rows[0]['entered_in_error'], 'charges'=>$ids];
+        $summary = compact('direct', 'charges');
+        if ($sources) $summary['revision'] = hash('sha256', json_encode($sources, JSON_THROW_ON_ERROR));
+        return $summary;
     }
 
     public function affectedIds(int $clinic, array $ids): array

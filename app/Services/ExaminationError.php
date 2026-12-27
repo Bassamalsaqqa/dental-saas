@@ -25,14 +25,15 @@ final class ExaminationError
     }
 
     /** Internal SQL identifiers only. Lock the subquery too for a current InnoDB read. */
-    public static function predicate(BaseConnection $db, string $clinic, string $exams, bool $lock = false): string
+    public static function predicate(BaseConnection $db, string $clinic, string $exams, bool $lock = false, bool $identities = false): string
     {
         if (!$db->tableExists('examination_note_addenda') && !$db->tableExists('examination_note_signatures')) {
             return '0';
         }
         $table = $db->escapeIdentifiers($db->prefixTable('examination_note_addenda'));
         $reason = $db->getPlatform() === 'SQLite3' ? 'err.reason COLLATE BINARY' : 'BINARY err.reason';
-        return "EXISTS (SELECT 1 FROM $table err WHERE err.clinic_id=$clinic AND err.examination_id IN ($exams)"
+        $select = $identities ? '(SELECT GROUP_CONCAT(DISTINCT err.examination_id)' : 'EXISTS (SELECT 1';
+        return "$select FROM $table err WHERE err.clinic_id=$clinic AND err.examination_id IN ($exams)"
             . " AND $reason=" . $db->escape(self::REASON) . ($lock ? ' FOR UPDATE' : '') . ')';
     }
 

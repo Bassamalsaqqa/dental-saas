@@ -59,11 +59,17 @@ final class ExaminationErrorTest extends TestCase
             'clinical_lines'=>[['id'=>10],['id'=>20]],
         ];
         $payload = ['amount_original'=>'5.00', 'lines'=>[], 'reason'=>'Review', 'idempotency_key'=>str_repeat('a',32)];
-        $read = fn(bool $direct, array $charges) => $preview->invoke($service, 1, 2, 3, $payload,
-            $state + ['source_review'=>compact('direct','charges')]);
-        $original = $read(false, []);
+        $summary = new \ReflectionMethod(\App\Services\MoneyTrailService::class, 'reviewSummary');
+        $read = fn(string $direct, string $first, string $second) => $preview->invoke($service, 1, 2, 3, $payload,
+            $state + ['source_review'=>$summary->invoke(null, [
+                ['entered_in_error'=>$direct, 'charge_id'=>10, 'affected'=>$first],
+                ['entered_in_error'=>$direct, 'charge_id'=>20, 'affected'=>$second],
+            ])]);
+        $original = $read('', '', '');
         self::assertTrue($original['requires_manager_approval']);
-        foreach ([$read(false,[10]), $read(false,[20]), $read(true,[20])] as $changed) {
+        self::assertSame($read('41,42','','41,42'), $read('42,41','','42,41'));
+        foreach ([$read('','41',''), $read('','','41'), $read('41','','41'),
+            $read('41,42','','41'), $read('41,42','','41,42')] as $changed) {
             self::assertSame($original['request_hash'], $changed['request_hash']);
             self::assertSame($original['projected_position'], $changed['projected_position']);
             self::assertSame($state['provider_payments'], $changed['provider_impact']['payments']);
