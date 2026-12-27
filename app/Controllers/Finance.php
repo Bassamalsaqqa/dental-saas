@@ -4887,42 +4887,6 @@ class Finance extends BaseController
             (int) $clinicId, 'finance', (int) $finance['id'], 'invoice_print', $action);
     }
 
-    public function testFinancesData()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        try {
-            // S4-02c: Fail closed if clinic context is missing
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => 'TENANT_CONTEXT_REQUIRED'
-                ]);
-            }
-
-            // Test database connection
-            $team = $this->teamEarningsAllowed();
-            $financeCount = $this->financeModel->visibleDocuments($team)->countFinancesByClinic($clinicId);
-
-            // Get a sample finance record
-            $sampleFinance = $this->financeModel->visibleDocuments($team)->getFinancesByClinic($clinicId, 1);
-
-            return $this->response->setJSON([
-                'success' => true,
-                'finance_count' => $financeCount,
-                'sample_finance' => $sampleFinance,
-                'message' => 'Database connection successful'
-            ]);
-        } catch (\Exception $e) {
-            return $this->response->setJSON([
-                'success' => false,
-                'error' => $e->getMessage(),
-                'message' => 'Database connection failed'
-            ]);
-        }
-    }
-
     public function getFinancesData()
     {
         try {

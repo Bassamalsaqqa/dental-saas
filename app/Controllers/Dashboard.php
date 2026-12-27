@@ -197,13 +197,6 @@ class Dashboard extends BaseController
         return $this->response->noCache()->setJSON($stats);
     }
 
-    public function testChartData()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        return $this->response->setJSON(['test' => 'success', 'message' => 'Chart data endpoint is working']);
-    }
-
     public function getChartData()
     {
         try {

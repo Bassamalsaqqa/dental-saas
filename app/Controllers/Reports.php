@@ -793,17 +793,6 @@ class Reports extends BaseController
         }
     }
 
-    public function test()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        return $this->response->setJSON([
-            'status' => 'success',
-            'message' => 'Reports controller is working',
-            'timestamp' => date('Y-m-d H:i:s')
-        ]);
-    }
-
     private function getOverviewReports($startDate, $endDate, ?array $compareWindow = null)
     {
         $clinicId = session()->get('active_clinic_id');
