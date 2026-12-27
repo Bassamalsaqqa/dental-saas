@@ -27,6 +27,8 @@ final class StudioContext
         }
         if ($acting) {
             $parts[] = $read('impersonation_visit')['id'] ?? '';
+        } elseif (!$global && ($visit = $read('clinic_visit_id')) !== null) {
+            $parts[] = $visit;
         }
 
         return hash('sha256', implode(':', $parts));

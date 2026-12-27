@@ -55,7 +55,8 @@ class ClinicService
         // Clear old context
         $this->clearContext();
 
-        // Set new keys
+        // Re-selecting the same membership must not revive an earlier Studio review.
+        $this->session->set('clinic_visit_id', bin2hex(random_bytes(16)));
         $this->session->set('active_clinic_id', $membership['clinic_id']);
         $this->session->set('active_clinic_role_id', $membership['role_id']);
         $this->session->set('active_clinic_membership_id', $membership['id']); // Recommendation #3
@@ -72,7 +73,8 @@ class ClinicService
         $this->session->remove([
             'active_clinic_id', 
             'active_clinic_role_id',
-            'active_clinic_membership_id'
+            'active_clinic_membership_id',
+            'clinic_visit_id'
         ]);
         $this->session->set('global_mode', false);
     }

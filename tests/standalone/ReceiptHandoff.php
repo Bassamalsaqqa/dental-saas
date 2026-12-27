@@ -28,6 +28,15 @@ namespace CodeIgniter\Database {
         }
     }
 }
+namespace App\Services {
+    // This synthetic invoice has no affected clinical sources.
+    final class MoneyTrailService {
+        public function affectedIds(int $clinic, array $ids): array {
+            if ($clinic !== 4 || array_diff($ids, [81])) throw new \RuntimeException('Unexpected clinical review');
+            return [];
+        }
+    }
+}
 namespace {
     use App\Libraries\FormRetry;
     use App\Libraries\StudioContext;
