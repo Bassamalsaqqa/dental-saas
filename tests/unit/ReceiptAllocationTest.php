@@ -134,6 +134,33 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testLegacyConflictInApiAloneAndBesideAllocatedInvoice(): void
+    {
+        $id = $this->record(100, overrides:['amount_original'=>0, 'total_amount'=>0,
+            'discount_amount'=>10, 'tax_amount'=>9, 'balance_due'=>99]);
+        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'invoice-list');
+        $get = function (string $path) use ($token) {
+            $page = $this->withHeaders(['Authorization'=>'Bearer '.$token,
+                'X-Clinic-Id'=>(string)$this->clinic])->get('/api/v1/finances'.$path);
+            $page->assertStatus(200);
+            return json_decode($page->response()->getBody(), true, flags:JSON_THROW_ON_ERROR);
+        };
+        $solo = array_column($get(''), null, 'id')[$id];
+        foreach ([$solo, $get("/$id")] as $row) {
+            self::assertArrayHasKey('balance_due', $row);
+            self::assertNull($row['balance_due']);
+            self::assertSame('pending', $row['payment_status']);
+            self::assertSame([], array_intersect(['amount_original','discount_amount','tax_amount','invoice_correction'], array_keys($row)));
+        }
+        $this->login();
+        $other = $this->record(80);
+        $this->previewAndConfirm(new \App\Services\ReceiptAllocation($this->db), $this->record(20, true),
+            $this->linkRequest('apply', ['target'=>(string)$other,'amount'=>'20.00']));
+        $mixed = array_column($get(''), null, 'id');
+        self::assertSame($solo, $mixed[$id]);
+        self::assertSame('60.00', $mixed[$other]['invoice_correction']['remaining_base']);
+    }
+
     private function day(): string
     {
         return \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();

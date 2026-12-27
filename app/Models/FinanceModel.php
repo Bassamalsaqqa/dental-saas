@@ -910,7 +910,13 @@ class FinanceModel extends TenantAwareModel
     {
         if ($clinicId <= 0 || $rows === []) { return $rows; }
         $ids = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $key=>$row) {
+            // Resolve each current row before the page-wide fast path. A neighbouring correction
+            // must neither break the list nor turn conflicting evidence into a collectible balance.
+            if ($asOf === null && \App\Services\FinanceWebMoney::conflictingInvoiceTotal($row)) {
+                $rows[$key]['balance_due'] = null;
+                continue;
+            }
             if (($row['transaction_type'] ?? 'invoice') === 'invoice' && (int) ($row['id'] ?? 0) > 0) {
                 $ids[] = (int) $row['id'];
             }
