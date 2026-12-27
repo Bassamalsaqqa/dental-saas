@@ -340,15 +340,20 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return $normalPost->getRedirectUrl();
     }
 
-    public function testReleasingBackToTheSameBalanceInvalidatesExamReview(): void
+    private function completedExam(): int
     {
-        $this->ensureLinkSchema();
         $this->db->table('examinations')->insert([
             'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'examination_id'=>$this->prefix,
             'examination_date'=>$this->day(), 'examination_type'=>'initial', 'status'=>'completed',
             'chief_complaint'=>'Synthetic', 'treating_name_snapshot'=>'Treating',
         ]);
-        $id = (int)$this->db->insertID();
+        return (int)$this->db->insertID();
+    }
+
+    public function testReleasingBackToTheSameBalanceInvalidatesExamReview(): void
+    {
+        $this->ensureLinkSchema();
+        $id = $this->completedExam();
         $invoice = $this->record(500, false, null, ['examination_id'=>$id]);
         $receipt = $this->record(200,true);
         $exam = $this->db->table('examinations')->where('id',$id)->get()->getRowArray();
@@ -359,9 +364,33 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $service = new \App\Services\ReceiptAllocation($this->db);
         $this->previewAndConfirm($service,$receipt,$this->linkRequest('apply',['target'=>(string)$invoice,'amount'=>'50.00']));
         $this->previewAndConfirm($service,$receipt,$this->linkRequest('release',['from'=>(string)$invoice,'amount'=>'50.00']));
-        self::assertNotSame($original,$review());
-        $this->expectException(\App\Libraries\RecordChanged::class);
-        $notes->markEnteredInError($this->clinic,$id,$this->actor,'Signer',$original);
+        $released = $review();
+        self::assertNotSame($original,$released);
+        self::assertTrue($this->db->table('provider_payouts')->insert([
+            'clinic_id'=>$this->clinic, 'finance_id'=>$invoice, 'patient_id'=>$this->patient,
+            'provider_user_id'=>$this->providers[0], 'provider_type'=>'user', 'split_value'=>40,
+            'gross_amount'=>500, 'provider_share_amount'=>200, 'clinic_share_amount'=>300,
+            'provider_paid_amount'=>200, 'provider_balance_due'=>0, 'status'=>'paid', 'currency'=>'ILS',
+            'created_at'=>date('Y-m-d H:i:s'),
+        ]));
+        $payout = (int)$this->db->insertID();
+        $allocated = $review();
+        self::assertNotSame($released,$allocated);
+        self::assertTrue($this->db->table('provider_payout_payments')->insert([
+            'clinic_id'=>$this->clinic,'provider_payout_id'=>$payout,'amount'=>200,'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash','paid_date'=>$this->day(),'created_by'=>$this->actor,'created_at'=>date('Y-m-d H:i:s'),
+        ]));
+        self::assertNotSame($allocated,$review());
+        foreach ([$original,$released,$allocated] as $stale) {
+            try {
+                $notes->markEnteredInError($this->clinic,$id,$this->actor,'Signer',$stale);
+                self::fail('Stale correction accepted');
+            } catch (\App\Libraries\RecordChanged) {
+                self::assertSame(0,$this->db->transDepth);
+            }
+        }
+        $notes->markEnteredInError($this->clinic,$id,$this->actor,'Signer',$review());
+        self::assertTrue(\App\Services\ExaminationError::blocked($this->db,$this->clinic,$id,false));
     }
 
     public function testMethodCorrectionRetainsSplitAndRollsBackIfReapplicationFails(): void
@@ -2747,7 +2776,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $this->originalReceiptLinksEnabled = null;
         }
         if (isset($this->clinic)) {
-            foreach (['finance_receipt_links','finance_payments','provider_payouts','finances','examination_note_addenda','examination_note_signatures','examinations'] as $table) {
+            foreach (['finance_receipt_links','finance_payments','provider_payout_payments','provider_payouts','finances','examination_note_addenda','examination_note_signatures','examinations'] as $table) {
                 if ($this->db->tableExists($table)) $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
             }
         }
@@ -2990,7 +3019,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
     public function testPaidPriceCorrectionPreservesReceiptsAndShowsExcessOnce(bool $linked): void
     {
         $this->prepareCorrections();
-        $invoice = $this->record(8600, false, null, $linked ? [] : ['amount_paid'=>1690, 'balance_due'=>6910, 'payment_status'=>'partial']);
+        $exam = $this->completedExam();
+        $revision = fn() => \App\Services\ExaminationError::review($this->db,$this->clinic,$exam,'')['revision'];
+        $invoice = $this->record(8600, false, null, ['examination_id'=>$exam] +
+            ($linked ? [] : ['amount_paid'=>1690, 'balance_due'=>6910, 'payment_status'=>'partial']));
         $links = new \App\Services\ReceiptAllocation($this->db);
         foreach ([800, 500, 390] as $amount) {
             if ($linked) {
@@ -3028,7 +3060,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $this->postFinance("$path/issue", ['amount_original'=>'7000.00'] + $post)->assertRedirect();
             $rows = fn() => $this->db->table('invoice_corrections')->where(['clinic_id'=>$this->clinic,'finance_id'=>$invoice])->get()->getResultArray();
             self::assertSame([], $rows());
+            $beforeIssue = $revision();
             $this->postFinance("$path/issue", $post)->assertRedirect();
+            self::assertNotSame($beforeIssue,$revision());
             self::assertCount(1, $rows());
             $this->postFinance("$path/issue", $post)->assertRedirect();
             self::assertCount(1, $rows());
@@ -3096,7 +3130,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $terms = ['amount_original'=>'100.00', 'target_finance_id'=>$target,
                     'idempotency_key'=>bin2hex(random_bytes(16)), 'source_hash'=>$document['source_hash']];
                 $apply = fn() => $service->allocate($this->clinic, $correction, $this->actor, $terms);
+                $beforeCredit = $revision();
                 $applied = $apply();
+                self::assertNotSame($beforeCredit,$revision());
                 self::assertSame('0.00', $applied['position']['patient_credit']);
                 self::assertSame('0.00', $applied['target_position']['outstanding']);
                 $saved = $this->withSession()->get($detail);
