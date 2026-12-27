@@ -153,10 +153,7 @@ window.initStudioFinanceEntry=(root=document)=>{
     patient.studioNextBookingField=()=>type.value==='payment' ? form.elements.amount_original : !type.value ? type : null;
   }
   const handoff=form.querySelector('[data-receipt-handoff]');
-  if(handoff) {
-    import(handoff.dataset.module).then(() => window.initReceiptHandoff(form, handoff))
-      .catch(() => { handoff.querySelector('[data-invoice-status]').textContent=L.failed; });
-  }
+  if(handoff) window.loadReceiptHandoff(handoff);
   if(!patient||!examination)return;
   const query=form.querySelector('[data-exam-search]'),
     find=form.querySelector('[data-exam-find]'),

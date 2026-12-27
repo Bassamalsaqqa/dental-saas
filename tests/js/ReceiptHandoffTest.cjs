@@ -53,7 +53,7 @@ function setup(returning = '', {drawer = false, allocation = false, draft, appro
             return {response:{ok:true}, result:{token:'a'.repeat(32), return_to:approvedReturn}};
         }}}
     };
-    vm.runInNewContext(calculator, sandbox);
+    vm.runInNewContext(calculator.replace('import(', 'loadModule('), sandbox);
     vm.runInNewContext(source, sandbox);
     const app = {requests, drafts, form, fields, choose, focus:()=>focused, destination:()=>destination,
         node:key=>nodes['[data-invoice-' + key + ']'], first:()=>nodes.ul.querySelector('button'),
@@ -202,6 +202,32 @@ for (const failure of ['offline','wrong patient','restored']) {
         assert.equal(submit(), false);
     });
 }
+
+test('payment fallback requires consent and clears it across type changes before import and after failure', async () => {
+    const app = setup('', {drawer:true, allocation:true});
+    app.toggle(true);
+    const submit = () => app.form.dispatchEvent(new Event('submit', {cancelable:true}));
+    const type = app.fields.transaction_type;
+    const separate = app.node('separate');
+    for (const failed of [false, true]) {
+        if (failed) {
+            app.loads[0].reject(new Error('offline'));
+            await settle();
+        }
+        assert.equal(submit(), false);
+        separate.checked = true;
+        assert.equal(submit(), true);
+        type.value = 'invoice';
+        type.dispatchEvent(new Event('change'));
+        assert.equal(separate.disabled, true);
+        assert.equal(separate.checked, false);
+        assert.equal(submit(), true);
+        type.value = 'payment';
+        type.dispatchEvent(new Event('change'));
+    }
+    app.node('retry').click();
+    assert.match(app.loads[1].url, /retry=1/);
+});
 
 test('drawer waits for module and verified lookup, recovers in place after failed import', async () => {
     const app = setup('', {drawer:true});

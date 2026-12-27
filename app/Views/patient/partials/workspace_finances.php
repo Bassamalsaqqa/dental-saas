@@ -238,7 +238,7 @@ if ($largeLedger) {
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                                             $operations = $ledgerRow['operations'] ?? [];
                                             $main = array_intersect(['apply', 'replace'], $operations);
-                                            $more = array_diff($operations, $main);
+                                            $more = array_diff($operations, $main, ['void']);
                                             $action = static function (string $op) use ($correction): void {
                                                 $url = $correction . ($op === 'correct' ? '' : '&receipt_action='.$op) . '#receipt-links'; ?>
                                                 <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= esc($op) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
@@ -251,6 +251,7 @@ if ($largeLedger) {
                                                     <?php foreach ($more as $op) $action($op); ?>
                                                 </details>
                                             <?php endif ?>
+                                            <?php if (in_array('void', $operations, true)) $action('void'); ?>
                                         <?php endif; ?>
                                     </div>
                                     <?php if (!empty($ledgerRow['restriction_reason'])): ?>
@@ -277,6 +278,10 @@ if ($largeLedger) {
                     . ($removed['payment_id'] ? '#receipt-'.$removed['payment_id'] : '#receipt-links'); ?>
                 <a class="patient-table-action" href="<?= esc($historyUrl, 'attr') ?>">
                     <bdi><?= esc($removed['reference']) ?></bdi>
+                    <?php if ($removed['payment_id']): ?>
+                        <?= esc(lang('Finance.receiptNumber')) ?> <bdi dir="ltr">#<?= (int)$removed['payment_id'] ?></bdi>
+                    <?php endif ?>
+                    <?= esc($removed['status_label']) ?>
                     <bdi><?= esc($removed['document_date'] ? formatDate($removed['document_date']) : '') ?></bdi>
                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($removed['amount'], $removed['booked_unit'])) ?></bdi>
                 </a>

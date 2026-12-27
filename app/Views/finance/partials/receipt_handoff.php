@@ -23,8 +23,8 @@
             <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
             <?php if (!empty($offerAllocation)): ?>
                 <input type="hidden" name="payment_preview" value="1">
-                <label data-invoice-fallback>
-                    <input type="checkbox" name="after_payment" value="credit" data-invoice-separate>
+                <label data-invoice-fallback<?= $isPayment ? '' : ' hidden' ?>>
+                    <input type="checkbox" name="after_payment" value="credit" data-invoice-separate<?= $isPayment ? '' : ' disabled' ?>>
                     <?= esc(lang('ReceiptHandoff.withoutInvoice')) ?>
                 </label>
                 <p data-invoice-limited hidden><?= esc(lang('ReceiptHandoff.limited')) ?></p>

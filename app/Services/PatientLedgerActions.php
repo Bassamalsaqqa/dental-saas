@@ -36,12 +36,16 @@ final class PatientLedgerActions
         $unit = $parent['booked_currency'] ?? null;
         if (ProviderCurrencySummary::currency($unit) === 'UNKNOWN') return [];
         foreach ($entries as $entry) {
-            if (($entry['booked_unit'] ?? null) !== $unit || !is_numeric($entry['amount'] ?? null) || $entry['amount'] <= 0) return [];
+            try {
+                if (($entry['booked_unit'] ?? null) !== $unit || InvoiceCorrectionMoney::cents($entry['amount'] ?? null) <= 0) return [];
+            } catch (\DomainException) {
+                return [];
+            }
         }
         if (($parent['transaction_type'] ?? '') === 'payment') {
             return empty($parent['standalone_receipt_ambiguous']) && !empty($projection['effective'])
                 && !$projection['unknown'] && $projection['key'] === 'void' && count($entries) === 1
-                && $entries[0]['type'] === 'void' && (float)$entries[0]['amount'] === (float)$projection['void_base']
+                && $entries[0]['type'] === 'void' && InvoiceCorrectionMoney::cents($entries[0]['amount']) === InvoiceCorrectionMoney::cents($projection['void_base'])
                 ? [0=>true] : [];
         }
         if (!isset($invoice['due'])) return [];
@@ -111,7 +115,7 @@ final class PatientLedgerActions
                     'method_label'=>$kind === 'adjustment' ? '—' : self::label($payment['payment_method'] ?? null),
                     'status_label'=>lang('Finance.'.$label),
                 ] + self::date($payment['payment_date'] ?? null);
-                if ($kind === 'payment' && isset($voided[$paymentId])) $history[] = $entry;
+                if ($kind === 'payment' && isset($voided[$paymentId])) $history[] = ['status_label'=>lang('Finance.receiptVoided')] + $entry;
                 else $rows[] = $entry + $this->settlement($payment, $document, $invoice);
             }
         }
@@ -157,7 +161,7 @@ final class PatientLedgerActions
         }
 
         $receipt = $row['standalone_receipt'] ?? [];
-        $void = ($receipt['refund_base'] ?? '0.00') === '0.00' && (isset($receipt['allocated_base']) || $free !== 0);
+        $void = ($receipt['refund_base'] ?? '0.00') === '0.00' && ($free > 0 || ($free === 0 && isset($receipt['allocated_base']) && $receipt['allocated_base'] !== '0.00'));
         $replace = $void && $this->actor && ReceiptReplacement::permitted($row, $this->actor, $this->today, $this->manager);
         $allocated = isset($receipt['allocated_base']) && $receipt['allocated_base'] !== '0.00';
         return [

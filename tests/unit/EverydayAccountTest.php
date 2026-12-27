@@ -52,6 +52,7 @@ final class EverydayAccountTest extends CIUnitTestCase
         self::assertSame(['finance-1'], array_column($visible, 'row_id'));
         self::assertSame(['settlement-2'], array_column($history, 'row_id'));
         foreach ([
+            [$original, ['amount'=>'100.001'] + $void],
             [$original, ['amount'=>'75.00'] + $void, ['id'=>4, 'type'=>'refund', 'amount'=>'25.00'] + $void],
             [$original, ['booked_unit'=>null] + $void],
             [$original, ['related_payment_id'=>null] + $void],
@@ -60,6 +61,18 @@ final class EverydayAccountTest extends CIUnitTestCase
             self::assertCount(count($entries) + 1, $visible);
             self::assertSame([], $history);
         }
+    }
+
+    public function testDeleteRequiresProvenFunds(): void
+    {
+        $actions = new \App\Services\PatientLedgerActions(true, true, false, false);
+        $ops = static fn(?int $free, array $receipt = []) => $actions->document(
+            ['transaction_type'=>'payment', 'standalone_receipt'=>$receipt], 'paid', null, null, $free, []
+        )['operations'];
+        self::assertNotContains('void', $ops(null));
+        self::assertNotContains('void', $ops(null, ['allocated_base'=>'10.00']));
+        self::assertContains('void', $ops(1000));
+        self::assertContains('void', $ops(0, ['allocated_base'=>'10.00']));
     }
 
     public function testInvoiceDiscountRoundsOnceAndCannotCompound(): void

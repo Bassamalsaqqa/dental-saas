@@ -232,7 +232,7 @@ $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
 include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
 $ledgerActions = new \App\Services\PatientLedgerActions(
     $canEditFinance,
-    \App\Services\ReceiptAllocation::writesEnabled(),
+    !empty($receipt_corrections_enabled),
     !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true),
     session('global_mode') || (session('is_impersonating') && !$studioImpersonating),
     $replacement_actor ?? 0, $clinicDate, $replacement_manager ?? false, $invoice_corrections ?? false

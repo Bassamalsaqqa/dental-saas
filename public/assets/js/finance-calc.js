@@ -1,3 +1,57 @@
+window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
+    let handoff, stopFallback, loading = false, failures = 0;
+    const labels = JSON.parse(reminder.dataset.receiptHandoff);
+    const status = reminder.querySelector('[data-invoice-status]');
+    const retry = reminder.querySelector('[data-invoice-retry]');
+    const open = () => !paymentDrawer || paymentDrawer.getAttribute('aria-hidden') === 'false';
+    const form = reminder.closest('form');
+    const type = form.elements.transaction_type;
+    const separate = reminder.querySelector('[data-invoice-separate]');
+    if (form.elements.after_payment && separate) {
+        const fallback = () => {
+            separate.disabled = reminder.querySelector('[data-invoice-fallback]').hidden = type.value !== 'payment';
+            if (separate.disabled) separate.checked = false;
+        };
+        fallback();
+        type.addEventListener('change', fallback);
+        form.addEventListener('submit', event => {
+            if (!handoff && type.value === 'payment' && !separate.checked) {
+                event.preventDefault();
+                separate.focus();
+            }
+        }, true);
+        stopFallback = () => type.removeEventListener('change', fallback);
+    }
+    const sync = async () => {
+        if (!open()) return handoff?.close();
+        if (handoff) return handoff.open();
+        if (loading) return;
+        loading = true;
+        status.textContent = labels.loading;
+        if (document.activeElement === retry) status.focus();
+        retry.hidden = true;
+        try {
+            // A failed module fetch can be cached for the lifetime of the page.
+            const url = new URL(reminder.dataset.module, document.baseURI);
+            if (failures) url.searchParams.set('retry', failures);
+            await import(url.href);
+            if (!open()) return;
+            handoff = window.initReceiptHandoff(form, reminder);
+            stopFallback?.();
+            retry.removeEventListener('click', sync);
+        } catch {
+            failures++;
+            status.textContent = labels.loadFailed;
+            retry.hidden = false;
+        } finally {
+            loading = false;
+        }
+    };
+    retry.addEventListener('click', sync);
+    if (paymentDrawer) new MutationObserver(sync).observe(paymentDrawer, { attributes:true, attributeFilter:['aria-hidden'] });
+    sync();
+};
+
 (() => {
   // Fresh web inputs must already fit the displayed scale.
   const scaled = (value, places) => {
