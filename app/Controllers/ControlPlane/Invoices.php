@@ -155,7 +155,7 @@ class Invoices extends BaseController
         unset($forms[$key]);
         session()->set('platform_invoice_forms', $forms);
         if (isset($result['invoice_id'])) {
-            return $this->result('invoices/' . $result['invoice_id'], ['result'=>'Created']);
+            return $this->result('invoices/' . $result['invoice_id'], ['result'=>'Created'], ['clinic_id'=>$result['clinic_id']]);
         }
         if (in_array($result['error'], ['CheckList', 'Unconfirmed'], true)) {
             return $this->result('invoices', ['problem'=>'CheckList']);
