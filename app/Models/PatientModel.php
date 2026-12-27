@@ -216,6 +216,18 @@ class PatientModel extends TenantAwareModel
         return $this->activePatientSearch($clinicId, $searchTerm)->countAllResults();
     }
 
+    /** Inside a tenant-scoped search group, retain partial matches and include formatted legacy numbers. */
+    public function orMatchPhone(string $query): self
+    {
+        $phone = \App\Services\SettingsService::normalizeToLatinDigits($query);
+        $this->orLike('phone', $phone);
+        $digits = preg_replace('/[+().\s-]/u', '', $phone);
+        if (is_string($digits) && preg_match('/^[0-9]{9,15}$/D', $digits)) {
+            $this->orWhere(self::PHONE_DIGITS, $digits);
+        }
+        return $this;
+    }
+
     private function activePatientSearch($clinicId, $searchTerm)
     {
         $builder = $this->where('clinic_id', $clinicId)
@@ -227,11 +239,8 @@ class PatientModel extends TenantAwareModel
                 ->orLike('last_name', $searchTerm)
                 ->orLike('CONCAT(first_name, " ", last_name)', $searchTerm)
                 ->orLike('email', $searchTerm)
-                ->orLike('phone', $searchTerm)
+                ->orMatchPhone($searchTerm)
                 ->orLike('patient_id', $searchTerm);
-            if (is_string($searchTerm) && preg_match('/^[0-9]{9,15}$/D', $searchTerm)) {
-                $builder->orWhere(self::PHONE_DIGITS, $searchTerm);
-            }
             $builder->groupEnd();
         }
 

@@ -298,7 +298,7 @@ class Patient extends BaseController
                     ->orLike('last_name', $searchValue)
                     ->orLike('CONCAT(first_name, " ", last_name)', $searchValue)
                     ->orLike('email', $searchValue)
-                    ->orLike('phone', SettingsService::normalizeToLatinDigits($searchValue))
+                    ->orMatchPhone($searchValue)
                     ->orLike('patient_id', $searchValue)
                     ->orLike('city', $searchValue)
                     ->groupEnd();

@@ -1381,6 +1381,33 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         return $revision;
     }
 
+    public function testSharedFormattedNumberMatchesBothDirectoryAliasesWithoutCrossingClinics(): void
+    {
+        $digits = '0598123456';
+        $this->db->table('patients')->where('id',$this->patient)->update(['phone'=>$digits]);
+        foreach ([$this->otherClinic,$this->clinic] as $index=>$clinic) {
+            self::assertTrue($this->db->table('patients')->insert([
+                'clinic_id'=>$clinic, 'patient_id'=>$this->prefix.$index, 'first_name'=>'Synthetic',
+                'last_name'=>'Family', 'phone'=>'(059) 812-3456', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor,
+            ]));
+        }
+        $second = (int)$this->db->insertID();
+        self::assertTrue((new \App\Models\PatientModel($this->db))->activePhoneInClinic($this->otherClinic,$digits));
+        foreach ([$digits,'٠٥٩٨١٢٣٤٥٦','(059) 812-3456','3456'] as $term) {
+            $found = [];
+            foreach (['patient','patients'] as $offset=>$alias) {
+                $params = ['search'=>['value'=>$term], 'start'=>$offset, 'length'=>1];
+                $result = $this->withSession(session()->get())->get("/$alias/get-data?".http_build_query($params));
+                $result->assertOK();
+                $page = json_decode($result->getJSON(),true,512,JSON_THROW_ON_ERROR);
+                self::assertSame(2,$page['recordsFiltered']);
+                self::assertCount(1,$page['data']);
+                $found[] = $page['data'][0]['id'];
+            }
+            self::assertEqualsCanonicalizing([$this->patient,$second],$found);
+        }
+    }
+
     public function testPatientDirectoryRemovalUsesOnlyTheReviewedRowAndDeletePermission(): void
     {
         $path = '/patient/' . $this->patient;

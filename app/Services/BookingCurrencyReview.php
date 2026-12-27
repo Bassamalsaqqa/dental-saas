@@ -22,7 +22,7 @@ final class BookingCurrencyReview
             }
         }
 
-        $rows = $counts = $totals = [];
+        $rows = $counts = $totals = $groups = $blocked = [];
         foreach ($records as $record) {
             $id = $record['id'] ?? null;
             if ($clinic < 1 || ($record['clinic_id'] ?? null) !== $clinic || !is_int($id)
@@ -69,13 +69,38 @@ final class BookingCurrencyReview
                 'inferable' => 'ILS',
                 default => null,
             };
+            if ($unit !== null && \App\Models\FinancePaymentModel::exchangeEvidenceIssue($record, $unit, FinanceBookedCurrency::UNITS)) {
+                $status = 'unresolved';
+                $unit = null;
+            }
+            // A receipt and its siblings must be recoverable together. A verified foreign
+            // booking stays visible in its own unit, but cannot join an ILS repair.
+            $group = array_key_exists('finance_id', $record) ? $record['finance_id'] : $id;
+            if ((!is_int($group) && !is_string($group)) || !preg_match('/^[1-9][0-9]*$/D', (string)$group)) {
+                throw new \InvalidArgumentException('Invalid currency review group.');
+            }
+            $groups[$id] = $group;
+            if ($booked === 'UNKNOWN' || $status === 'contradictory' || (self::unit($booked) && $booked !== 'ILS')) {
+                $blocked[$group] = 'contradictory';
+            } elseif ($status === 'unresolved') {
+                $blocked[$group] ??= 'unresolved';
+            }
             $rows[$id] = ['status'=>$status, 'unit'=>$unit, 'sources'=>$sources, 'amount_cents'=>$amount];
+        }
+        foreach ($rows as $id => $row) {
+            $status = $row['status'];
+            $unit = $row['unit'];
+            $amount = $row['amount_cents'];
+            if ($status === 'inferable' && isset($blocked[$groups[$id]])) {
+                $rows[$id]['status'] = $status = $blocked[$groups[$id]];
+                $rows[$id]['unit'] = $unit = null;
+            }
             $counts[$status] = ($counts[$status] ?? 0) + 1;
             if ($unit !== null) {
                 $totals[$status][$unit] = InvoiceCorrectionMoney::sum($totals[$status][$unit] ?? 0, $amount);
             }
         }
-        return ['rows'=>$rows, 'counts'=>$counts, 'totals_cents'=>$totals];
+        return ['rows'=>$rows, 'counts'=>$counts, 'totals_cents'=>$totals, 'blocked_groups'=>$blocked];
     }
 
     /** Rehearse an attested repair on an isolated fixture. No live entry point. */
@@ -116,13 +141,14 @@ final class BookingCurrencyReview
                     $day = $booked && $booked->format('Y-m-d H:i:s') === $stamp
                         ? $booked->setTimezone($clinicZone)->format('Y-m-d') : null;
                     $row = ['id'=>(int) $entry['id'], 'clinic_id'=>$clinic, 'booking_day'=>$day,
-                        'related_units'=>[]] + $entry;
-                    $proposal = self::preview($clinic, $ranges, [$row])['rows'][$row['id']];
-                    if ($entry['booked_currency'] === 'UNKNOWN' || $proposal['status'] === 'contradictory'
-                        || ($proposal['unit'] !== null && $proposal['unit'] !== 'ILS')) {
+                        'related_units'=>[], 'finance_id'=>$id] + $entry;
+                    $review = self::preview($clinic, $ranges, [$row]);
+                    $proposal = $review['rows'][$row['id']];
+                    $block = $review['blocked_groups'][$id] ?? null;
+                    if ($block === 'contradictory') {
                         return 'contradictory';
                     }
-                    if ($proposal['status'] === 'unresolved' || \App\Models\FinancePaymentModel::exchangeEvidenceIssue($entry, 'ILS', FinanceBookedCurrency::UNITS)) {
+                    if ($block === 'unresolved') {
                         $incomplete = true;
                         continue;
                     }
