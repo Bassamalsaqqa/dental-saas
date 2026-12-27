@@ -293,7 +293,15 @@ class MockNode {
     amount.setCustomValidity = message => { amount.validationMessage = message; };
     chargePicker.append(chargeTotal, checkbox, source);
 
-    form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker);
+    const receive = new MockNode('input', {'data-initial-receipt':'',type:'checkbox'});
+    const paid = new MockNode('input', {'data-initial-payment-amount':'',type:'number'});
+    paid.setSelectionRange = () => {};
+    paid.setCustomValidity = value => { paid.validationMessage = value; };
+    const balance = new MockNode('output', {'data-checkout-balance':''});
+    balance.dataset.error = 'Excess';
+    const section = new MockNode('fieldset', {'data-initial-receipt-section':''});
+    section.append(receive, paid, balance, new MockNode('bdi', {'data-receipt-unit':''}));
+    form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker, section);
     doc.append(form);
 
     const timers = [];
@@ -307,9 +315,23 @@ class MockNode {
     });
     while (timers.length) timers.shift()();
 
-    return { receipt: window.financeReceiptPreview, discount, mode, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+    return { receive, paid, balance, receipt: window.financeReceiptPreview, discount, mode, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
 
+  const checkout = runFinanceCalc('invoice');
+  assert.equal(checkout.paid.disabled, true);
+  checkout.receive.checked = true;
+  checkout.receive.fire('change');
+  checkout.paid.value = '٧٥٫٠٠';
+  checkout.paid.fire('input');
+  assert.equal(checkout.paid.value, '75.00');
+  assert.match(checkout.balance.textContent, /45\.00 ILS/);
+  checkout.paid.value = '121';
+  checkout.paid.fire('input');
+  assert.equal(checkout.paid.validationMessage, 'Excess');
+  checkout.receive.checked = false;
+  checkout.receive.fire('change');
+  assert.equal(checkout.paid.validationMessage, '');
   const quote = runFinanceCalc('invoice');
   quote.discount.value = '5';
   quote.mode.value = 'percent';

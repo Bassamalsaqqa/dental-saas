@@ -376,7 +376,7 @@ $renderUnavailable = static function (): void { ?>
               ['inventory', 'view', 'inventory', 'UI.menuInventory', 'box'],
               ['settings', 'view', 'settings', 'UI.menuSettings', 'settings'],
           ] as [$module, $action, $path, $label, $icon]):
-              if (!$v4Can($module, $action)) continue; ?>
+              if ($path === 'finance/reports' ? empty($can_access_finance_reports) : !$v4Can($module, $action)) continue; ?>
             <a class="button secondary" href="<?= esc(base_url($path), 'attr') ?>"><?= $studioIcon($icon) ?><?= esc(lang($label)) ?></a>
           <?php endforeach ?>
           <a class="button secondary" href="<?= base_url('profile') ?>"><?= $studioIcon('user') ?><?= esc(lang('Studio.profile')) ?></a>

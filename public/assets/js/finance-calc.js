@@ -216,11 +216,30 @@
     const dueDateField = field('[data-finance-due-date-field]');
     const expenseStatusSelect = field('[data-expense-payment-status]');
 
+    form.addEventListener('invalid', event => {
+      const panel = event.target.closest('details.finance-entry-details');
+      if (panel) panel.open = true;
+    }, true);
     const receiptSection = field('[data-initial-receipt-section]');
     const receiptCheckbox = field('[data-initial-receipt]');
     const receiptAmount = field('[data-initial-payment-amount]');
 
+    const remaining = field('[data-checkout-balance]');
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
+    if (remaining && receiptAmount) {
+      decimalInput(receiptAmount, true);
+      const unit = field('[data-receipt-unit]');
+      const preview = () => {
+        unit.textContent = currencySelect.value;
+        const received = window.financeReceiptPreview(receiptAmount.value, currencySelect.value === baseCurrency ? '1' : rateInput?.value);
+        const left = window.financeRemainderPreview(totalOutput.value, received);
+        const error = !receiptAmount.disabled && receiptAmount.value && totalOutput.value && !left ? remaining.dataset.error : '';
+        receiptAmount.setCustomValidity(error);
+        remaining.textContent = error || (left ? remaining.dataset.label + ' · \u2066' + left + ' ' + baseCurrency + '\u2069' : '');
+      };
+      receiptAmount.addEventListener('input', preview);
+      form.addEventListener('finance:totalsUpdated', preview);
+    }
 
     const historical = form.hasAttribute('data-historical-expense');
     const booking = form.dataset;
@@ -347,7 +366,7 @@
       const expenseStatus = expenseStatusSelect?.value || '';
       const showPaidDate = expenseStatus
         ? ['paid', 'partial'].includes(expenseStatus)
-        : ['payment', 'refund', 'adjustment'].includes(transactionType);
+        : ['payment', 'refund', 'adjustment'].includes(transactionType) || (transactionType === 'invoice' && receiptCheckbox?.checked);
       const showDueDate = expenseStatus
         ? ['pending', 'partial'].includes(expenseStatus)
         : transactionType === 'invoice';
@@ -395,12 +414,17 @@
       syncDiscount();
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
+      const collecting = isInvoice && receiptCheckbox?.checked;
       const invoiceHelp = field('[data-invoice-only]');
-      if (invoiceHelp) invoiceHelp.hidden = !isInvoice;
-      const submit = field('[data-invoice-label]');
+      if (invoiceHelp) invoiceHelp.hidden = !isInvoice || collecting;
+      const label = field('[data-method-label]');
+      if (label) label.textContent = isInvoice && !collecting ? label.dataset.expected : label.dataset.method;
+      const detail = field('[data-receipt-detail]');
+      if (detail) detail.hidden = !collecting;
+      const submit = field('[data-invoice-label]') || (transactionTypeSelect && form.closest('#finance-create-dialog')?.querySelector('[data-native-submit]'));
       if (submit) {
         submit.dataset.defaultLabel ??= submit.textContent;
-        submit.textContent = isInvoice ? submit.dataset.invoiceLabel
+        submit.textContent = collecting ? submit.dataset.checkoutLabel : isInvoice ? submit.dataset.invoiceLabel
           : transactionType === 'payment' ? submit.dataset.paymentLabel : submit.dataset.defaultLabel;
       }
       const paymentHelp = field('[data-payment-only]');

@@ -99,6 +99,7 @@ class Dashboard extends BaseController
                 'upcoming_appointments' => $canViewAppointments ? $this->getUpcomingAppointmentsByClinic($clinicId) : [],
                 'today_routing' => $this->todayRoutingService->build($todayAppointments),
                 'can_route_appointments' => $canViewAppointments,
+                'can_access_finance_reports' => $can('finance', 'reports'),
                 'clinical_documentation_queue' => [
                     'ready_to_sign_count' => $canViewExams
                         ? $this->queueCount(fn($db) => (new ClinicalDocumentationQueueService($db))->readyToSignCount($clinicId)) : 0,
@@ -193,7 +194,7 @@ class Dashboard extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
         $stats = $this->getDashboardStatsByClinic($clinicId);
-        return $this->response->setJSON($stats);
+        return $this->response->noCache()->setJSON($stats);
     }
 
     public function testChartData()

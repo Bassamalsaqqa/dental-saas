@@ -1789,7 +1789,7 @@ class Finance extends BaseController
             return $this->retryCreate($e->getMessage());
         }
         $dueDate = $this->normalizePostedDateOnly('due_date');
-        $paidDate = $this->normalizePostedDateOnly('paid_date');
+        $paidDate = $checkoutRequested ? null : $this->normalizePostedDateOnly('paid_date');
         $today = $this->dbClinicToday((int) $clinicId);
         $transactionDate = $this->resolveFinanceTransactionDate($this->normalizePostedDateOnly('transaction_date'), $paidDate ?: $today);
 
@@ -1893,7 +1893,7 @@ class Finance extends BaseController
                     'currency' => $currency,
                     'exchange_rate' => $exchangeRate,
                     'payment_method' => $financeData['payment_method'],
-                    'payment_date' => $this->normalizePostedDateOnly('paid_date') ?: $today,
+                    'payment_date' => $this->settlementDate('paid_date'),
                     'notes' => $this->request->getPost('notes'),
                 ]);
                 $paymentId = $this->recordLockedFinancePayment((int) $clinicId, $finance, $settlement, $this->resolveActorUserId());
@@ -2024,7 +2024,12 @@ class Finance extends BaseController
             (int) $clinicId,
             $committedFinanceId,
             $committedPatientId,
-            lang('Studio.noticeTransactionCreated')
+            $checkoutRequested ? lang('Finance.collectedAtIssue', [
+                \App\Services\ProviderCurrencySummary::native($totalAmount, $baseCurrency),
+                \App\Services\ProviderCurrencySummary::native($settlement['amount_base'], $baseCurrency)
+                    . ($settlement['currency'] === $baseCurrency ? '' : ' ('.\App\Services\ProviderCurrencySummary::native($settlement['amount_original'], $settlement['currency']).')'),
+                \App\Services\ProviderCurrencySummary::native($committedBalanceDue, $baseCurrency),
+            ]) : lang('Studio.noticeTransactionCreated')
         );
     }
 
@@ -3934,7 +3939,7 @@ class Finance extends BaseController
         }
         $paymentId = (int) $this->financePaymentModel->getInsertID();
         if ($paymentId <= 0) { throw new \RuntimeException('Unable to identify recorded payment.'); }
-        if (!$this->syncFinanceSettlementStatus((int) $finance['id'], $clinicId, $finance)) {
+        if (!$this->syncFinanceSettlementStatus((int) $finance['id'], $clinicId, $finance, $settlement['payment_date'])) {
             throw new \RuntimeException('Failed to update invoice settlement status.');
         }
         if (!$this->activityLogger->logFinanceActivity('payment', (int) $finance['id'],
@@ -4482,7 +4487,7 @@ class Finance extends BaseController
         return $this->financePaymentModel->getNetCashPaidTotal($clinicId, (int) $finance['id']);
     }
 
-    private function syncFinanceSettlementStatus(int $financeId, int $clinicId, ?array $lockedFinance = null): bool
+    private function syncFinanceSettlementStatus(int $financeId, int $clinicId, ?array $lockedFinance = null, ?string $settledOn = null): bool
     {
         $finance = $lockedFinance ?? $this->lockOwnedFinanceRow($clinicId, $financeId);
         if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
@@ -4532,7 +4537,7 @@ class Finance extends BaseController
         ];
 
         if ($status === 'paid' && $settledTotal > 0.0 && empty($finance['paid_date'])) {
-            $updateData['paid_date'] = $this->dbClinicToday($clinicId);
+            $updateData['paid_date'] = $settledOn ?? $this->dbClinicToday($clinicId);
         }
 
         return (bool) $this->db->table('finances')

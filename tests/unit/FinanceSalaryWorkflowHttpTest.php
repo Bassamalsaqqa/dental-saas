@@ -177,7 +177,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     #[\PHPUnit\Framework\Attributes\TestWith([false])]
     #[\PHPUnit\Framework\Attributes\TestWith([true])]
-    public function testCrossVisitCheckoutPreservesBothSourcesAndOnlyOnePayment(bool $collect): void
+    #[\PHPUnit\Framework\Attributes\TestWith([true,true])]
+    public function testCrossVisitCheckoutPreservesBothSourcesAndOnlyOnePayment(bool $collect, bool $full = false): void
     {
         $config = config('FinanceCheckout');
         $previous = $config->enabled;
@@ -212,6 +213,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'liquidity_account'=>'safe_cash',
             ];
             $rows = fn($table) => $this->db->table($table)->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+            if ($full) {
+                $terms['paid_date'] = $terms['transaction_date'] = date('Y-m-d', strtotime('-1 day'));
+                $terms['initial_payment_amount'] = '200.00';
+                $this->postFinance('/finance/store',['paid_date'=>'2026-02-31']+$terms)->assertRedirect();
+                self::assertSame([], $rows('finances'));
+                self::assertSame([], $rows('finance_payments'));
+            }
             $key = $collect ? 'checkout_request_key' : 'request_key';
             if (!$collect) {
                 unset($terms['initial_receipt'], $terms['initial_payment_amount'], $terms['checkout_request_key']);
@@ -220,14 +228,21 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             foreach ([$terms, $terms, [$key=>bin2hex(random_bytes(24))]+$terms] as $attempt=>$input) {
                 $result = $this->postFinance('/finance/store', $input);
                 $result->assertRedirect();
+                if ($attempt === 0 && $collect) {
+                    self::assertSame(lang('Finance.collectedAtIssue',['200.00 ILS',$terms['initial_payment_amount'].' ILS',$full ? '0.00 ILS' : '125.00 ILS']),session()->getFlashdata('success'));
+                }
                 if ($attempt === 1) {
                     self::assertSame(lang($collect ? 'Finance.checkoutAlreadyRecorded' : 'Finance.settlementReplay'),session()->getFlashdata('success'));
                 }
                 $invoices = $rows('finances');
                 self::assertCount(1,$invoices);
                 self::assertNull($invoices[0]['examination_id']);
-                self::assertSame($collect ? '125.00' : '200.00',$invoices[0]['balance_due']);
-                self::assertSame($collect ? ['75.00'] : [],array_column($rows('finance_payments'),'amount'));
+                self::assertSame($full ? '0.00' : ($collect ? '125.00' : '200.00'),$invoices[0]['balance_due']);
+                self::assertSame($collect ? [$terms['initial_payment_amount']] : [],array_column($rows('finance_payments'),'amount'));
+                if ($full) {
+                    self::assertSame($terms['paid_date'], $invoices[0]['paid_date']);
+                    self::assertSame([$terms['paid_date']], array_column($rows('finance_payments'),'payment_date'));
+                }
                 $lines = $rows('clinical_charge_lines');
                 self::assertSame($exams,array_map('intval',array_column($lines,'examination_id')));
                 self::assertSame([$invoices[0]['id'],$invoices[0]['id']],array_column($lines,'finance_id'));
@@ -2849,6 +2864,37 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(2, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
         $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
         $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get('/finance/'.$foreignId);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['en',true,false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar',false,true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar',true,true])]
+    public function testDashboardShowsTheSameReportAuthorityInLinksStatsAndCharts(string $locale, bool $role, bool $plan): void
+    {
+        $permissions = $this->db->table('permissions');
+        $dashboard = ['module'=>'dashboard','action'=>'view'];
+        if (!$permissions->where($dashboard)->countAllResults()) $permissions->insert($dashboard+['name'=>'View dashboard']);
+        $grants = $this->db->table('role_permissions');
+        $grants->insert(['role_id'=>$this->role,'permission_id'=>$permissions->where($dashboard)->get()->getRow('id'),'granted'=>1]);
+        $ids = $permissions->select('id')->where('module','appointments')->get()->getResultArray();
+        if (!$role) $ids[] = $permissions->where(['module'=>'finance','action'=>'reports'])->get()->getRowArray();
+        $grants->where('role_id',$this->role)->whereIn('permission_id',array_column($ids,'id'))->delete();
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>json_encode(['finance_reports'=>['enabled'=>$plan]],JSON_THROW_ON_ERROR),
+        ]);
+        $this->login($locale);
+        $get = fn($path)=>$this->withSession(session()->get())->get('/dashboard'.$path);
+        $home = $get('');
+        $home->assertOK();
+        $allowed = $plan && $role;
+        self::assertSame($allowed, str_contains(html_entity_decode($home->response()->getBody(), ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'href="'.base_url('finance/reports').'"'));
+        $stats = json_decode($get('/stats')->getJSON(),true,512,JSON_THROW_ON_ERROR);
+        self::assertNull($stats['today_appointments']);
+        self::assertSame(1,(int)$stats['total_patients']);
+        self::assertSame($allowed, $stats['total_revenue'] !== null);
+        $charts = json_decode($get('/chart-data')->getJSON(),true,512,JSON_THROW_ON_ERROR);
+        self::assertSame([], $charts['treatment_types']);
+        self::assertCount($allowed ? 12 : 0,$charts['monthly_revenue']);
     }
 
     public function testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan(): void
