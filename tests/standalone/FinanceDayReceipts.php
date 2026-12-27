@@ -62,7 +62,17 @@ foreach ([[], [1=>$position], [1=>['history_unknown'=>1,'payment_count'=>0] + $p
     $unknown = App\Services\FinanceDocumentSummary::patientAccount([$invoice], [], $positions, 'ILS', '2026-12-01');
     $check($unknown['open'] === null && !$unknown['eligible']
         && $unknown['amounts']['Finance.balanceDue'] === 'Finance.historicalBalanceUnavailable'
-        && $unknown['amounts']['Finance.moneyReceived'] === 'Finance.historicalBalanceUnavailable');
+        && $unknown['amounts']['Finance.moneyReceived'] === '—');
+}
+// Cash history is independent of invoice reconciliation. Empty, zero and unverified differ.
+foreach ([
+    [['amount'=>0] + $payment, '0.00 ILS'],
+    [['amount'=>null] + $payment, 'Finance.historicalBalanceUnavailable'],
+    [['booked_unit'=>null] + $payment, 'Finance.historicalBalanceUnavailable'],
+    [$payment, '40.00 ILS'],
+] as [$entry, $expected]) {
+    $cashOnly = App\Services\FinanceDocumentSummary::patientAccount([$invoice], [$entry], [], 'ILS', '2026-12-01');
+    $check($cashOnly['amounts']['Finance.moneyReceived'] === $expected && $cashOnly['net_cents'] === null);
 }
 $known = App\Services\FinanceDocumentSummary::patientAccount([['balance_due'=>99] + $invoice], [$payment], [1=>$position], 'ILS', '2026-12-01');
 $check($known['open'] === 1 && $known['eligible'] === [1=>'60.00 ILS']
@@ -89,7 +99,7 @@ $mixed = App\Services\FinanceDocumentSummary::patientAccount([$invoice, ['id'=>2
     [1=>$position, 2=>['id'=>2, 'history_unknown'=>1] + $position], 'ILS', '2026-12-01');
 $check($mixed['open'] === null && $mixed['amounts']['Finance.balanceDue'] === 'Finance.historicalBalanceUnavailable');
 $check($mixed['eligible'] === [1=>'60.00 ILS'] && !$mixed['invoices'][2]['eligible']);
-echo "Patient account and destination projections passed 16 checks\n";
+echo "Patient account and destination projections passed\n";
 
 $posted = ['event_type'=>'payment', 'report_date'=>'2026-01-10', 'amount_base'=>40.00];
 $gap = ['amount_base'=>null] + $posted;

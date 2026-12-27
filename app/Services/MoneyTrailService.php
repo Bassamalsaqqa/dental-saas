@@ -35,7 +35,7 @@ class MoneyTrailService
     }
 
     /** Keep timeline facts and links without building the ledger, totals or edit controls. */
-    public function forPatientTimeline(int $clinic, int $patient, array $events): array
+    public function forPatientTimeline(int $clinic, int $patient, array $events, bool $complete = false): array
     {
         $ids = [];
         foreach ($events as $event) {
@@ -48,9 +48,12 @@ class MoneyTrailService
                 ->whereIn('fp.id', $ids['finance_payment'])->get()->getResultArray();
         $related = array_unique([...array_column($documents, 'id'), ...array_column($payments, 'finance_id')]);
         $inventory = isset($ids['inventory_usage']) || isset($ids['examination']) || isset($ids['treatment']);
+        // Payment events page independently. Always project receipts with their full reversal history.
+        $projection = new StandaloneReceiptProjection($this->db);
+        $children = $this->db->tableExists('finance_payments') ? $projection->ledgerPayments($documents, $clinic) : null;
         return [
-            // Timeline payment events are paged independently. Load all reversal evidence for these receipts.
-            'finance_rows' => (new StandaloneReceiptProjection($this->db))->withBalances($documents, $clinic),
+            'finance_rows' => $projection->withBalances($documents, $clinic, $children),
+            'receipt_children' => $complete && count($documents) === count($ids['finance'] ?? []) ? $children : null,
             'payment_rows' => $payments,
             'charge_lines' => $related ? $this->chargeLineRows($clinic, ['ccl.patient_id'=>$patient, 'ccl.finance_id'=>$related]) : [],
             'provider_payouts' => $related || isset($ids['provider_payout'])

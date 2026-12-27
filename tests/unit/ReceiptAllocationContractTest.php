@@ -1444,7 +1444,7 @@ SQL;
             'created_at' => '2026-12-10 10:00:00',
         ];
         $makeProj = static fn(int $id, array $over = []): array => $over + [
-            'id' => $id, 'invalid' => 0, 'payment_count' => 0, 'all_payment_count' => 0,
+            'id' => $id, 'patient_id' => 11, 'currency' => 'ILS', 'invalid' => 0, 'payment_count' => 0, 'all_payment_count' => 0,
             'cached_paid' => '0.00', 'cached_balance' => '150.00', 'gross' => '150.00',
             'remaining' => '150.00', 'patient_credit' => '0.00', 'ledger_settled' => '0.00',
             'payment_status' => 'pending',
@@ -1519,6 +1519,23 @@ SQL;
         self::assertSame('destRestricted', $byId[111]['ineligible_reason']);
         self::assertFalse($byId[112]['eligible']);
         self::assertSame('destRestricted', $byId[112]['ineligible_reason']);
+
+        // Reusing the patient projection skips SQL only. Destination restrictions still apply.
+        $matrixDb->expects(self::never())->method('query');
+        $positions = array_column(array_map($makeProj, $matrixIds), null, 'id');
+        $positions[111]['cached_balance'] = '140.00';
+        $service = new ReceiptAllocation($matrixDb);
+        self::assertSame($annotated, $service->annotateChoices(7, 11, 'ILS', $today, $choices, $positions));
+        foreach ([
+            [], [101=>$makeProj(101, ['invalid'=>1, 'history_unknown'=>0])],
+            [101=>$makeProj(101, ['patient_id'=>12])], [101=>$makeProj(101, ['currency'=>'USD'])],
+            [101=>$makeProj(101, ['cached_paid'=>'1.00'])], [101=>$makeProj(101, ['gross'=>null])],
+            [101=>$makeProj(101, ['remaining'=>'120.00', 'cached_balance'=>'120.00'])],
+            [101=>$makeProj(101, ['payment_status'=>'cancelled'])],
+        ] as $stale) {
+            $result = $service->annotateChoices(7, 11, 'ILS', $today, ['rows'=>[['id'=>101]]], $stale);
+            self::assertFalse($result['rows'][0]['eligible']);
+        }
 
         // Constant batched query count and clinic scoping on every table query.
         self::assertLessThanOrEqual(8, count($matrixQueries), 'annotateChoices must stay batched (O(1) queries per page).');

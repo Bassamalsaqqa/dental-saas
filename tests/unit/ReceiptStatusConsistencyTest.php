@@ -444,7 +444,7 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         $db->method('table')->willReturnCallback(static fn(string $t) => $fakeBuilder($t, $tables[$t] ?? []));
         $db->method('query')->willReturnCallback(static fn(string $sql) => $fakeResult(
             str_contains($sql, 'booked_currency') || str_contains($sql, 'cached_balance')
-                ? [['id' => 10, 'patient_id' => 4, 'invalid' => 0, 'currency_gap' => 0, 'gross' => '100.00', 'cached_paid' => '0.00', 'cached_balance' => '100.00', 'remaining' => '100.00', 'patient_credit' => '0.00', 'ledger_settled' => '0.00', 'all_payment_count' => 0, 'booked_currency' => 'ILS']]
+                ? [['id' => 10, 'patient_id' => 4, 'currency' => 'ILS', 'payment_status' => 'pending', 'invalid' => 0, 'currency_gap' => 0, 'gross' => '100.00', 'cached_paid' => '0.00', 'cached_balance' => '100.00', 'remaining' => '100.00', 'patient_credit' => '0.00', 'ledger_settled' => '0.00', 'all_payment_count' => 0, 'booked_currency' => 'ILS']]
                 : []
         ));
         $service = new \App\Services\ReceiptAllocation($db);
@@ -577,6 +577,7 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
                 private array $whereIn = [];
                 public function __construct(private string $table, private array $rows, private $mk, private array &$queries) {}
                 public function select(...$a): self { return $this; }
+                public function join(...$args): self { return $this; }
                 public function distinct(): self { return $this; }
                 public function where($k, $v = null, $e = null): self { $this->where[$k] = $v; return $this; }
                 public function whereIn($k, $v): self { $this->whereIn[$k] = $v; return $this; }
@@ -592,7 +593,8 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         };
         $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
         $db->method('tableExists')->willReturnCallback(static fn(string $t): bool => in_array($t, ['finance_receipt_links', 'finance_payments'], true));
-        $db->method('table')->willReturnCallback(static function (string $t) use ($fakeBuilder) {
+        $db->method('table')->willReturnCallback(static function (string $t) use ($fakeBuilder, &$rows) {
+            if ($t === 'finances f') return $fakeBuilder($t, array_slice($rows, 0, 2));
             return $t === 'finance_payments'
                 ? $fakeBuilder($t, [['finance_id' => 5204]])
                 : $fakeBuilder($t, []);
@@ -616,6 +618,18 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         self::assertArrayNotHasKey('standalone_receipt', $projected[0]);
         self::assertArrayNotHasKey('standalone_receipt_ambiguous', $projected[1]);
         self::assertArrayNotHasKey('standalone_receipt_ambiguous', $projected[2]);
+
+        // A reversal can be off the current page. Only a complete document set can supply credit sources.
+        $timeline = new MoneyTrailService($db, false);
+        $events = [['event_type'=>'finance','id'=>5204], ['event_type'=>'finance','id'=>5205]];
+        foreach ([false, true] as $complete) {
+            $page = $timeline->forPatientTimeline(7, 2958, $events, $complete);
+            self::assertSame([], $page['payment_rows']);
+            self::assertTrue($page['finance_rows'][0]['standalone_receipt_ambiguous']);
+            self::assertSame($complete ? [5204=>[['finance_id'=>5204]]] : null, $page['receipt_children']);
+        }
+        $events[] = ['event_type'=>'finance','id'=>5206];
+        self::assertNull($timeline->forPatientTimeline(7, 2958, $events, true)['receipt_children']);
 
         $unkStatus = StandaloneReceiptProjection::status($projected[0], 'ILS');
         $cleanStatus = StandaloneReceiptProjection::status($projected[1], 'ILS');

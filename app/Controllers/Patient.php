@@ -1228,7 +1228,7 @@ class Patient extends BaseController
         } elseif ($canViewFinance) {
             $trail = new MoneyTrailService($historyDb, $teamEarnings);
             $moneyTrail = $ledgerLoaded ? $trail->forPatient((int) $clinicId, (int) $id)
-                : $trail->forPatientTimeline((int) $clinicId, (int) $id, $historyPages['timeline']['items']);
+                : $trail->forPatientTimeline((int) $clinicId, (int) $id, $historyPages['timeline']['items'], $completeTimeline);
         }
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
@@ -1292,9 +1292,14 @@ class Patient extends BaseController
         $whatsAppIdentity = $this->patientWhatsAppModel->findByPatient((int) $clinicId, (int) $id);
         if ($canViewFinance && $access['edit'] && !empty($patientAccount['eligible']) && !$financeRetry) {
             $receipts ??= new \App\Services\ReceiptAllocation($historyDb);
+            $ledger = $ledgerLoaded ? [$finances, $receiptCredits] : null;
+            if (isset($moneyTrail['receipt_children'])) {
+                $ledger = ['documents'=>$finances, 'children'=>$moneyTrail['receipt_children']];
+            }
             $patientAccount['credit_offer'] = $receipts->creditOffer((int)$clinicId, (int)$id,
-                array_keys($patientAccount['eligible']), $ledgerLoaded ? [$finances, $receiptCredits] : null);
+                array_keys($patientAccount['eligible']), $ledger, positions: $positions);
         }
+        unset($moneyTrail['receipt_children']);
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,

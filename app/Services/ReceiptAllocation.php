@@ -517,15 +517,20 @@ final class ReceiptAllocation
     }
 
     /** Only finance viewers with edit authority reach these collection controls. */
-    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null, ?array $annotated = null): ?array
+    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null, ?array $annotated = null, ?array $positions = null): ?array
     {
-        if (!$invoiceIds || $patient <= 0 || !self::correctionsAvailable($this->db)) return null;
+        if (!$invoiceIds || $patient <= 0 || !self::correctionsAvailable($this->db)
+            || !$this->db->tableExists('finance_payments')) return null;
         $access = new PermissionService($this->db);
         $actor = (int)session('user_id');
         if (!$access->allowsClinicWork($actor, $clinic)) return null;
         $unit = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
         if (!$unit) return null;
         $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+        if (isset($ledger['children'])) {
+            [$credits] = $this->projectedCreditState($clinic, $ledger['documents'], $today, $ledger['children']);
+            $ledger = [$ledger['documents'], $credits];
+        }
         $sources = $ledger ? self::creditSources($ledger[0], $ledger[1], $unit)
             : $this->availableSources($clinic, $patient, $unit, $today);
         if (!$sources) return null;
@@ -536,7 +541,7 @@ final class ReceiptAllocation
             $flags = $eligible;
             if ($flags === null) {
                 $rows = array_map(static fn($id) => ['id'=>$id], $ids);
-                $choices = $this->annotateChoices($clinic, $patient, $unit, $today, compact('rows'));
+                $choices = $this->annotateChoices($clinic, $patient, $unit, $today, compact('rows'), $positions);
                 $flags = array_column($choices['rows'], 'eligible', 'id');
             }
             foreach ($ids as $id) {
@@ -1369,7 +1374,7 @@ final class ReceiptAllocation
      * mirroring execute()'s lock-time checks. Keeps valid debt counts/totals intact.
      * Confirmation always rechecks under the write lock.
      */
-    public function annotateChoices(int $clinic, int $patient, string $unit, string $today, array $choices): array
+    public function annotateChoices(int $clinic, int $patient, string $unit, string $today, array $choices, ?array $positions = null): array
     {
         $rows = is_array($choices['rows'] ?? null) ? $choices['rows'] : [];
         if (!$rows) {
@@ -1487,19 +1492,17 @@ final class ReceiptAllocation
         if ($candidates) {
             $candidateIds = array_keys($candidates);
             $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, array_values($candidates), $unit);
-            $projectionSql = (new InvoiceCorrectionReadService($this->db))
-                ->datedReceivableProjection($clinic, '9999-12-31', ids: $candidateIds, patient: $patient);
-            $projections = [];
-            foreach ($this->db->query($projectionSql)->getResultArray() as $proj) {
-                $projections[(int)$proj['id']] = $proj;
-            }
+            // A supplied patient snapshot is authoritative. Missing entries stay restricted.
+            $positions ??= (new FinanceObligationReadService($this->db))->patientPositions($clinic, $patient, $candidateIds);
             foreach ($candidates as $id => $fin) {
                 if (empty($compatible[$id])) {
                     $reasons[$id] = 'destCurrencyUnverified';
                     continue;
                 }
-                $proj = $projections[$id] ?? null;
-                if (!$proj || (int)($proj['invalid'] ?? 1) !== 0) {
+                $proj = $positions[$id] ?? null;
+                if (!$proj || (int)($proj['id'] ?? 0) !== $id || (int)($proj['patient_id'] ?? 0) !== $patient
+                    || ($proj['currency'] ?? null) !== $unit || ($proj['payment_status'] ?? null) !== $fin['payment_status']
+                    || (int)($proj['invalid'] ?? 1) !== 0) {
                     $reasons[$id] = 'destRestricted';
                     continue;
                 }
@@ -1508,8 +1511,8 @@ final class ReceiptAllocation
                     $cachedPaidCents = Money::nonNegative($proj['cached_paid'] ?? null);
                     $cachedBalCents = Money::cents($proj['cached_balance'] ?? null);
                     $remainingCents = Money::cents($proj['remaining'] ?? null);
-                    $creditCents = Money::cents($proj['patient_credit'] ?? 0);
-                    $settledCents = Money::cents($proj['ledger_settled'] ?? 0);
+                    $creditCents = Money::cents($proj['patient_credit'] ?? null);
+                    $settledCents = Money::cents($proj['ledger_settled'] ?? null);
                     $legacyUnproven = (int)($proj['all_payment_count'] ?? 0) === 0
                         && $cachedPaidCents > 0
                         && $cachedPaidCents >= $grossCents
