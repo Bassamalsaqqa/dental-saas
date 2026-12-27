@@ -164,6 +164,26 @@ abstract class PhaseBFixture extends CIUnitTestCase
         $this->db->table('clinics')->insert(['name'=>$this->prefix.$suffix,'slug'=>$this->prefix.$suffix,'uuid'=>bin2hex(random_bytes(16)),'status'=>'active']);
         return (int)$this->db->insertID();
     }
+    protected function openPlatformVisit(int $admin): void
+    {
+        $email = $this->db->table('users')->where('id', $admin)->get()->getRow('email');
+        session()->set(['user_id' => $admin, 'identity' => $email, 'global_mode' => true]);
+        session()->remove(['active_clinic_id', 'active_clinic_membership_id', 'active_clinic_role_id']);
+        $security = config('Security');
+        $hash = service('security')->getHash();
+        $this->withSession(session()->get())->withHeaders([
+            'Cookie' => $security->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash,
+        ])->post('controlplane/impersonate', [
+            'clinic_id' => (string) $this->clinic, 'rendered_context' => \App\Libraries\StudioContext::marker(),
+            $security->tokenName => $hash,
+        ])->assertRedirectTo(site_url('dashboard'));
+        self::assertSame($this->clinic, session('active_clinic_id'));
+        self::assertTrue(\App\Libraries\ImpersonationVisit::allowsClinicWork(true));
+        self::assertSame(1, $this->db->table('control_plane_audits')->where([
+            'actor_user_id' => $admin, 'event_type' => 'clinic_impersonate',
+        ])->countAllResults());
+    }
+
     protected function platformOperator(): int
     {
         $admin = $this->newUser('Platform');

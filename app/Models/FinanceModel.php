@@ -872,17 +872,25 @@ class FinanceModel extends TenantAwareModel
         return array_values($merged);
     }
 
-    public function hasInvoiceCorrections(int $clinicId): bool
+    public function hasInvoiceCorrections(int $clinicId, ?array $invoiceIds = null): bool
     {
-        if ($clinicId <= 0) { return false; }
-        $tables = $this->db->tableExists('finance_receipt_links') ? ['finance_receipt_links'] : [];
-        if ((new \App\Services\InvoiceCorrectionService($this->db))->supportsSchema()) {
-            array_push($tables, 'invoice_corrections', 'invoice_credit_applications');
-        }
+        if ($clinicId <= 0 || $invoiceIds === []) return false;
         $checks = [];
-        foreach ($tables as $table) {
-            $query = $this->db->table($table)->select('1', false)->where('clinic_id', $clinicId)->getCompiledSelect();
-            $checks[] = "EXISTS ({$query})";
+        $check = function (string $table, string ...$columns) use ($clinicId, $invoiceIds, &$checks): void {
+            $query = $this->db->table($table)->select('1', false)->where('clinic_id', $clinicId);
+            if ($invoiceIds !== null) {
+                $query->groupStart()->whereIn(array_shift($columns), $invoiceIds);
+                foreach ($columns as $column) $query->orWhereIn($column, $invoiceIds);
+                $query->groupEnd();
+            }
+            $checks[] = 'EXISTS ('.$query->getCompiledSelect().')';
+        };
+        if ($this->db->tableExists(\App\Services\ReceiptAllocation::TABLE)) {
+            $check(\App\Services\ReceiptAllocation::TABLE, 'invoice_id');
+        }
+        if ((new \App\Services\InvoiceCorrectionService($this->db))->supportsSchema()) {
+            $check('invoice_corrections', 'finance_id');
+            $check('invoice_credit_applications', 'source_finance_id', 'target_finance_id');
         }
         return $checks && (bool) $this->db->query('SELECT '.implode(' OR ', $checks).' AS present')->getRow('present');
     }
@@ -901,7 +909,9 @@ class FinanceModel extends TenantAwareModel
                 $ids[] = (int) $row['id'];
             }
         }
-        if (!$ids || !$this->hasInvoiceCorrections($clinicId)) { return $rows; }
+        // A dated projection includes every invoice. Bound the fast path to one normal read batch.
+        $scope = $asOf === null && count($ids) <= 500 ? $ids : null;
+        if (!$ids || !$this->hasInvoiceCorrections($clinicId, $scope)) return $rows;
         $positions = (new \App\Services\InvoiceCorrectionReadService($this->db))->positions($clinicId, $ids, $asOf);
         foreach ($rows as &$row) {
             $position = $positions[(int) ($row['id'] ?? 0)] ?? null;

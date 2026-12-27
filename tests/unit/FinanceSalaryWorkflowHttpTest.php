@@ -3082,7 +3082,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     #[\PHPUnit\Framework\Attributes\TestWith(['bank_transfer'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['absorb'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['deduct'])]
-    public function testManagerResolvesCommissionDifferenceOnce(string $choice): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['bank_transfer', true])]
+    public function testManagerResolvesCommissionDifferenceOnce(string $choice, bool $platform = false): void
     {
         $db = $this->db;
         $differences = new \App\Services\ProviderDifference($db);
@@ -3110,13 +3111,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->postFinance('/finance/payouts/'.$id.'/payments',$terms)->assertJSONFragment(['success'=>true]);
         $receipt = $db->table('finance_payments')->where('finance_id',$row['finance_id'])->get()->getRow('id');
         $post('refund','200.00',['related_payment_id'=>$receipt,'notes'=>'Partial return']);
-        $review = fn() => $differences->reviews($this->clinic,$this->actor);
-        self::assertSame([],$review());
+        self::assertSame([], $differences->reviews($this->clinic,$this->actor));
+        $manager = $platform ? $this->platformOperator() : $this->actor;
+        $previousIp = service('superglobals')->getServerArray()['REMOTE_ADDR'] ?? null;
+        service('superglobals')->setServer('REMOTE_ADDR','192.0.2.37');
+        $review = fn() => $differences->reviews($this->clinic,$manager);
         $grants = [];
         try {
-            $this->financeManager($grants);
-            $membership = $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->get()->getRow('id');
-            session()->set('active_clinic_membership_id',$membership);
+            if ($platform) {
+                $this->openPlatformVisit($manager);
+            } else {
+                $this->financeManager($grants);
+                $membership = $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->get()->getRow('id');
+                session()->set('active_clinic_membership_id',$membership);
+            }
             $change = function ($choice,$state) use ($id) {
                 $token = csrf_hash();
                 return $this->withSession(session()->get())->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$token])
@@ -3145,7 +3153,46 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     $db->query("DROP TRIGGER $trigger");
                 }
             }
-            $change($choice,$state)->assertRedirect();
+            if (in_array($choice, ['cash','absorb'], true)) {
+                // Two desks choose incompatible resolutions for the same reviewed difference.
+                $competing = $choice === 'cash' ? 'absorb' : 'cash';
+                $other = \Config\Database::connect('tests', false);
+                $other->query('SET innodb_lock_wait_timeout=1');
+                $other->transException(true);
+                $blocked = false;
+                $locked = false;
+                $race = function ($query) use ($id,$state,$competing,$other,&$locked,&$blocked): void {
+                    if (!preg_match('/^UPDATE provider_payouts\s/i', str_replace(chr(96),'',(string)$query))) return;
+                    $other->transBegin();
+                    try {
+                        $other->query('SELECT id FROM provider_payouts WHERE clinic_id=? AND id=? FOR UPDATE NOWAIT',[$this->clinic,$id]);
+                    } catch (\Throwable $error) {
+                        $locked = (int)$error->getCode() === 1205 || (int)$other->error()['code'] === 1205;
+                    } finally {
+                        $other->transRollback();
+                        $other->resetTransStatus();
+                    }
+                    try {
+                        (new \App\Services\ProviderDifference($other))->resolve($this->clinic,$this->actor,$id,[
+                            'choice'=>$competing,'confirmed'=>'1','revision'=>$state['revision'],
+                        ]);
+                    } catch (\Throwable $error) {
+                        $blocked = (int)$error->getCode() === 1205 || (int)$other->error()['code'] === 1205;
+                    }
+                };
+                \CodeIgniter\Events\Events::on('DBQuery',$race);
+                try {
+                    $change($choice,$state)->assertRedirect();
+                } finally {
+                    \CodeIgniter\Events\Events::removeListener('DBQuery',$race);
+                    $other->close();
+                }
+                self::assertTrue($locked, 'The payout row must remain locked.');
+                self::assertTrue($blocked, 'The competing resolution must wait.');
+                $change($competing,$state)->assertRedirect();
+            } else {
+                $change($choice,$state)->assertRedirect();
+            }
             self::assertSame([],$review());
             $change($choice,$state)->assertRedirect();
             $entries = $db->table('provider_payout_payments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
@@ -3157,6 +3204,28 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $audits = $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>'commission_difference'])
                 ->orderBy('id')->get()->getResultArray();
             self::assertCount($choice === 'deduct' ? 3 : 1, $audits);
+            foreach ($audits as $audit) {
+                self::assertSame($manager,(int)$audit['user_id']);
+                self::assertSame('192.0.2.37',$audit['ip_address']);
+                $entry = \App\Libraries\ActivityPresentation::present($audit,false,true);
+                self::assertSame('60.00 ILS',$entry['details'][lang('ActivityLog.differenceBefore')]);
+                $deferred = json_decode($audit['metadata'],true)['choice'] === 'defer';
+                self::assertSame($deferred ? '60.00 ILS':'0.00 ILS',$entry['details'][lang('ActivityLog.differenceAfter')]);
+                if (!$deferred && $choice === 'deduct') {
+                    self::assertSame('300.00 ILS',$entry['details'][lang('ActivityLog.earningsBefore')]);
+                    self::assertSame('240.00 ILS',$entry['details'][lang('ActivityLog.earningsAfter')]);
+                }
+                self::assertSame([], \App\Libraries\ActivityPresentation::present($audit,false,false)['details']);
+            }
+            if ($platform) {
+                $history = $this->withSession(session()->get())->withHeaders([])->get('/activity-log/api?action=commission_difference');
+                $history->assertOK();
+                $record = json_decode($history->getJSON(),true,512,JSON_THROW_ON_ERROR)['activities'][0];
+                self::assertSame((int)$audit['id'],(int)$record['id']);
+                self::assertStringContainsString('Platform',$record['user_name']);
+                self::assertSame($entry['details'],$record['details']);
+                self::assertSame('192.0.2.37',$record['ip_address']);
+            }
             if (isset($next)) {
                 self::assertEqualsCanonicalizing([$row['finance_id'],$next['finance_id']], array_column(array_slice($audits,1),'entity_id'));
                 self::assertSame((int)$next['id'], (int)json_decode($audits[2]['metadata'],true)['target_allocation']);
@@ -3185,6 +3254,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 self::assertSame($choice === 'cash' ? 6000 : 0,$count['rows'][0]['movement']);
             }
         } finally {
+            if ($previousIp === null) service('superglobals')->unsetServer('REMOTE_ADDR');
+            else service('superglobals')->setServer('REMOTE_ADDR',$previousIp);
+            if ($platform) $db->table('control_plane_audits')->where('actor_user_id',$manager)->delete();
             if ($grants) $db->table('role_permissions')->whereIn('id',$grants)->delete();
         }
     }

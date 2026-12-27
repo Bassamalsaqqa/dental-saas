@@ -278,23 +278,8 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->reject(fn () => $allocation->execute($this->clinic, $this->actor, $old, $edit));
         $receipt = $this->record(50, true);
         $invoice = $this->record(100);
-        $email = $this->db->table('users')->where('id', $admin)->get()->getRow('email');
-        session()->set(['user_id' => $admin, 'identity' => $email, 'global_mode' => true]);
-        session()->remove(['active_clinic_id', 'active_clinic_membership_id', 'active_clinic_role_id']);
-        $security = config('Security');
-        $hash = service('security')->getHash();
         try {
-            $this->withSession(session()->get())->withHeaders([
-                'Cookie' => $security->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash,
-            ])->post('controlplane/impersonate', [
-                'clinic_id' => (string) $this->clinic, 'rendered_context' => \App\Libraries\StudioContext::marker(),
-                $security->tokenName => $hash,
-            ])->assertRedirectTo(site_url('dashboard'));
-            self::assertSame($this->clinic, session('active_clinic_id'));
-            self::assertTrue(\App\Libraries\ImpersonationVisit::allowsClinicWork(true));
-            self::assertSame(1, $this->db->table('control_plane_audits')->where([
-                'actor_user_id' => $admin, 'event_type' => 'clinic_impersonate',
-            ])->countAllResults());
+            $this->openPlatformVisit($admin);
             $this->withSession(session()->get())->withHeaders([])->get("patient/{$this->patient}?tab=finances")->assertOK();
             $unclassified = $this->record(10, true, $this->shiftDay($today, -40));
             $this->reject(fn () => $allocation->execute($this->clinic, $admin, $unclassified, $edit));
@@ -2247,7 +2232,14 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $projected = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([$receiptRow], $clinic)[0]['standalone_receipt'];
         self::assertSame('100.00', $projected['allocated_base']);
         self::assertSame('100.00', $projected['available_base']);
-        self::assertTrue((new \App\Models\FinanceModel($this->db))->hasInvoiceCorrections($clinic));
+        $model = new \App\Models\FinanceModel($this->db);
+        self::assertTrue($model->hasInvoiceCorrections($clinic));
+        $unrelated = $this->record(85);
+        self::assertFalse($model->hasInvoiceCorrections($clinic, [$unrelated]));
+        self::assertTrue($model->hasInvoiceCorrections($clinic, [$invoice]));
+        $rows = $model->withInvoiceCorrectionBalances([['id'=>$unrelated],['id'=>$invoice]],$clinic);
+        self::assertArrayNotHasKey('correction_position',$rows[0]);
+        self::assertSame('400.00',$rows[1]['balance_due']);
 
         // Detail page stays readable with history + writesDisabled banner.
         $html = $this->get("/finance/$receipt")->response()->getBody();
@@ -2934,6 +2926,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $applied = $apply();
                 self::assertSame('0.00', $applied['position']['patient_credit']);
                 self::assertSame('0.00', $applied['target_position']['outstanding']);
+                $model = new \App\Models\FinanceModel($this->db);
+                self::assertTrue($model->hasInvoiceCorrections($this->clinic,[$target]));
+                self::assertSame('0.00',$model->withInvoiceCorrectionBalances([['id'=>$target]],$this->clinic)[0]['balance_due']);
                 self::assertTrue($apply()['idempotent']);
             }
             $cash = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic, $this->day())['day']['totals'];

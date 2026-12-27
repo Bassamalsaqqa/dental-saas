@@ -164,12 +164,17 @@ final class ProviderDifference
             }
             $audit = [
                 'choice'=>$choice, 'amount'=>InvoiceCorrectionMoney::decimal($amount), 'currency'=>$review['currency'],
+                'difference_before'=>$review['amount'],
+                'difference_after'=>InvoiceCorrectionMoney::decimal(InvoiceCorrectionMoney::nonNegative($review['amount']) - ($choice === 'defer' ? 0 : $amount)),
                 'source_finance_id'=>$review['finance'], 'allocation'=>$id, 'entries'=>$entries, 'review'=>$review['revision'],
                 'audit_context'=>['channel'=>'web', 'at'=>$now->format(DATE_ATOM)],
             ];
             if ($choice === 'deduct') {
                 $audit['target_allocation'] = $review['next'];
-                $audit['target_finance_id'] = $review['positions'][$review['next']]['finance_id'];
+                $target = $review['positions'][$review['next']];
+                $audit['target_finance_id'] = $target['finance_id'];
+                $audit['earnings_before'] = InvoiceCorrectionMoney::decimal(self::balance($target));
+                $audit['earnings_after'] = InvoiceCorrectionMoney::decimal(self::balance($target) - $amount);
             }
             foreach ($invoices as $invoice) {
                 if (!$this->db->table('activity_logs')->insert([

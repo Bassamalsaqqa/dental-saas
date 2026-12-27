@@ -349,6 +349,12 @@ final class ActivityPresentation
             if (in_array($meta['choice'] ?? null, ['deduct', 'defer', 'absorb', 'cash', 'bank_transfer'], true)) {
                 $details[lang('ActivityLog.action')] = lang('Finance.difference_' . $meta['choice']);
                 self::amount($details, $meta['amount'] ?? null, $meta['currency'] ?? null);
+                self::amount($details, $meta['difference_before'] ?? null, $meta['currency'] ?? null, 'differenceBefore');
+                self::amount($details, $meta['difference_after'] ?? null, $meta['currency'] ?? null, 'differenceAfter');
+                if ($meta['choice'] === 'deduct') {
+                    self::amount($details, $meta['earnings_before'] ?? null, $meta['currency'] ?? null, 'earningsBefore');
+                    self::amount($details, $meta['earnings_after'] ?? null, $meta['currency'] ?? null, 'earningsAfter');
+                }
             }
             return;
         }
