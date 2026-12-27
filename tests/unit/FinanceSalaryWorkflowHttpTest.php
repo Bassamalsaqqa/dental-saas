@@ -7033,8 +7033,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         try {
             $grant = $this->financeManager($grants);
             if (!$installed) {
-                $change($close)->assertStatus(503);
-                self::assertSame(0, $db->transDepth);
+                $reopen = ['change'=>'reopen','reason'=>'Correct recorded date','period_id'=>'1','last_close'=>'1'];
+                foreach (['en','ar'] as $locale) {
+                    $this->login($locale);
+                    service('language')->setLocale($locale);
+                    foreach ([[$close,503],[$reopen,403]] as [$request,$status]) {
+                        $denied = $change($request);
+                        $denied->assertStatus($status);
+                        self::assertSame(esc(lang('Finance.periodUnavailable', [], $locale)), $denied->getBody());
+                        self::assertSame(0, $db->transDepth);
+                    }
+                }
                 return;
             }
             $state = fn() => $period->controls($this->clinic, $this->actor);
