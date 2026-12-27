@@ -1349,9 +1349,13 @@ final class ReceiptAllocation
         if (($funds['refundable_with_release'] ?? 0) > 0) $operations[] = 'refund';
         if (($funds['refunded'] ?? 0) === 0) $operations[] = 'void';
 
+        $classifiable = !$history && in_array($classification,
+            ['classified_income', 'unclassified_historical', 'classified_advance'], true);
+        $base['classification_closed'] = $classifiable
+            && (new FinancePeriod($this->db))->isClosed($clinic, $receipt['paid_date']);
+        $base['can_classify'] = $classifiable && !$base['classification_closed'];
         if ($classification === 'classified_income') {
             return [
-                'can_classify' => true,
                 'classification' => 'classified_income',
                 'reason_code' => 'classified_separate_income',
                 'restricted_reason' => 'class_classified_income',
@@ -1362,7 +1366,6 @@ final class ReceiptAllocation
         }
         if ($classification === 'unclassified_historical') {
             return [
-                'can_classify' => true,
                 'requires_classification' => true,
                 'classification' => 'unclassified_historical',
                 'reason_code' => $stored ? 'classification_terms_changed' : 'historical_unclassified',
@@ -1376,7 +1379,6 @@ final class ReceiptAllocation
 
         return [
             'eligible' => true,
-            'can_classify' => $history === [] && $classification === 'classified_advance',
             'classification' => $classification,
             'evidence_needed' => 'none',
             'reviewer_role' => null,

@@ -6062,6 +6062,7 @@ class Finance extends BaseController
                 'status' => $info['classification'],
                 'requires_classification' => $info['requires_classification'],
                 'can_classify' => $info['can_classify'],
+                'closed' => !empty($info['classification_closed']),
                 'reason_code' => $info['reason_code'],
                 'evidence_needed' => $info['evidence_needed'],
                 'reviewer_role' => $info['reviewer_role'],
@@ -6133,8 +6134,9 @@ class Finance extends BaseController
                 }
                 return $panel;
             }
-            $canClassifyNow = !empty($info['can_classify']);
-            if (!$patient || !$unit || ($record['currency'] ?? '') !== $unit || (!$info['eligible'] && !$canClassifyNow)) {
+            // A closed original period blocks classification independently of today's other operations.
+            $classificationPanel = $info['can_classify'] || !empty($info['classification_closed']);
+            if (!$patient || !$unit || ($record['currency'] ?? '') !== $unit || (!$info['eligible'] && !$classificationPanel)) {
                 $reasonKey = \App\Services\ReceiptAllocation::restrictionReasonKey($info['reason_code'] ?? null, $record);
                 if ($reasonKey === 'restricted' && !empty($info['restricted_reason']) && $info['restricted_reason'] !== 'restricted') {
                     $reasonKey = $info['restricted_reason'];

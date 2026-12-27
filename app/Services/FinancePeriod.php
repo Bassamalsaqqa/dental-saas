@@ -24,6 +24,18 @@ final class FinancePeriod
         return (int)$this->db->query($query->getCompiledSelect().($lock ? ' FOR UPDATE' : ''))->getRow('id');
     }
 
+    private static function covered(?string $through, mixed $day): bool
+    {
+        return $through !== null && (!ClinicSchedulingSettings::validDate($day) || $day <= $through);
+    }
+
+    /** Advisory receipt detail only. Posting still reads the latest close under lock. */
+    public function isClosed(int $clinic, mixed $day): bool
+    {
+        if (!$this->db->tableExists('finance_periods')) return false;
+        return self::covered($this->periods($clinic, false, 1)[0]['through_day'] ?? null, $day);
+    }
+
     public static function requireOpen(BaseConnection $db, int $clinic, ...$dates): void
     {
         if (!$db->tableExists('finance_periods')) return;
@@ -31,7 +43,7 @@ final class FinancePeriod
         $through = (new self($db))->periods($clinic, true, 1)[0]['through_day'] ?? null;
         if ($through === null) return;
         foreach ($dates as $day) {
-            if (!ClinicSchedulingSettings::validDate($day) || $day <= $through) {
+            if (self::covered($through, $day)) {
                 throw new \DomainException(lang('Finance.periodClosed'));
             }
         }

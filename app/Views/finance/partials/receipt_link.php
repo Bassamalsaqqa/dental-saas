@@ -90,7 +90,8 @@ $usableNowCents = array_key_exists('usable_now_cents', $panel) ? $panel['usable_
 $classificationInfo = is_array($panel['classification'] ?? null) ? $panel['classification'] : [];
 $classStatus = (string) ($classificationInfo['status'] ?? '');
 $requiresClassification = !empty($classificationInfo['requires_classification']);
-$canClassify = !empty($classificationInfo['can_classify']);
+$classificationClosed = !empty($classificationInfo['closed']);
+$canClassify = !$classificationClosed && !empty($classificationInfo['can_classify']);
 $evidenceNeeded = (string) ($panel['evidence_needed'] ?? ($classificationInfo['evidence_needed'] ?? ''));
 $reviewerRole = (string) ($panel['reviewer_role'] ?? ($classificationInfo['reviewer_role'] ?? ''));
 $isVoid = !empty($funds['void']) || !empty($panel['void']);
@@ -262,6 +263,10 @@ $jsConfig = [
         </div>
     <?php endif ?>
 
+    <?php if ($classificationClosed && $canEdit && !$review): ?>
+        <p class="rl-notice rl-notice--warning"><?= $t('classificationClosed') ?></p>
+    <?php endif ?>
+
     <?php if ($review):
         $preview = $review['preview'];
         [$file, $first, $last] = $preview['identity'];
@@ -271,7 +276,7 @@ $jsConfig = [
         $knownOp = isset($opHistoryKeys[$operation]);
         $isClassifyOp = $operation === 'classify';
         $isDangerOp = in_array($operation, ['void', 'refund'], true);
-        $canConfirm = $writesEnabled && $canEdit && ($knownOp || $isClassifyOp)
+        $canConfirm = $writesEnabled && $canEdit && ($knownOp || ($isClassifyOp && !$classificationClosed))
             && ($operation !== 'void' || ($supportsOp('void') && (!$replacement || !empty($panel['can_replace']))));
         $previewNote = is_string($preview['note'] ?? null) ? trim($preview['note']) : '';
         $previewDate = (string) ($preview['effective_date'] ?? ($preview['business_date'] ?? ($preview['date'] ?? '')));
@@ -408,7 +413,12 @@ $jsConfig = [
                 </form>
             <?php else: ?>
                 <div class="rl-notice rl-notice--warning" role="status">
-                    <p><?= $t(!$writesEnabled ? 'writesDisabled' : (!empty($panel['own_day_only']) ? 'ownDayOnly' : 'restricted')) ?></p>
+                    <p><?= $t(match (true) {
+                        !$writesEnabled => 'writesDisabled',
+                        $isClassifyOp && $classificationClosed => 'classificationClosed',
+                        !empty($panel['own_day_only']) => 'ownDayOnly',
+                        default => 'restricted',
+                    }) ?></p>
                 </div>
                 <div class="rl-actions">
                     <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>

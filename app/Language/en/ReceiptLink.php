@@ -87,6 +87,7 @@ return [
     'refundFromRequired' => 'Choose the linked invoice to release and refund from.',
     'refundDateFixed' => 'Recorded on clinic today ({date}). Original date stays unchanged.',
     'releasedLinksHeading' => 'Links removed in this step',
+    'classificationClosed' => 'This receipt was paid in a closed period. Ask a manager to reopen that period before changing its classification.',
     'classifyTitle' => 'Explicit classification required before use',
     'classify' => 'Classify earlier receipt',
     'reclassify' => 'Change classification',

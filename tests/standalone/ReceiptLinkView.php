@@ -1091,6 +1091,12 @@ foreach (['en', 'ar'] as $locale) {
     foreach ([$initial, $unclassChoicesHtml] as $page) {
         assertOk(substr_count($page, 'data-rl-form="classify"') === 1, "One classification form ($locale)");
     }
+    $closedPanel = $unclassifiedPanel;
+    $closedPanel['classification']['closed'] = true;
+    $closedPanel['classification']['can_classify'] = false;
+    $closed = renderReceiptLink($closedPanel, $baseRecord);
+    assertOk(str_contains($closed, lang('ReceiptLink.classificationClosed')) && !str_contains($closed, 'data-rl-form="classify"')
+        && str_contains($closed, 'receipt_action=void'), "Closed period explains unavailable classification and retains other actions ($locale)");
     foreach (['can_edit'=>false, 'writes_enabled'=>false, 'history'=>$history] as $key=>$value) {
         $denied = renderReceiptLink([$key=>$value] + $unclassifiedPanel, $baseRecord);
         assertOk(!str_contains($denied, 'data-rl-form="classify"'), "Classification blocked by $key ($locale)");
