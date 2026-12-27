@@ -1423,7 +1423,7 @@ class Inventory extends BaseController
 
     private function retryUsage(string $message)
     {
-        $draft = FormRetry::fields($this->request, ['treatment_id', 'usage_date', 'notes']);
+        $draft = FormRetry::fields($this->request, ['treatment_id', 'usage_date', 'notes', 'request_key']);
         foreach ((array) $this->request->getPost('items') as $row) {
             if (is_array($row)) {
                 $draft['items'][] = array_filter(array_intersect_key($row, [
@@ -1467,6 +1467,7 @@ class Inventory extends BaseController
                     'items' => $this->request->getPost('items'),
                 ],
                 (int) ($this->getCurrentUser()->id ?? 0),
+                ['request_key'=>$this->request->getPost('request_key')],
                 audit: $this->logUsage(...)
             );
         } catch (\Throwable $e) {
@@ -1480,10 +1481,16 @@ class Inventory extends BaseController
         }
 
         if (!$result['success']) {
+            if (!empty($result['conflict'])) {
+                return redirect()->to(base_url('inventory/usage-history'))->with('error', lang('Inventory.usageConflict'));
+            }
             if (!empty($result['unconfirmed'])) {
                 return redirect()->to(base_url('inventory/usage-history'))->with('error', lang('Inventory.saveUnconfirmed'));
             }
             return $this->retryUsage($result['message'] ?? lang('Inventory.stockOperationFailed'));
+        }
+        if (!empty($result['replayed'])) {
+            return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Inventory.usageAlreadySaved'));
         }
         return redirect()->to(base_url('inventory/usage-history'))->with('success',
             lang('Studio.noticeUsageSaved') . ($result['shortage'] ? ' ' . lang('Inventory.usageShortage') : ''));

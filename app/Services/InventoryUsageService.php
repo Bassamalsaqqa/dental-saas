@@ -37,6 +37,28 @@ class InventoryUsageService
             $items = $this->normalizeItems($payload['items'] ?? []);
             $stock = new InventoryStockService($this->db);
             return $stock->transaction($clinicId, function () use ($clinicId,$date,$notes,$treatmentId,$items,$actorUserId,$options,$stock,$audit) {
+                $identity = [];
+                if (array_key_exists('request_key', $options)) {
+                    $key = $options['request_key'];
+                    if (!is_string($key) || !preg_match('/^[a-f0-9]{48}$/D', $key)) {
+                        return ['success'=>false, 'conflict'=>true];
+                    }
+                    if (!$this->db->fieldExists('request_key', 'inventory_usage')
+                        || !$this->db->fieldExists('request_hash', 'inventory_usage')) {
+                        throw new \DomainException(lang('Inventory.usageUnavailable'));
+                    }
+                    $hash = hash('sha256', json_encode([$actorUserId,$date,$notes,$treatmentId,$items], JSON_THROW_ON_ERROR));
+                    // A current read after the clinic lock also sees a concurrent winner under repeatable read.
+                    $table = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_usage'));
+                    $prior = $this->db->query("SELECT id, request_hash FROM $table WHERE clinic_id = ? AND request_key = ? FOR UPDATE",
+                        [$clinicId,$key])->getRowArray();
+                    if ($prior) {
+                        return hash_equals((string)$prior['request_hash'], $hash)
+                            ? ['success'=>true, 'replayed'=>true, 'usage_id'=>(int)$prior['id']]
+                            : ['success'=>false, 'conflict'=>true];
+                    }
+                    $identity = ['request_key'=>$key, 'request_hash'=>$hash];
+                }
                 $patientId = null;
                 $patientName = null;
                 $treatmentLabel = null;
@@ -83,7 +105,7 @@ class InventoryUsageService
                     $totalCost += $lineCost;
                 }
                 $totalCost = round($totalCost,2);
-                $usage = ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>json_encode($usageData,JSON_THROW_ON_ERROR),'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId,'created_at'=>date('Y-m-d H:i:s')];
+                $usage = $identity + ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>json_encode($usageData,JSON_THROW_ON_ERROR),'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId,'created_at'=>date('Y-m-d H:i:s')];
                 if ($this->usageModel->db !== $this->db || !$this->usageModel->insert($usage) || $this->db->affectedRows() !== 1) {
                     $rawErrors = $this->usageModel->errors();
                     $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];

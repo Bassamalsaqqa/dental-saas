@@ -7545,6 +7545,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         foreach (['en','ar'] as $index=>$locale) {
             $this->login($locale);
             service('language')->setLocale($locale);
+            $post['request_key'] = bin2hex(random_bytes(24));
             $before = $this->stockEvidence($probe);
             $logs = $audit();
             $hit = false;
@@ -7575,6 +7576,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
             self::assertCount(1+$index,$audit());
             self::assertSame($saved['inventory_usage'][$index]['id'],$audit()[$index]['entity_id']);
+            self::assertSame($post['request_key'],$retry['draft']['request_key']);
+            $this->postFinance($path,$post)->assertRedirect();
+            self::assertSame(lang('Inventory.usageAlreadySaved',[],$locale),session()->getFlashdata('success'));
+            $this->postFinance($path,['notes'=>'Changed'] + $post)->assertRedirect();
+            self::assertSame(lang('Inventory.usageConflict',[],$locale),session()->getFlashdata('error'));
+            self::assertSame($saved,$this->stockEvidence($probe));
+            self::assertCount(1+$index,$audit());
         }
     }
 
@@ -7751,7 +7759,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $batch = $probe->table('inventory_batches')->where(['clinic_id'=>$this->clinic,'id'=>$receipt['batch_id']])->get()->getRowArray();
         self::assertSame($receipt['id'],$batch['source_movement_id']);
         self::assertSame([3,6],array_map('intval',array_column($before['inventory'],'quantity')));
-        $this->postFinance('/inventory/record-usage',['usage_date'=>date('Y-m-d'),
+        $this->postFinance('/inventory/record-usage',['request_key'=>bin2hex(random_bytes(24)),'usage_date'=>date('Y-m-d'),
             'items'=>[['item_id'=>$item,'quantity'=>2],['item_id'=>$first,'quantity'=>1]]])->assertRedirect();
         $after = $snapshot();
         self::assertSame([2,4],array_map('intval',array_column($after['inventory'],'quantity')));
@@ -7774,7 +7782,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], $after['finances']);
 
         // Record actual use even when the second item runs out. No invented lot for the deficit.
-        $this->postFinance('/inventory/record-usage', ['usage_date'=>date('Y-m-d'),
+        $this->postFinance('/inventory/record-usage', ['request_key'=>bin2hex(random_bytes(24)),'usage_date'=>date('Y-m-d'),
             'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>6]]])->assertRedirect();
         $notice = session()->getFlashdata('success');
         self::assertStringContainsString(lang('Inventory.usageShortage'), $notice);
@@ -7926,7 +7934,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $service = new \App\Services\InventoryUsageService();
         $payload = ['usage_date'=>date('Y-m-d'), 'items'=>$items];
         $record = fn(array $extra) => $service->record($this->clinic, $extra + $payload, $this->actor);
-        $this->postFinance('/inventory/record-usage', ['treatment_id'=>'0'] + $payload)->assertRedirect();
+        $this->postFinance('/inventory/record-usage', ['request_key'=>bin2hex(random_bytes(24)),'treatment_id'=>'0'] + $payload)->assertRedirect();
         self::assertSame($saved, $this->stockEvidence($probe));
         foreach ([0, '0', -1, 'abc'] as $invalid) {
             self::assertFalse($record(['treatment_id'=>$invalid])['success']);
@@ -7961,7 +7969,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($saved, $this->stockEvidence($probe));
         // Hold the successful usage open until a second connection queues on the clinic.
         self::assertTrue($db->transBegin());
-        $this->postFinance('/inventory/record-usage', ['treatment_id'=>''] + $payload)->assertRedirect();
+        $this->postFinance('/inventory/record-usage', ['request_key'=>bin2hex(random_bytes(24)),'treatment_id'=>''] + $payload)->assertRedirect();
         self::assertSame(1, $db->transDepth);
         self::assertSame(2, $db->table('inventory_usage')->where('clinic_id', $this->clinic)->countAllResults());
         $worker = proc_open([PHP_BINARY, dirname(__DIR__).'/_support/inventory_waiting_writer.php',

@@ -20,6 +20,8 @@ class InventoryUsageModel extends TenantAwareModel
         'total_cost',
         'notes',
         'recorded_by',
+        'request_key',
+        'request_hash',
         'created_at',
         'updated_at'
     ];
