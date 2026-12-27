@@ -1,5 +1,10 @@
 <?php
 // Real report controller and action decisions, with synthetic counts and projected rows.
+namespace CodeIgniter\Exceptions {
+    class PageNotFoundException extends \RuntimeException {
+        public static function forPageNotFound($message) { return new self($message); }
+    }
+}
 namespace CodeIgniter\Database {
     class BaseConnection {
         public array $batches = [];
@@ -51,9 +56,13 @@ namespace {
     $report = new class extends App\Controllers\Finance {
         public array $calls = [];
         public function __construct() {
-            $this->planGuard = new class { public function canAccessFinanceReports() { return true; } public function reportGrants() { return []; } };
+            $this->planGuard = new class {
+                public array $grants = ['finance'=>true, 'export'=>false];
+                public function reportGrants() { return $this->grants; }
+            };
             $this->request = $this->financeModel = $this->financeTreasuryService = $this;
         }
+        public function denyReports() { $this->planGuard->grants = ['finance'=>false, 'export'=>true]; }
         public function get($key, $default = null) { return $key === 'active_clinic_id' ? 8 : $default; }
         public function getGet($key) { return in_array($key, ['ar_page','ap_page']) ? 2 : null; }
         public function getLocale() { return 'en'; }
@@ -73,10 +82,20 @@ namespace {
     foreach ([[100,101,['ap']], [101,100,['ar']], [0,0,[]], [null,null,['ar','ap']]] as [$ar,$ap,$expected]) {
         $report->calls = [];
         $data = $report->reports();
+        check($data['can_export_finance'] === false, 'view without export');
         check($report->calls === $expected, 'page two query bounds');
         foreach (['ar','ap'] as $side) {
             check($data[$side.'_aging_detail'] === (in_array($side,$expected) ? [8,100,100] : []), $side);
         }
+    }
+
+    $report->denyReports();
+    $report->calls = [];
+    try {
+        $report->reports();
+        throw new RuntimeException('export alone granted report access');
+    } catch (CodeIgniter\Exceptions\PageNotFoundException $denied) {
+        check($report->calls === [], 'denied before detail queries');
     }
 
     $db = new CodeIgniter\Database\BaseConnection();
