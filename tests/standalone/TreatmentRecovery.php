@@ -737,6 +737,7 @@ namespace {
             $response = (new RecoveryController($post, true))->store();
         }
         parse_str(parse_url($response->url, PHP_URL_QUERY), $query);
+        $restricted = [];
         foreach ([['all', $otherLocale], ['clinical', $originalLocale]] as [$permissionMode, $locale]) {
             foreach (['Inventory', 'Treatment'] as $group) {
                 $translations[$group] = require APPPATH."Language/$locale/$group.php";
@@ -748,8 +749,16 @@ namespace {
                 'edit' => $reader->edit(301),
                 default => $reader->create(),
             };
-            $expected = $permissionMode === 'all' ? lang('Inventory.usageCostLimit') : lang('Treatment.checkMaterials');
-            if (!str_contains($html, $expected) || ($permissionMode === 'clinical' && str_contains($html, $usageFailure))) {
+            $restricted[$locale] = lang('Inventory.usageCostLimit');
+            $expected = $permissionMode === 'all' ? $restricted[$locale] : lang('Treatment.checkMaterials');
+            if ($permissionMode === 'clinical') {
+                foreach ($restricted as $language => $warning) {
+                    if (str_contains($html, $warning)) {
+                        throw new Exception("Restricted $language guidance survived revocation on $route in $locale");
+                    }
+                }
+            }
+            if (!str_contains($html, $expected)) {
                 throw new Exception("Wrong material guidance on $route for $permissionMode");
             }
             $query = ['retry'=>$reader->languageRetry];
