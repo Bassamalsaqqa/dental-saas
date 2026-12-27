@@ -48,16 +48,37 @@ class InventoryUsageService
             $request = $line['usage_request'] ?? null;
             if (($request['key'] ?? null) !== $key) continue;
             if (!hash_equals((string)$request['hash'], $hash)) return $conflict;
+            $balances = [];
+            if ($request['shortage']) {
+                // A later correction or delivery must never change this receipt.
+                $moves = $this->db->table('inventory_stock_movements')
+                    ->select('inventory_id, quantity_before, quantity_change, quantity_after')
+                    ->where(['clinic_id'=>$clinic, 'reference_type'=>'inventory_usage',
+                        'reference_id'=>$prior['id'], 'movement_type'=>'usage_consume']);
+                $history = $this->db->query($moves->getCompiledSelect().' FOR UPDATE')->getResultArray();
+                foreach ($history as $move) {
+                    $id = $move['inventory_id'];
+                    // Ambiguous evidence leaves the generic warning intact.
+                    $balances[$id] = array_key_exists($id, $balances) ? null : $move;
+                }
+            }
             return ['success'=>true, 'replayed'=>true, 'usage_id'=>(int)$prior['id'],
-                'shortage'=>$request['shortage'], 'warning'=>self::warning($items, $request)];
+                'shortage'=>$request['shortage'], 'warning'=>self::warning($items, $request, $balances)];
         }
         return $conflict;
     }
 
-    private static function warning(array $items, array $evidence): string
+    private static function warning(array $items, array $evidence, array $balances): string
     {
         $warning = $evidence['shortage'] ? ' '.lang('Inventory.usageShortage') : '';
         foreach ($items as $item) {
+            $move = $balances[$item['item_id']] ?? null;
+            if (isset($move['quantity_before'], $move['quantity_after'], $move['quantity_change'])
+                && (int)$move['quantity_after'] < 0 && (int)$move['quantity_change'] === -(int)$item['quantity_used']
+                && (int)$move['quantity_before'] + (int)$move['quantity_change'] === (int)$move['quantity_after']) {
+                $warning .= ' '.$item['item_name']." · \u{2066}".(int)$move['quantity_before'].' − '.(int)$item['quantity_used']
+                    .' → '.(int)$move['quantity_after']."\u{2069}";
+            }
             $alerts = $evidence['alerts'][$item['item_id']] ?? [];
             if ($alerts) $warning .= ' '.$item['item_name'].' · '.InventoryUsageOptions::warningText($alerts);
         }
@@ -134,7 +155,7 @@ class InventoryUsageService
                 }
                 $evidence = ['shortage'=>$shortage, 'alerts'=>InventoryUsageOptions::alerts($clinicId, $rows,
                     new \App\Models\InventoryBatchModel($this->db), (new ClinicSchedulingSettings($this->db))->today($clinicId))];
-                $warning = self::warning($usageData, $evidence);
+                $balances = [];
                 $stored = $usageData;
                 if (isset($key)) {
                     // Keep the original list shape, without adding a phantom stock line or changing notes.
@@ -157,6 +178,9 @@ class InventoryUsageService
                     $row = $rows[$line['item_id']];
                     $before = (int)$row['quantity'];
                     $after = $before-$line['quantity_used'];
+                    if ($after < 0) {
+                        $balances[$line['item_id']] = ['quantity_before'=>$before, 'quantity_change'=>-$line['quantity_used'], 'quantity_after'=>$after];
+                    }
                     $stock->writeQuantity($clinicId,$row,$after);
                     $this->movementService->record($clinicId,$line['item_id'],'usage_consume',-$line['quantity_used'],$before,$after,$line['unit_cost'],'inventory_usage',$usageId,trim((string)($options['movement_note']??'Inventory usage recorded')),$actorUserId);
                 }
@@ -167,6 +191,7 @@ class InventoryUsageService
                         throw new \RuntimeException('Inventory expense was not recorded.');
                     }
                 }
+                $warning = self::warning($usageData, $evidence, $balances);
                 $result = ['success'=>true,'warning'=>$warning,'shortage'=>$shortage,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
                 if ($audit !== null && !$audit($result)) {
                     throw new \RuntimeException('Failed to record inventory usage activity.');

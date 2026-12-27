@@ -26,8 +26,8 @@ if (!empty($atCompletion)) {
 <div><span><?= esc($tr('total_cost')) ?></span><strong id="usageGrandTotal"></strong></div>
 <?php endif ?>
 </div>
+<p class="form-notice" role="status" data-material-shortage hidden><?= esc($tr('materialShortage')) ?></p>
 <?php if (!empty($atCompletion)): ?>
-    <p class="form-notice" role="status" data-material-shortage hidden><?= esc($tr('materialShortage')) ?></p>
     <?php if ($presetRevision !== null): ?>
         <input type="hidden" name="materials_revision" value="<?= esc($presetRevision, 'attr') ?>">
         <label class="clinical-switch"><input type="checkbox" name="remember_materials" value="1">

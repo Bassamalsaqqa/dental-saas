@@ -7787,10 +7787,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], $after['finances']);
 
         // Record actual use even when the second item runs out. No invented lot for the deficit.
-        $this->postFinance('/inventory/record-usage', ['request_key'=>'00000000'.bin2hex(random_bytes(20)),'usage_date'=>date('Y-m-d'),
-            'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>6]]])->assertRedirect();
+        $withdrawal = ['request_key'=>'00000000'.bin2hex(random_bytes(20)),'usage_date'=>date('Y-m-d'),
+            'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>6]]];
+        $this->postFinance('/inventory/record-usage', $withdrawal)->assertRedirect();
         $notice = session()->getFlashdata('success');
         self::assertStringContainsString(lang('Inventory.usageShortage'), $notice);
+        self::assertStringContainsString('4 − 6 → -2', $notice);
         $history = $this->withSession(['success'=>$notice] + session()->get())->get('/inventory/usage-history');
         $history->assertOK();
         self::assertStringContainsString(lang('Inventory.usageShortage'), $history->getBody());
@@ -7809,6 +7811,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $shown = (new \App\Models\InventoryBatchModel($probe))->getByInventory($this->clinic, $item);
             self::assertSame((string) $remaining, (string) array_column($shown, 'balance_qty', 'lot_number')["New $received"]);
         }
+        $replenished = $snapshot();
+        $this->postFinance('/inventory/record-usage', $withdrawal)->assertRedirect();
+        self::assertStringContainsString('4 − 6 → -2', session()->getFlashdata('success'));
+        self::assertSame($replenished, $snapshot());
         self::assertSame(0, $this->db->transDepth);
     }
 

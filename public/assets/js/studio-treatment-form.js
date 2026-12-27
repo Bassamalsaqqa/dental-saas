@@ -37,6 +37,7 @@ const container = form.querySelector('#usageItemsContainer,[data-usage-items-con
 const add = form.querySelector('#addUsageItem,[data-add-usage-item]');
 const grandTotal = form.querySelector('#usageGrandTotal,[data-usage-grand-total]');
 const shortage = form.querySelector('[data-material-shortage]');
+const shortageMessage = shortage?.textContent;
 let serial = container.children.length;
 function money(n) {
     const value = Number.isFinite(n) ? n.toFixed(2) : '0.00';
@@ -45,13 +46,22 @@ function money(n) {
 function total() {
     if (shortage) {
         const used = new Map();
-        shortage.hidden = !Array.from(container.children).some(row => {
+        for (const row of container.children) {
             const choice = row.querySelector('.item-select').selectedOptions[0];
-            if (!choice?.value) return false;
-            const n = (used.get(choice.value) || 0) + Number(row.querySelector('.quantity-input').value);
-            used.set(choice.value, n);
-            return n > 0 && n > Number(choice.dataset.quantity);
-        });
+            const value = row.querySelector('.quantity-input').value;
+            if (!choice?.value || !/^[1-9]\d{0,9}$/.test(value) || !/^-?\d+$/.test(choice.dataset.quantity)) continue;
+            const count = (used.get(choice.value)?.count || 0) + Number(value);
+            used.set(choice.value, {choice, count});
+        }
+        const details = [];
+        for (const {choice, count} of used.values()) {
+            const before = Number(choice.dataset.quantity);
+            if (count <= 2147483647 && count > before) {
+                details.push(choice.textContent + ' · \u2066' + before + ' − ' + count + ' → ' + (before - count) + '\u2069');
+            }
+        }
+        shortage.hidden = !details.length;
+        shortage.textContent = [shortageMessage, ...details].join(' ');
     }
     if (!grandTotal) return;
     let sum = 0;
