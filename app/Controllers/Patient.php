@@ -940,8 +940,7 @@ class Patient extends BaseController
                         return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
                     }
                 } catch (\Throwable $error) {
-                    // Uncertain commit. Keep the same key and allow only an exact retry.
-                    // Update only the value so CI retains the original tempdata deadline.
+                    // Preserve the original tempdata deadline and key for exact recovery only.
                     session()->set($scope.$key, ['retry'=>true] + $held);
                     return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
                         + ['message'=>'creditUncertain', 'retry'=>true]);
