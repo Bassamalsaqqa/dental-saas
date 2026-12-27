@@ -5,10 +5,11 @@ namespace App\Filters;
 use App\Models\ClinicSubscriptionModel;
 use CodeIgniter\Filters\FilterInterface;
 use CodeIgniter\HTTP\RequestInterface;
-use CodeIgniter\HTTP\ResponseInterface;
 
 class AppApiSubscription implements FilterInterface
 {
+    use AppApiFilterResponse;
+
     public function before(RequestInterface $request, $arguments = null)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
@@ -30,31 +31,5 @@ class AppApiSubscription implements FilterInterface
         }
 
         return null;
-    }
-
-    public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
-    {
-        return null;
-    }
-
-    private function error(string $code, string $message, int $status): ResponseInterface
-    {
-        return service('response')
-            ->setStatusCode($status)
-            ->setJSON([
-                'error' => [
-                    'code' => $code,
-                    'message' => $message,
-                    'details' => [],
-                ],
-                'meta' => [
-                    'request_id' => $this->requestId(),
-                ],
-            ]);
-    }
-
-    private function requestId(): string
-    {
-        return 'req_' . bin2hex(random_bytes(8));
     }
 }
