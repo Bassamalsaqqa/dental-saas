@@ -328,7 +328,11 @@ class FinanceSettlementRequestService  {
                 }
                 else {
                     $canonical=(new FinanceSettlementService($this->db))->getLockedSettlementState($clinic,$parent);
-                    $result['facts']=['paid'=>number_format((float)$canonical['base_settled_before'],2,'.',''),'due'=>number_format((float)$canonical['remaining_base'],2,'.',''),'total'=>number_format((float)$canonical['total_amount'],2,'.','')];
+                    $result['facts'] = [
+                        'paid'=>FinanceWebMoney::amount($canonical['effective_settlement'] ?? $canonical['base_settled_before']),
+                        'due'=>FinanceWebMoney::amount($canonical['remaining_base']),
+                        'total'=>FinanceWebMoney::amount($canonical['corrected_charge'] ?? $canonical['total_amount']),
+                    ];
                 }
             }
             if (in_array($operation, ['payment', 'refund', 'void', 'close_balance'], true)) {

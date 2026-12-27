@@ -184,6 +184,29 @@ class InvoiceCorrectionService
                 default: throw new \DomainException('Unsupported settlement history requires review.');
             }
         }
+        $corrections = $outgoing = $incoming = [];
+        $credits = $increases = 0;
+        if ($this->supportsSchema()) {
+            $corrections = $this->rows('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice], $locked, $asOf, 'issued_at');
+            foreach ($corrections as $document) {
+                if ($document['document_mode'] === 'operational_debit') {
+                    $debit = InvoiceCorrectionMoney::cents($document['amount_base']);
+                    if ($debit >= 0 || $debit !== InvoiceCorrectionMoney::cents($document['amount_original'])) {
+                        throw new \DomainException('Invalid increase document.');
+                    }
+                    $increases = InvoiceCorrectionMoney::sum($increases, -$debit);
+                } else {
+                    if (!in_array($document['document_mode'], ['operational','internal'], true)) {
+                        throw new \DomainException('Unrecognized correction document.');
+                    }
+                    InvoiceCorrectionMoney::nonNegative($document['amount_original']);
+                    $credits = InvoiceCorrectionMoney::sum($credits, InvoiceCorrectionMoney::nonNegative($document['amount_base']));
+                }
+            }
+            $gross = InvoiceCorrectionMoney::sum($gross, $increases);
+            $outgoing = $this->rows('invoice_credit_applications', ['clinic_id' => $clinic, 'source_finance_id' => $invoice], $locked, $asOf);
+            $incoming = $this->rows('invoice_credit_applications', ['clinic_id' => $clinic, 'target_finance_id' => $invoice], $locked, $asOf);
+        }
         if ($cash < 0 || InvoiceCorrectionMoney::sum($cash, $adjustments) > $gross) { throw new \DomainException('Inconsistent settlement history requires reconciliation.'); }
         $links = [];
         if ($this->db->tableExists(ReceiptAllocation::TABLE)) {
@@ -198,12 +221,6 @@ class InvoiceCorrectionService
             }
             elseif ($cached > 0 || !in_array($row['payment_status'] ?? '', ['pending', 'overdue', 'unpaid', 'cancelled'], true)) { throw new \DomainException('Unledgered historical settlement requires reconciliation.'); }
         }
-        $corrections = $outgoing = $incoming = [];
-        if ($this->supportsSchema()) {
-            $corrections = $this->rows('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice], $locked, $asOf, 'issued_at');
-            $outgoing = $this->rows('invoice_credit_applications', ['clinic_id' => $clinic, 'source_finance_id' => $invoice], $locked, $asOf);
-            $incoming = $this->rows('invoice_credit_applications', ['clinic_id' => $clinic, 'target_finance_id' => $invoice], $locked, $asOf);
-        }
         $outgoing = $this->activeApplications($clinic, $outgoing, $locked, $asOf);
         $incoming = $this->activeApplications($clinic, $incoming, $locked, $asOf);
         $allocated = 0;
@@ -213,7 +230,7 @@ class InvoiceCorrectionService
             }
             $allocated = InvoiceCorrectionMoney::sum($allocated, InvoiceCorrectionMoney::cents($link['amount_base']));
         }
-        $position = InvoiceCorrectionPosition::calculate($gross, $this->sumRows($corrections, 'amount_base'), $cash, $adjustments, $this->sumRows($outgoing, 'amount_base'), InvoiceCorrectionMoney::sum($allocated, $this->sumRows($incoming, 'amount_base')));
+        $position = InvoiceCorrectionPosition::calculate($gross, $credits, $cash, $adjustments, $this->sumRows($outgoing, 'amount_base'), InvoiceCorrectionMoney::sum($allocated, $this->sumRows($incoming, 'amount_base')));
         foreach (['total_amount' => 'gross', 'ledger_settled' => 'effective_settlement', 'remaining_base' => 'outstanding', 'base_settled_before' => 'effective_settlement', 'credited_base' => 'credits', 'incoming_base' => 'incoming_allocations', 'outgoing_base' => 'outgoing_allocations', 'patient_credit_base' => 'patient_credit', 'net_cash_base' => 'cash_net'] as $alias => $source) {
             $position[$alias] = $position[$source]; $position[$alias . '_cents'] = $position[$source . '_cents'];
         }
@@ -224,7 +241,7 @@ class InvoiceCorrectionService
         $position['base_settled_before'] = $position['ledger_settled'];
         $position['refundable_base_cents'] = max(0, $cash - $position['outgoing_allocations_cents']);
         $position['refundable_base'] = InvoiceCorrectionMoney::decimal($position['refundable_base_cents']);
-        return $position + ['has_ledger' => count($payments) > 0, 'legacy_unproven_cash' => $legacy, 'original' => $row, 'payments' => $payments, 'corrections' => $corrections, 'outgoing' => $outgoing, 'incoming' => $incoming];
+        return $position + ['increases'=>InvoiceCorrectionMoney::decimal($increases), 'has_ledger' => count($payments) > 0, 'legacy_unproven_cash' => $legacy, 'original' => $row, 'payments' => $payments, 'corrections' => $corrections, 'outgoing' => $outgoing, 'incoming' => $incoming];
     }
     private function refreshPosition(int $clinic, int $invoice): array
     {
@@ -247,6 +264,10 @@ class InvoiceCorrectionService
             $id = \App\Services\ClinicSchedulingSettings::positiveInt($target, PHP_INT_MAX);
             if (!$id || $lines) throw new \DomainException('Select a patient for the whole invoice.');
             $transfer = ['destination_patient'=>$id];
+        }
+        if (($input['increase'] ?? '') !== '') {
+            if ($input['increase'] !== '1' || $transfer || $lines) throw new \DomainException('Invalid price change.');
+            $transfer = ['increase'=>'1'];
         }
         return $transfer + ['amount_original' => InvoiceCorrectionMoney::decimal($amount), 'reason' => trim($reason), 'idempotency_key' => $key, 'lines' => $lines];
     }
@@ -309,7 +330,7 @@ class InvoiceCorrectionService
         }
         $unit = $state['booked_unit'] ?? (new FinanceBookedCurrency($this->db))->documentUnit($clinic, (int)$row['id']);
         if (self::canPriceInBookedUnit($row, $unit)) return $position['corrected_charge'];
-        if (!$unit || $row['currency'] === $unit || empty($row['amount_original'])) return null;
+        if ((float)($position['increases'] ?? 0) > 0 || !$unit || $row['currency'] === $unit || empty($row['amount_original'])) return null;
         $original = InvoiceCorrectionMoney::nonNegative($row['amount_original']) - $this->sumRows($position['corrections'], 'amount_original');
         return $original > 0 && $this->toBase($original, $this->rate($row)) === $position['corrected_charge_cents']
             ? InvoiceCorrectionMoney::decimal($original) : null;
@@ -362,15 +383,20 @@ class InvoiceCorrectionService
             $state['transfer'] = $this->transferPatients($clinic, $actor, $payload, $state);
         }
         $base = $this->toBase(InvoiceCorrectionMoney::cents($payload['amount_original']), $this->rate($row));
-        if ($base > $state['position']['gross_cents'] - $state['position']['credits_cents']) { throw new \DomainException('Credit exceeds the original uncredited amount.'); }
+        $increase = isset($payload['increase']);
+        if ($increase && (!self::canPriceInBookedUnit($row, $state['booked_unit']) || $state['position']['legacy_unproven_cash'])) {
+            throw new \DomainException('Cannot increase a charge without verified currency and settlement.');
+        }
+        if (!$increase && $base > $state['position']['gross_cents'] - $state['position']['credits_cents']) { throw new \DomainException('Credit exceeds the original uncredited amount.'); }
         $rateParts = explode('.', $this->rate($row));
         $factor = (int) $rateParts[0] * 100000000 + (int) str_pad($rateParts[1] ?? '', 8, '0');
         $gross = $state['position']['gross_cents'];
         if ($gross > intdiv(PHP_INT_MAX - intdiv($factor, 2), 100000000)) { throw new \DomainException('Historical original amount is outside the exact supported range.'); }
         $grossOriginal = intdiv($gross * 100000000 + intdiv($factor, 2), $factor);
         // This operational gross allocation does not infer a tax rebate or alter historical FX.
-        $priorOriginal = $this->sumRows($state['position']['corrections'], 'amount_original');
-        if (InvoiceCorrectionMoney::cents($payload['amount_original']) > $grossOriginal - $priorOriginal) { throw new \DomainException('Credit exceeds uncredited original-currency gross.'); }
+        $priorOriginal = $this->sumRows(array_filter($state['position']['corrections'],
+            static fn($doc) => $doc['document_mode'] !== 'operational_debit'), 'amount_original');
+        if (!$increase && InvoiceCorrectionMoney::cents($payload['amount_original']) > $grossOriginal - $priorOriginal) { throw new \DomainException('Credit exceeds uncredited original-currency gross.'); }
 
         $lineOriginal = 0; $lineBase = 0;
         foreach ($payload['lines'] as $line) {
@@ -385,7 +411,9 @@ class InvoiceCorrectionService
         }
         if ($payload['lines'] && ($lineOriginal !== InvoiceCorrectionMoney::cents($payload['amount_original']) || $lineBase !== $base)) { throw new \DomainException('Correction lines do not exactly match the document amount and historical exchange rate.'); }
         $before = $state['position'];
-        $projected = InvoiceCorrectionPosition::calculate($before['gross_cents'], InvoiceCorrectionMoney::sum($before['credits_cents'], $base), $before['cash_net_cents'], $before['noncash_adjustments_cents'], $before['outgoing_allocations_cents'], $before['incoming_allocations_cents']);
+        $projected = InvoiceCorrectionPosition::calculate(
+            InvoiceCorrectionMoney::sum($before['gross_cents'], $increase ? $base : 0),
+            InvoiceCorrectionMoney::sum($before['credits_cents'], $increase ? 0 : $base), $before['cash_net_cents'], $before['noncash_adjustments_cents'], $before['outgoing_allocations_cents'], $before['incoming_allocations_cents']);
         $impact = array_map(static fn($row) => $row + ProviderEarnings::projection($row, $projected), $state['providers']);
         return ['transfer'=>$state['transfer'] ?? null, 'booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $impact, 'payments' => $state['provider_payments'], 'policy' => 'preserve_payments_and_agreements'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
     }
@@ -401,12 +429,13 @@ class InvoiceCorrectionService
                     || !self::canPriceInBookedUnit($rows[$invoice], $state['booked_unit']) || ($input['amount_original'] ?? '') !== '') {
                     throw new \DomainException('Use the original currency correction.');
                 }
-                $input['amount_original'] = InvoiceCorrectionPosition::reduction(
+                unset($input['increase']);
+                $input = InvoiceCorrectionPosition::priceChange(
                     $state['position'], $input['reviewed_total'], $input['new_total']
-                );
+                ) + $input;
             }
             $payload = $this->payload($input);
-            return $this->previewState($clinic, $invoice, $actor, $payload, $state) + ['amount_original'=>$payload['amount_original']];
+            return $this->previewState($clinic, $invoice, $actor, $payload, $state) + ['amount_original'=>$payload['amount_original'], 'increase'=>$payload['increase'] ?? ''];
         });
     }
 
@@ -422,7 +451,11 @@ class InvoiceCorrectionService
     }
     private function audit(int $clinic, int $actor, string $action, int $invoice, array $metadata): void
     {
-        $this->insert('activity_logs', ['clinic_id' => $clinic, 'user_id' => $actor, 'action' => $action, 'entity_type' => 'finance', 'entity_id' => $invoice, 'description' => 'Operational invoice correction', 'metadata' => json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
+        if (!(new \App\Models\ActivityLogModel($this->db))->insert([
+            'clinic_id'=>$clinic, 'user_id'=>$actor, 'action'=>$action, 'entity_type'=>'finance', 'entity_id'=>$invoice,
+            'description'=>'Operational invoice correction', 'metadata'=>json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            'created_at'=>$this->businessNow($clinic)->format('Y-m-d H:i:s'),
+        ])) throw new \RuntimeException('Correction audit failed.');
     }
     private function assertReminderIdle(int $clinic, array $invoiceIds): void
     {
@@ -488,10 +521,18 @@ class InvoiceCorrectionService
             unset($prior);
             $link = isset($payload['destination_patient'])
                 ? ['replacement_finance_id'=>$this->reissue($clinic, $actor, $payload, $preview)] : [];
-            $id = $this->insert('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice, 'patient_id' => $row['patient_id'], 'document_number' => $number, 'amount_base' => $preview['amount_base'], 'amount_original' => $payload['amount_original'], 'currency' => $row['currency'], 'exchange_rate' => $this->rate($row), 'reason' => $payload['reason'], 'idempotency_key' => $payload['idempotency_key'], 'request_hash' => $preview['request_hash'], 'source_hash' => $preview['source_hash'], 'snapshot_json' => json_encode($link + ['invoice' => $row, 'provider_impact' => $preview['provider_impact'], 'position_before' => $before, 'booked_unit' => $preview['booked_unit'], 'position_after' => $preview['projected_position'], 'clinical_lines' => $preview['clinical_lines'], 'document_mode' => 'operational', 'tax_notice' => 'Not a validated fiscal credit note'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'document_mode' => 'operational', 'created_by' => $actor, 'approved_by' => $approvedBy, 'approval_id' => $approvalId, 'issued_at' => $now, 'created_at' => $now]);
+            // An older reader must reject an unfamiliar increase, never count it as a credit.
+            $mode = isset($payload['increase']) ? 'operational_debit' : 'operational';
+            $sign = isset($payload['increase']) ? '-' : '';
+            $id = $this->insert('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice, 'patient_id' => $row['patient_id'], 'document_number' => $number, 'amount_base' => $sign . $preview['amount_base'], 'amount_original' => $sign . $payload['amount_original'], 'currency' => $row['currency'], 'exchange_rate' => $this->rate($row), 'reason' => $payload['reason'], 'idempotency_key' => $payload['idempotency_key'], 'request_hash' => $preview['request_hash'], 'source_hash' => $preview['source_hash'], 'snapshot_json' => json_encode($link + ['invoice' => $row, 'provider_impact' => $preview['provider_impact'], 'position_before' => $before, 'booked_unit' => $preview['booked_unit'], 'position_after' => $preview['projected_position'], 'clinical_lines' => $preview['clinical_lines'], 'document_mode' => $mode, 'tax_notice' => 'Not a validated fiscal document'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'document_mode' => $mode, 'created_by' => $actor, 'approved_by' => $approvedBy, 'approval_id' => $approvalId, 'issued_at' => $now, 'created_at' => $now]);
             $lines = $payload['lines'] ?: [['description' => $payload['reason'], 'amount_original' => $payload['amount_original']]];
-            foreach ($lines as $line) { $this->insert('invoice_correction_lines', ['clinic_id' => $clinic, 'correction_id' => $id, 'clinical_charge_line_id' => empty($line['clinical_charge_line_id']) ? null : (int) $line['clinical_charge_line_id'], 'description' => trim($line['description']), 'amount_original' => InvoiceCorrectionMoney::decimal(InvoiceCorrectionMoney::cents($line['amount_original'])), 'amount_base' => InvoiceCorrectionMoney::decimal($this->toBase(InvoiceCorrectionMoney::cents($line['amount_original']), $this->rate($row))), 'tax_base' => '0.00', 'tax_original' => '0.00', 'created_at' => $now]); }
-            $this->audit($clinic, $actor, 'invoice_correction_issued', $invoice, $link + ['correction_id' => $id, 'document_number' => $number, 'request_hash' => $preview['request_hash'], 'provider_payments_preserved' => true]);
+            foreach ($lines as $line) { $this->insert('invoice_correction_lines', ['clinic_id' => $clinic, 'correction_id' => $id, 'clinical_charge_line_id' => empty($line['clinical_charge_line_id']) ? null : (int) $line['clinical_charge_line_id'], 'description' => trim($line['description']), 'amount_original' => $sign . InvoiceCorrectionMoney::decimal(InvoiceCorrectionMoney::cents($line['amount_original'])), 'amount_base' => $sign . InvoiceCorrectionMoney::decimal($this->toBase(InvoiceCorrectionMoney::cents($line['amount_original']), $this->rate($row))), 'tax_base' => '0.00', 'tax_original' => '0.00', 'created_at' => $now]); }
+            $this->audit($clinic, $actor, 'invoice_correction_issued', $invoice, $link + [
+                'correction_id'=>$id, 'document_number'=>$number, 'request_hash'=>$preview['request_hash'],
+                'provider_payments_preserved'=>true, 'booked_currency'=>$preview['booked_unit'],
+                'document_mode'=>$mode, 'price_before'=>$before['corrected_charge'], 'price_after'=>$preview['projected_position']['corrected_charge'],
+                'reason'=>$payload['reason'],
+            ]);
             return $link + ['id' => $id, 'document_number' => $number, 'position' => $this->refreshPosition($clinic, $invoice), 'idempotent' => false];
         });
     }
@@ -539,7 +580,9 @@ class InvoiceCorrectionService
     public function allocate(int $clinic, int $correctionId, int $actor, array $input): array
     {
         $this->assertEnabled(); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create');
-        $correction = $this->getDocument($clinic, $correctionId); $source = (int) $correction['finance_id'];
+        $correction = $this->getDocument($clinic, $correctionId);
+        if ($correction['document_mode'] === 'operational_debit') throw new \DomainException('A price increase provides no credit.');
+        $source = (int) $correction['finance_id'];
         $target = filter_var($input['target_finance_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $amount = InvoiceCorrectionMoney::nonNegative($input['amount_original'] ?? null); $key = $input['idempotency_key'] ?? null;
         if (!$target || $source === $target || $amount <= 0 || !is_string($key) || !preg_match('/^[A-Za-z0-9._:-]{16,100}$/D', $key)) { throw new \DomainException('A valid replacement, positive amount and unique application identity are required.'); }

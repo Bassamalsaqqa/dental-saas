@@ -34,7 +34,7 @@ $success = session()->getFlashdata('correction_success');
                     <div><dt><?= esc($tr($label)) ?></dt><dd><bdi dir="ltr"><?= esc($document['snapshot']['position_after'][$key].' '.$document['snapshot']['booked_unit']) ?></bdi></dd></div>
                 <?php endforeach ?>
             <?php endif ?>
-            <div><dt><?= esc($tr('reduction')) ?></dt><dd><bdi dir="ltr"><?= esc($correction['amount_original'].' '.$correction['currency']) ?></bdi></dd></div>
+            <div><dt><?= esc($tr($correction['document_mode'] === 'operational_debit' ? 'increase' : 'reduction')) ?></dt><dd><bdi dir="ltr"><?= esc(ltrim($correction['amount_original'], '-').' '.$correction['currency']) ?></bdi></dd></div>
             <div><dt><?= esc($tr('invoice')) ?></dt><dd><bdi><?= esc($document['invoice']['transaction_id'] ?? $invoiceId) ?></bdi></dd></div>
             <div><dt><?= esc($tr('number')) ?></dt><dd><bdi><?= esc($correction['document_number']) ?></bdi></dd></div>
         </dl>
@@ -73,7 +73,7 @@ $success = session()->getFlashdata('correction_success');
         <?php endforeach ?>
     </section>
 
-    <?php if ($canWrite && !empty($document['source_hash'])): ?>
+    <?php if ($canWrite && $correction['document_mode'] !== 'operational_debit' && !empty($document['source_hash'])): ?>
         <form class="ic-card ic-noprint" method="post" aria-labelledby="ic-allocation"
               action="<?= esc(site_url('finance/corrections/' . $correctionId . '/allocate'), 'attr') ?>">
             <?= csrf_field() ?><?= view('components/studio_context') ?>

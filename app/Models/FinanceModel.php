@@ -616,7 +616,7 @@ class FinanceModel extends TenantAwareModel
         return array_fill_keys([
             'total_revenue', 'total_invoices', 'pending_payments', 'pending_amount', 'overdue_payments',
             'monthly_revenue', 'outstanding_invoices', 'total_expenses', 'net_income', 'total_transactions',
-            'average_transaction', 'credited_invoice_total', 'net_invoice_total', 'patient_credit_liability',
+            'average_transaction', 'invoice_increases', 'credited_invoice_total', 'net_invoice_total', 'patient_credit_liability',
         ], null) + ['transaction_summary'=>[]];
     }
 
@@ -650,7 +650,7 @@ class FinanceModel extends TenantAwareModel
             $overduePayments = $invoices['overdue'];
             $outstandingInvoices = $invoices['outstanding'];
 
-            $creditedInvoices = 0.0;
+            $creditedInvoices = $increases = 0.0;
             $patientCreditLiability = 0.0;
             if ($this->hasInvoiceCorrections($clinicId)) {
                 // Set-based base-currency projection: no invoice/history hydration.
@@ -663,6 +663,7 @@ class FinanceModel extends TenantAwareModel
                 $overduePayments = (float) $correctionSummary['overdue_amount'];
                 $outstandingInvoices = (int) $correctionSummary['invoice_count'];
                 $creditedInvoices = (float) $correctionSummary['credited_invoice_total'];
+                $increases = (float) $correctionSummary['invoice_increases'];
                 $patientCreditLiability = (float) $correctionSummary['patient_credit_liability'];
             }
 
@@ -711,8 +712,9 @@ class FinanceModel extends TenantAwareModel
             return [
                 'total_revenue' => $totalRevenue,
                 'total_invoices' => floatval($totalInvoices),
+                'invoice_increases' => round($increases, 2),
                 'credited_invoice_total' => round($creditedInvoices, 2),
-                'net_invoice_total' => round(floatval($totalInvoices) - $creditedInvoices, 2),
+                'net_invoice_total' => round(floatval($totalInvoices) + $increases - $creditedInvoices, 2),
                 'patient_credit_liability' => round($patientCreditLiability, 2),
                 'pending_payments' => floatval($pendingPayments),
                 // Legacy alias used by finance/reports view

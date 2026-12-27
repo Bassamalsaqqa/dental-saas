@@ -755,6 +755,7 @@ return [
     'billClinicalWork' => 'Bill captured clinical work',
     'billClinicalWorkHelp' => 'Select treatment charge lines to include in this patient invoice.',
     'invalidInvoicePrice' => 'Use up to two decimal places. The total must be greater than zero.',
+    'invoiceIncreases' => 'Price increase',
     'invoicePrice' => 'Invoice price',
     'clinicalChargeLine' => 'Clinical charge line',
     'clinicalWorkBilled' => 'Clinical Work Billed',

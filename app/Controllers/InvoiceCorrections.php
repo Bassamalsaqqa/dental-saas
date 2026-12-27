@@ -114,6 +114,7 @@ class InvoiceCorrections extends BaseController
             }
             $preview = (new InvoiceCorrectionService())->preview($clinicId, $invoiceId, $actor, $payload);
             $payload['amount_original'] = $preview['amount_original'];
+            $payload['increase'] = $preview['increase'];
             return $this->previewPage($preview, $payload, $actor);
         } catch (\Throwable $error) {
             return $this->mutationFailure($error, $invoiceId);
@@ -135,7 +136,7 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true, true);
         try {
-            $payload = $this->payload(['destination_patient', 'amount_original', 'reason', 'idempotency_key', 'source_hash']);
+            $payload = $this->payload(['destination_patient', 'increase', 'amount_original', 'reason', 'idempotency_key', 'source_hash']);
             if ($this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit approval confirmation required.');
             }
@@ -149,6 +150,7 @@ class InvoiceCorrections extends BaseController
                 throw new \RuntimeException('Approval is stale.');
             }
             $payload['amount_original'] = $preview['amount_original'];
+            $payload['increase'] = $preview['increase'];
             return $this->previewPage($preview, $payload, $actor);
         } catch (\Throwable $error) {
             return $this->mutationFailure($error, $invoiceId);
@@ -159,7 +161,7 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true);
         try {
-            $payload = $this->payload(['destination_patient', 'amount_original', 'reason', 'idempotency_key', 'source_hash', 'approval_id']);
+            $payload = $this->payload(['destination_patient', 'increase', 'amount_original', 'reason', 'idempotency_key', 'source_hash', 'approval_id']);
             if ($this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit issuance confirmation required.');
             }

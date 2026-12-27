@@ -175,7 +175,7 @@ final class FinanceDocumentSummary
                     $detail = self::invoicePosition($row, $position, $counts[$id] ?? 0, (string) $entry['unit'], $baseCurrency, $today);
                     $detail['settled'] = $detail['due'] !== null && is_numeric($position['ledger_settled'] ?? null)
                         ? (float) $position['ledger_settled'] : null;
-                    if ($detail['due'] !== null && ($position['credits'] ?? 0) > 0) {
+                    if ($detail['due'] !== null && (($position['credits'] ?? 0) > 0 || ($position['increases'] ?? 0) > 0)) {
                         $detail['charge'] = $entry['value'] = $position['corrected_charge'];
                     }
                     $details[$id] = $detail;
@@ -405,6 +405,7 @@ final class FinanceDocumentSummary
         $rows['totalSettled'] = ($totals || $ledgerOnly) && $totalSettled !== null
             ? ProviderCurrencySummary::native($totalSettled, $unit) : lang('Finance.unknown');
         if ($position) {
+            if (($position['increases'] ?? 0) > 0) $rows['invoiceIncreases'] = ProviderCurrencySummary::native($position['increases'], $unit);
             foreach ([
                 'invoiceCredits' => 'credited_base',
                 'correctedCharge' => 'corrected_charge',

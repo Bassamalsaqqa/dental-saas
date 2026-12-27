@@ -37,7 +37,7 @@ final class InvoiceCorrectionReadService
             $partialCorrectionSchema = ($hasCorrections || $hasApplications || $hasReversals)
                 && !($hasCorrections && $hasApplications && $hasReversals);
             if (!$hasCorrections) {
-                $c = '(SELECT NULL id, NULL clinic_id, NULL finance_id, NULL amount_base, NULL issued_at WHERE 1=0)';
+                $c = '(SELECT NULL id, NULL clinic_id, NULL finance_id, NULL amount_base, NULL amount_original, NULL document_mode, NULL issued_at WHERE 1=0)';
             }
             if (!$hasApplications) {
                 $a = '(SELECT NULL id, NULL clinic_id, NULL source_finance_id, NULL target_finance_id, NULL amount_base, NULL created_at WHERE 1=0)';
@@ -116,14 +116,19 @@ final class InvoiceCorrectionReadService
             $linkAmount = 'COALESCE(links.amount,0)';
             $linkHistory = '(links.invoice_id IS NOT NULL)';
         }
-        $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,{$gross} gross,
+        $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,({$gross})+COALESCE(c.increases,0) gross,COALESCE(c.increases,0) increases,
             COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
             {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,COALESCE(c.invalid,0) credit_invalid,
             COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0)+{$linkAmount} incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
             FROM {$f} f {$linkJoin}
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) cash,SUM(CASE WHEN type='adjustment' THEN amount ELSE 0 END) adjustments,SUM(amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment')) invalid FROM {$p} WHERE clinic_id={$clinic}{$financeSelection}{$paymentCut} GROUP BY finance_id) p ON p.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id) allp ON allp.finance_id=f.id
-            LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(amount_base) credits,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM {$c} correction_rows WHERE clinic_id={$clinic}{$financeSelection}{$creditCut} GROUP BY finance_id) c ON c.finance_id=f.id
+            LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(IF(document_mode='operational_debit',0,amount_base)) credits,
+                SUM(IF(document_mode='operational_debit',-amount_base,0)) increases,
+                SUM(document_mode IS NULL OR amount_base IS NULL OR amount_original IS NULL
+                    OR BINARY document_mode NOT IN ('operational','internal','operational_debit')
+                    OR IF(document_mode='operational_debit',amount_base>=0 OR amount_base<>amount_original,amount_base<0 OR amount_original<0)
+                    OR ABS(amount_base)>9999999999.99) invalid FROM {$c} correction_rows WHERE clinic_id={$clinic}{$financeSelection}{$creditCut} GROUP BY finance_id) c ON c.finance_id=f.id
             LEFT JOIN (SELECT source_finance_id,COUNT(*) n,SUM(amount_base) amount,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM ({$activeApps}) a GROUP BY source_finance_id) o ON o.source_finance_id=f.id
             LEFT JOIN (SELECT target_finance_id,COUNT(*) n,SUM(amount_base) amount,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM ({$activeApps}) a GROUP BY target_finance_id) i ON i.target_finance_id=f.id
             WHERE {$where}";
@@ -161,6 +166,7 @@ final class InvoiceCorrectionReadService
                 $pos=InvoiceCorrectionPosition::calculate(InvoiceCorrectionMoney::nonNegative($row['gross']),InvoiceCorrectionMoney::nonNegative($row['credits']),InvoiceCorrectionMoney::nonNegative($row['cash']),InvoiceCorrectionMoney::nonNegative($row['effective_adjustments']),InvoiceCorrectionMoney::nonNegative($row['outgoing']),InvoiceCorrectionMoney::nonNegative($row['incoming']));
                 foreach(['total_amount'=>'gross','remaining_base'=>'outstanding','credited_base'=>'credits','incoming_base'=>'incoming_allocations','outgoing_base'=>'outgoing_allocations','patient_credit_base'=>'patient_credit','net_cash_base'=>'cash_net'] as $alias=>$key) { $pos[$alias]=$pos[$key];$pos[$alias.'_cents']=$pos[$key.'_cents']; }
                 $pos['ledger_settled']=InvoiceCorrectionMoney::decimal(InvoiceCorrectionMoney::nonNegative($row['ledger_settled']));
+                $pos['increases']=$row['increases'];
                 $result[(int)$row['id']]=$pos;
             }
         }
@@ -171,7 +177,7 @@ final class InvoiceCorrectionReadService
     {
         $today=$this->db->escape($this->day($asOf) ?? $this->currentDate($clinic));
         $sql=$this->sql($clinic,$asOf,$start,$end);
-        $row=$this->db->query("SELECT COALESCE(SUM(invalid),0) invalid,COALESCE(SUM(credits),0) credited_invoice_total,COALESCE(SUM(patient_credit),0) patient_credit_liability,
+        $row=$this->db->query("SELECT COALESCE(SUM(invalid),0) invalid,COALESCE(SUM(increases),0) invoice_increases,COALESCE(SUM(credits),0) credited_invoice_total,COALESCE(SUM(patient_credit),0) patient_credit_liability,
             COALESCE(SUM(CASE WHEN payment_status<>'cancelled' AND remaining>0 THEN remaining ELSE 0 END),0) pending_amount,
             COALESCE(SUM(CASE WHEN payment_status<>'cancelled' AND remaining>0 AND due_date<{$today} THEN remaining ELSE 0 END),0) overdue_amount,
             COALESCE(SUM(payment_status<>'cancelled' AND remaining>0),0) invoice_count,

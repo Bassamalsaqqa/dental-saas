@@ -45,12 +45,7 @@ $financeType = static function (?string $type): string {
     $label = lang('Finance.' . $type);
     return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
 };
-$financeRowAmount = static function (array $row): ?float {
-    if (array_key_exists('total_amount', $row) && $row['total_amount'] !== null && $row['total_amount'] !== '') {
-        return is_numeric($row['total_amount']) && is_finite((float) $row['total_amount']) ? (float) $row['total_amount'] : null;
-    }
-    return isset($row['amount']) && is_numeric($row['amount']) && is_finite((float) $row['amount']) ? (float) $row['amount'] : null;
-};
+$financeRowAmount = \App\Services\MoneyTrailService::financeTotal(...);
 $paymentVerb = static function (?string $type): string {
     $type = trim((string) $type);
     if ($type === '') {

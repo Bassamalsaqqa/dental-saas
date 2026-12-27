@@ -4937,7 +4937,7 @@ class Finance extends BaseController
                 : [];
             $data = [];
             foreach ($finances as $finance) {
-                $amount = floatval($finance['total_amount'] ?? ($finance['amount'] - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0)));
+                $amount = floatval($finance['correction_position']['corrected_charge'] ?? $finance['total_amount'] ?? ($finance['amount'] - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0)));
                 $type = (string) ($finance['transaction_type'] ?? '');
                 $isOutflow = in_array($type, ['refund', 'expense'], true);
                 $signedAmount = $isOutflow ? -$amount : $amount;

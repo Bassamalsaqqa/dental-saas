@@ -412,6 +412,12 @@ final class ActivityPresentation
             $amount = $meta['amount_base'] ?? $meta['amount']
                 ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
             self::amount($details, $amount, $meta['booked_currency'] ?? null);
+            if ($action === 'invoice_correction_issued') {
+                foreach (['before','after'] as $side) {
+                    self::amount($details, $meta['price_' . $side] ?? null, $meta['booked_currency'] ?? null, $side);
+                }
+                if (is_string($meta['reason'] ?? null)) $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+            }
             if ($action === 'create' && is_array($meta['invoice_prices'] ?? null)) {
                 foreach ($meta['invoice_prices'] as $id => $change) {
                     if (!self::id($id) || !is_array($change)) continue;

@@ -547,7 +547,7 @@ class MoneyTrailService
         foreach ($financeRows as $row) {
             $type = strtolower(trim((string) ($row['transaction_type'] ?? '')));
             $unit = ProviderCurrencySummary::currency($row['booked_currency'] ?? null);
-            $amount = $this->financeTotal($row);
+            $amount = self::financeTotal($row, true);
             if ($type === 'invoice') {
                 $fid = (int) ($row['id'] ?? 0);
                 $chargedEntries[] = ['value' => $amount, 'unit' => $unit];
@@ -758,8 +758,11 @@ class MoneyTrailService
         return count($units) === 1 ? (string) array_key_first($units) : null;
     }
 
-    private function financeTotal(array $row): ?float
+    /** Gross includes price increases. The summary subtracts credits separately. */
+    public static function financeTotal(array $row, bool $gross = false): ?float
     {
+        $current = $row['correction_position'][$gross ? 'gross' : 'corrected_charge'] ?? null;
+        if ($current !== null) return is_numeric($current) ? (float)$current : null;
         if (array_key_exists('total_amount', $row) && $row['total_amount'] !== null && $row['total_amount'] !== '') {
             return is_numeric($row['total_amount']) && is_finite((float) $row['total_amount'])
                 ? max(0, (float) $row['total_amount'])

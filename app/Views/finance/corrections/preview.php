@@ -28,7 +28,7 @@ $hasApproval = !empty($payload['approval_id']);
     <p><?= esc($tr('invoice')) ?> <bdi><?= esc($invoice['transaction_id'] ?? $invoiceId) ?></bdi> · <?= esc($payload['reason']) ?></p>
     <dl class="ic-grid">
         <div><dt><?= esc($tr('currentPrice')) ?></dt><dd><bdi dir="ltr"><?= esc($preview['position']['corrected_charge'].' '.$preview['booked_unit']) ?></bdi></dd></div>
-        <div><dt><?= esc($tr('reduction')) ?></dt><dd><bdi dir="ltr"><?= esc($payload['amount_original'].' '.$invoice['currency']) ?></bdi></dd></div>
+        <div><dt><?= esc($tr(!empty($payload['increase']) ? 'increase' : 'reduction')) ?></dt><dd><bdi dir="ltr"><?= esc($payload['amount_original'].' '.$invoice['currency']) ?></bdi></dd></div>
         <?php foreach (['newTotal'=>'corrected_charge','settled'=>'effective_settlement','remaining'=>'outstanding','patientCredit'=>'patient_credit'] as $label=>$key): ?>
             <div><dt><?= esc($tr($label)) ?></dt><dd><bdi dir="ltr"><?= esc($preview['projected_position'][$key].' '.$preview['booked_unit']) ?></bdi></dd></div>
         <?php endforeach ?>
@@ -52,6 +52,7 @@ $hasApproval = !empty($payload['approval_id']);
 <?php $isApproval = $requiresApproval && !$hasApproval; if (!$isApproval || $canApprove): ?>
 <form class="ic-card" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/' . ($isApproval ? 'approve' : 'issue')), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?>
+<?php if (!empty($payload['increase'])): ?><input type="hidden" name="increase" value="1"><?php endif ?>
 <?php foreach (['amount_original','reason','idempotency_key'] as $field): ?><input type="hidden" name="<?= esc($field, 'attr') ?>" value="<?= esc($payload[$field], 'attr') ?>"><?php endforeach ?>
 <?php if (!empty($preview['transfer'])): ?><input type="hidden" name="destination_patient" value="<?= (int)$payload['destination_patient'] ?>"><?php endif ?>
 <input type="hidden" name="source_hash" value="<?= esc($preview['source_hash'], 'attr') ?>">

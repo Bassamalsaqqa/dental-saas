@@ -64,7 +64,7 @@ final class CorrectionDocumentView
 }
 
 $view = new CorrectionDocumentView();
-$correction = ['id'=>17, 'finance_id'=>23, 'document_number'=>'DOC-17', 'amount_original'=>'123.40',
+$correction = ['id'=>17, 'document_mode'=>'operational', 'finance_id'=>23, 'document_number'=>'DOC-17', 'amount_original'=>'123.40',
     'currency'=>'ILS', 'issued_at'=>'2026-12-01 10:01:00', 'created_by'=>8, 'reason'=>"سبب\n<test> & text"];
 $application = ['amount_original'=>'20.50', 'currency'=>'ILS', 'created_at'=>'2026-12-02 11:22:00', 'return_history'=>[]];
 $history = [['created_at'=>'2026-12-03 12:34:00', 'reason'=>'<returned> & إرجاع']];
@@ -85,7 +85,9 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     foreach (['name="new_total"', 'name="rendered_context"', 'name="reviewed_total" value="100.00"', esc($labels['editPrice'])] as $control) {
         check(str_contains($compose, $control), "Missing $control");
     }
-    check(!str_contains($view->compose(true, 0), 'name="new_total"'), 'No reduction on a fully credited invoice');
+    $zero = $view->compose(true, 0);
+    check(str_contains($zero, 'name="new_total"') && str_contains($zero, 'name="reviewed_total" value="0.00"')
+        && !str_contains($zero, 'name="amount_original"'), 'A fully credited invoice permits a reviewed new price only');
     check(str_contains($compose, esc(json_encode([$labels['priceError'], $labels['serviceCancelled']])))
         && str_contains($compose, esc($labels['reasonRequired'])), 'Correction suggestions and validation');
     check(!str_contains($view->compose(false), 'data-reason-choices='), 'No correction controls for viewer');

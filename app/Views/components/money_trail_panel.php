@@ -20,9 +20,7 @@ $financeType = static function (?string $type): string {
     $label = lang('Finance.' . $type);
     return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
 };
-$financeRowAmount = static function (array $row): float {
-    return isset($row['total_amount']) ? (float) $row['total_amount'] : (float) ($row['amount'] ?? 0);
-};
+$financeRowAmount = \App\Services\MoneyTrailService::financeTotal(...);
 $providerName = static function (array $row): string {
     $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
     if ($name !== '') {

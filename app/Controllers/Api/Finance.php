@@ -70,7 +70,7 @@ class Finance extends ResourceController
         foreach ($rows as &$row) {
             if (isset($row['correction_position'])) {
                 $position=$row['correction_position'];
-                $row['invoice_correction'] = array_intersect_key($position,array_flip(['credited_base','remaining_base','patient_credit_base','incoming_base','outgoing_base','net_cash_base']));
+                $row['invoice_correction'] = array_intersect_key($position,array_flip(['credited_base','increases','corrected_charge','remaining_base','patient_credit_base','incoming_base','outgoing_base','net_cash_base']));
                 // Never expose full internal invoice, payments, approval snapshots or ledger rows.
                 unset($row['correction_position'],$row['original_balance_due']);
             }

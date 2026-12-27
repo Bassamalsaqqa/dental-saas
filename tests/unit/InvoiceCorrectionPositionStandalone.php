@@ -11,15 +11,16 @@ foreach(['0'=>0,'0.01'=>1,'1.20'=>120,'1.2000'=>120,'-1.20'=>-120,'9999999999.99
 foreach(['1e2','1.001',' 1.00','1,000.00','NaN','--1','1.0001','10000000000.00']as$v)reject(fn()=>Money::cents($v),'Malformed/precision rejected');
 reject(fn()=>Money::cents(INF),'Infinity');reject(fn()=>Money::cents(true),'Boolean');reject(fn()=>Money::sum(Money::MAX_CENTS,1),'Overflow');
 $paid = Position::calculate(100000, 0, 100000, 0);
-$delta = Position::reduction($paid, '1000.00', '800');
+$delta = Position::priceChange($paid, '1000.00', '800')['amount_original'];
 check($delta === '200.00', 'Price edit posts only the difference');
 $reduced = Position::calculate(100000, Money::cents($delta), 100000, 0);
 check($reduced['patient_credit'] === '200.00' && $reduced['outstanding'] === '0.00', 'Paid excess available');
 check(Position::calculate(100000, 20000, 80000, 0)['patient_credit'] === '0.00', 'Refund exhausts credit');
-check(Position::reduction($reduced, '800', '750') === '50.00', 'Prior corrections are counted once');
-check(Position::reduction($reduced, '800', '0') === '800.00', 'Full reduction');
-reject(fn()=>Position::reduction($reduced, '1000', '700'), 'Stale charge');
-foreach (['800','1000','-0.01','790.001'] as $price) reject(fn()=>Position::reduction($reduced, '800', $price), 'Invalid reduction');
+check(Position::priceChange($reduced, '800', '750')['amount_original'] === '50.00', 'Prior corrections are counted once');
+check(Position::priceChange($reduced, '800', '0')['amount_original'] === '800.00', 'Full reduction');
+reject(fn()=>Position::priceChange($reduced, '1000', '700'), 'Stale charge');
+check(Position::priceChange($reduced,'800','1000') === ['amount_original'=>'200.00','increase'=>'1'], 'Increase has an explicit direction');
+foreach (['800','-0.01','790.001'] as $price) reject(fn()=>Position::priceChange($reduced, '800', $price), 'Invalid reduction');
 $cases=[
  ['unpaid',10000,0,0,0,0,0,10000,0],
  ['partial receipt',10000,0,4000,0,0,0,6000,0],

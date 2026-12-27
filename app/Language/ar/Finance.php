@@ -755,6 +755,7 @@ return [
     'billClinicalWork' => 'فوترة العمل السريري المسجل',
     'billClinicalWorkHelp' => 'اختر مطالبات العلاج التي تريد إضافتها إلى فاتورة هذا المريض.',
     'invalidInvoicePrice' => 'أدخل السعر بمنزلتين عشريتين كحد أقصى. يجب أن يكون المجموع أكبر من صفر.',
+    'invoiceIncreases' => 'زيادة السعر',
     'invoicePrice' => 'سعر الفاتورة',
     'clinicalChargeLine' => 'مطالبة سريرية',
     'clinicalWorkBilled' => 'العمل السريري المفوتر',
