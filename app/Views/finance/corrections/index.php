@@ -19,7 +19,18 @@
 <?php if (!$canPrice): ?><div><dt><?= esc($tr('currency')) ?></dt><dd><bdi><?= esc($invoice['currency'] ?? '') ?> / <?= esc(\App\Services\FinanceWebMoney::rate($invoice['exchange_rate'] ?? null)) ?></bdi></dd></div><?php endif ?>
 </dl>
 </section>
-<?php if ($canWrite && ($canPrice || $position['corrected_charge_cents'] > 0) && $invoice['payment_status'] !== 'cancelled'): ?>
+<?php
+$affectedCharges = $sourceReview['charges'] ?? [];
+$requested = isset($requestedCharge);
+$invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLines[$requestedCharge])
+    || (isset($sourceReview) && !in_array((int)$requestedCharge, $affectedCharges, true)));
+?>
+<?php if (!empty($sourceReview['direct']) || $affectedCharges): ?>
+    <p class="ic-note ic-warning"><?= esc(lang('Finance.clinicalDebtReview')) ?></p>
+<?php endif ?>
+<?php if ($requested && !$canPrice): ?>
+    <p class="ic-note ic-warning"><?= esc($tr('reviewTarget')) ?></p>
+<?php elseif ($canWrite && ($canPrice || $position['corrected_charge_cents'] > 0) && $invoice['payment_status'] !== 'cancelled'): ?>
 <?php if (!empty($sources)): ?>
 <section class="ic-card">
     <h2><?= esc($tr('clinicalSource')) ?></h2>
@@ -45,16 +56,17 @@
     <h2><?= esc($tr('editPrice')) ?></h2>
     <input type="hidden" name="reviewed_total" value="<?= esc($position['corrected_charge'],'attr') ?>">
     <?php
-    $previousLine = old('price_line', is_string($requestedCharge ?? null) ? $requestedCharge : '');
-    if (!is_string($previousLine) || $previousLine === 'invoice') $previousLine = '';
-    $staleLine = $previousLine !== '' && !isset($priceLines[$previousLine]);
-    if (!empty($priceLines) || $staleLine): ?>
+    $previousLine = $requested ? $requestedCharge : old('price_line', '');
+    $staleLine = $invalidRequest || !is_string($previousLine)
+        || ($previousLine !== '' && $previousLine !== 'invoice' && !isset($priceLines[$previousLine]))
+        || ($affectedCharges && $previousLine === '');
+    if (!empty($priceLines) || $staleLine || $affectedCharges): ?>
     <label for="ic-line"><?= esc($tr('priceTarget')) ?></label>
     <select id="ic-line" name="price_line" required>
         <?php if ($staleLine): ?><option value="" selected disabled><?= esc($tr('reviewTarget')) ?></option><?php endif ?>
         <option value="invoice"><?= esc($tr('invoice').' · '.$position['corrected_charge'].' '.$bookedUnit) ?></option>
         <?php foreach ($priceLines ?? [] as $key=>$line): ?>
-            <option value="<?= esc($key) ?>" <?= $previousLine === $key ? 'selected' : '' ?>><?= esc($line['name'].' · '.$line['price'].' '.$bookedUnit) ?></option>
+            <option value="<?= esc($key) ?>" <?= !$staleLine && $previousLine === $key ? 'selected' : '' ?>><?= esc($line['name'].' · '.$line['price'].' '.$bookedUnit) ?></option>
         <?php endforeach ?>
     </select>
     <?php if ((float)($invoice['discount_amount'] ?? 0) > 0): ?>

@@ -98,6 +98,7 @@ class InvoiceCorrections extends BaseController
         $write = $this->canWrite($actor);
         $options = $write ? $service->replacementOptions($clinicId, $position) : [];
         return $this->view('finance/corrections/index', $options + [
+            'sourceReview' => (new \App\Services\MoneyTrailService())->correctionReview($position['original']),
             'requestedCharge' => $this->request->getGet('charge'),
             'priceLines' => $write ? $this->displayPrices($clinicId, $invoiceId, $service->priceLines($position, $bookedUnit)) : [],
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
@@ -120,12 +121,12 @@ class InvoiceCorrections extends BaseController
         [$clinicId, $actor] = $this->context(true);
         try {
             $payload = $this->payload(['destination_patient', 'price_line', 'amount_original', 'reason', 'idempotency_key']);
-            if ($payload['price_line'] === 'invoice') $payload['price_line'] = '';
             if ($this->request->getPost('new_total') !== null) {
                 $payload += $this->payload(['new_total','reviewed_total']);
                 $payload['new_total'] = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($payload['new_total'])));
             }
             $preview = (new InvoiceCorrectionService())->preview($clinicId, $invoiceId, $actor, $payload);
+            if ($payload['price_line'] === 'invoice') $payload['price_line'] = '';
             $payload['amount_original'] = $preview['amount_original'];
             $payload['increase'] = $preview['increase'];
             return $this->previewPage($preview, $payload, $actor);

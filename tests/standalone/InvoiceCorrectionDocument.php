@@ -21,7 +21,7 @@ function esc($text, $context = null) { return htmlspecialchars((string) $text, E
 function lang($key)
 {
     [$group, $name] = explode('.', $key, 2);
-    if ($key === 'Finance.affectedCharge') return $GLOBALS['financeLabels'][$name];
+    if (in_array($key, ['Finance.affectedCharge','Finance.clinicalDebtReview'],true)) return $GLOBALS['financeLabels'][$name];
     check($group === 'InvoiceCorrections' && isset($GLOBALS['labels'][$name]), "Missing $key");
     return $GLOBALS['labels'][$name];
 }
@@ -44,11 +44,11 @@ final class CorrectionDocumentView
     public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
     public function section($name) {}
     public function endSection() {}
-    public function compose(bool $canWrite, int $price = 10000, ?string $requestedCharge = null): string
+    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true): string
     {
         $invoice = ['id'=>23, 'patient_id'=>1, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
         $bookedUnit = 'ILS';
-        $canPrice = true;
+        if ($requestedCharge !== null) $sourceReview = ['direct'=>false, 'charges'=>[73]];
         if ($requestedCharge !== null) $priceLines = ['73:15.00'=>['name'=>'A','price'=>'15.00'], '74:85.00'=>['name'=>'B','price'=>'85.00']];
         $position = ['remaining_base'=>'0.00', 'effective_settlement'=>'100.00', 'corrected_charge_cents'=>$price, 'corrected_charge'=>number_format($price/100,2)];
         $corrections = [];
@@ -100,6 +100,12 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     check(str_contains($view->compose(true, 10000, '73:15.00'), 'value="73:15.00" selected'), 'Select affected charge');
     check(str_contains($view->compose(true, 10000, '73:10.00'), 'value="" selected disabled'), 'Stale charge requires review');
     check(!str_contains($view->compose(false, 10000, '73:15.00'), 'id="ic-line"'), 'Viewer has no charge selector');
+    foreach (['74:85.00', 'invoice', ['73:15.00']] as $bad) {
+        $stale = $view->compose(true, 10000, $bad);
+        check(str_contains($stale, 'value="" selected disabled') && !str_contains($stale, 'value="74:85.00" selected'), 'No fallback selection');
+    }
+    $unavailable = $view->compose(true, 10000, '73:15.00', false);
+    check(!str_contains($unavailable, 'name="amount_original"') && str_contains($unavailable, esc($labels['reviewTarget'])), 'No fallback amount form');
     $compose = $view->compose(true);
     foreach (['name="new_total"', 'name="rendered_context"', 'name="reviewed_total" value="100.00"', esc($labels['editPrice'])] as $control) {
         check(str_contains($compose, $control), "Missing $control");

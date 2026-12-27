@@ -2435,7 +2435,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNotSame('Finance.sourceReviewRequired',$warning);
         self::assertStringNotContainsString($warning,$before);
         $this->login($locale);
+        $trail = new \App\Services\MoneyTrailService($db);
+        $document = ['id'=>$invoice] + $scope;
+        self::assertSame(['direct'=>false,'charges'=>[]], $trail->correctionReview($document));
         $this->markVisitAndCheckOriginals($exam,$this->actor);
+        $db->transBegin();
+        try {
+            self::assertSame(['direct'=>false,'charges'=>[$affected]], $trail->correctionReview($document, true));
+        } finally {
+            $db->transRollback();
+        }
+        self::assertSame([$invoice=>true], $trail->affectedIds($this->clinic, [$invoice]));
         $html = $read();
         self::assertStringContainsString($warning,strip_tags($html));
         self::assertStringContainsString('href="#payment-history"', $html);

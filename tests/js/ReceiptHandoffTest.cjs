@@ -33,7 +33,7 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        draft, unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', splitExcess:'Payment {payment} reduce by {excess}', changedSplit:'review', missingSplit:'missing invoice', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        draft, sourceReview:'Review this charge', unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', splitExcess:'Payment {payment} reduce by {excess}', changedSplit:'review', missingSplit:'missing invoice', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -135,6 +135,17 @@ test('existing credit precedes new money, clears on change and never links finan
     app.requests[3].respond(page(9, {creditOffer}));
     await settle();
     assert.equal(offer.hidden, true);
+});
+
+test('source warning follows only the affected invoice without preventing distribution', async () => {
+    const app = setup('', {allocation:true});
+    app.pick('7');
+    app.requests[0].respond(page(7, {rows:[{...invoices[0], source_review:true}, invoices[1]]}));
+    await settle();
+    assert.match(app.node('status').textContent, /Review this charge/);
+    assert.match(app.node('rows').children[0].textContent, /Review this charge/);
+    assert.doesNotMatch(app.node('rows').children[1].textContent, /Review this charge/);
+    assert.equal(app.node('distribution').disabled, false);
 });
 
 test('distribution follows verified invoices and cannot carry over to a different patient', async () => {

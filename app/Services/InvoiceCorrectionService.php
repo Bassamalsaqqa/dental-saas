@@ -323,7 +323,9 @@ class InvoiceCorrectionService
     private function reviewState(int $clinic, int $invoice): array
     {
         $unit = (new FinanceBookedCurrency($this->db))->requireCompatible($clinic, $invoice);
-        return ['booked_unit' => $unit] + $this->state($clinic, $invoice, true);
+        $state = $this->state($clinic, $invoice, true);
+        $state['source_review'] = (new MoneyTrailService($this->db))->correctionReview($state['position']['original'], true);
+        return ['booked_unit' => $unit] + $state;
     }
 
     /** An independent financial charge may move. Clinical work, agreements and cash stay put. */
@@ -447,7 +449,7 @@ class InvoiceCorrectionService
             InvoiceCorrectionMoney::sum($before['gross_cents'], $increase ? $base : 0),
             InvoiceCorrectionMoney::sum($before['credits_cents'], $increase ? 0 : $base), $before['cash_net_cents'], $before['noncash_adjustments_cents'], $before['outgoing_allocations_cents'], $before['incoming_allocations_cents']);
         $impact = array_map(static fn($row) => $row + ProviderEarnings::projection($row, $projected), $state['providers']);
-        return $change + ['transfer'=>$state['transfer'] ?? null, 'booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $impact, 'payments' => $state['provider_payments'], 'policy' => 'preserve_payments_and_agreements'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
+        return $change + ['source_review'=>$state['source_review'], 'transfer'=>$state['transfer'] ?? null, 'booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $impact, 'payments' => $state['provider_payments'], 'policy' => 'preserve_payments_and_agreements'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
     }
     public function preview(int $clinic, int $invoice, int $actor, array $input): array
     {
@@ -461,6 +463,10 @@ class InvoiceCorrectionService
                     || !self::canPriceInBookedUnit($rows[$invoice], $state['booked_unit']) || ($input['amount_original'] ?? '') !== '') {
                     throw new \DomainException('Use the original currency correction.');
                 }
+                if (($input['price_line'] ?? '') === '' && !empty($state['source_review']['charges'])) {
+                    throw new \DomainException('Choose the affected line or explicitly select the invoice.');
+                }
+                if (($input['price_line'] ?? '') === 'invoice') unset($input['price_line']);
                 unset($input['increase']);
                 if (($input['price_line'] ?? '') !== '') {
                     $line = InvoiceLinePrices::selected($state, $input['price_line']);
@@ -661,6 +667,7 @@ class InvoiceCorrectionService
             $valid = $money->compatibleActions($clinic, [$source, ...$rows], $unit);
             if (empty($valid[$source['id']])) return ['creditUnavailable'=>true];
             $balances = (new InvoiceCorrectionReadService($this->db))->replacementBalances($clinic, array_column($rows, 'id'));
+            $affected = (new MoneyTrailService($this->db))->affectedIds($clinic, array_column($rows, 'id'));
             $options = ['unit'=>$unit, 'targets'=>[], 'linkedTargets'=>[]];
             foreach ($rows as $row) {
                 $id = $row['id'];
@@ -670,7 +677,7 @@ class InvoiceCorrectionService
                 }
                 $due = InvoiceCorrectionMoney::nonNegative($balances[$id]);
                 if ($due) $options[$row['source_finance_id'] ? 'linkedTargets' : 'targets'][] =
-                    $row + ['balance_due'=>$balances[$id], 'due_label'=>InvoiceCorrectionMoney::decimal($due).' '.$unit];
+                    $row + ['source_review'=>isset($affected[$id]), 'balance_due'=>$balances[$id], 'due_label'=>InvoiceCorrectionMoney::decimal($due).' '.$unit];
             }
             if (!empty($options['incompleteTargets']) && !$options['targets'] && !$options['linkedTargets']) {
                 return ['creditUnavailable'=>true];

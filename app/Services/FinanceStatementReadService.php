@@ -258,6 +258,10 @@ final class FinanceStatementReadService
                     'date' => $row['document_date'], 'due' => (string) $row['due']];
             }
         }
+        $affected = (new MoneyTrailService($this->db))->affectedIds($clinic, array_column($rows, 'id'));
+        foreach ($rows as $key=>$row) {
+            if (isset($affected[$row['id']])) $rows[$key]['source_review'] = true;
+        }
         return compact('rows', 'count', 'page', 'pages') + [
             'currency' => $unit, 'total' => (string) $summary['eligible_total'],
             'uncertain' => (bool) $summary['has_uncertain'], 'incompatible' => (bool) $summary['has_incompatible'],

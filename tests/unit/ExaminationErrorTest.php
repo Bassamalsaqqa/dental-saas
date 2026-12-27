@@ -42,6 +42,41 @@ final class ExaminationErrorTest extends TestCase
         }
     }
 
+    public function testWrongFileAmendmentInvalidatesCorrectionApprovalEvenOnAMixedInvoice(): void
+    {
+        $db = $this->createStub(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('tableExists')->willReturn(false);
+        $service = new \App\Services\InvoiceCorrectionService($db);
+        self::assertFalse($service->supportsSchema());
+        $preview = new \ReflectionMethod($service, 'previewState');
+        $verify = new \ReflectionMethod($service, 'assertSource');
+        $state = [
+            'position'=>\App\Services\InvoiceCorrectionPosition::calculate(5500, 0, 2000, 0) + [
+                'original'=>['currency'=>'ILS','exchange_rate'=>'1','payment_status'=>'partial'],
+                'corrections'=>[],
+            ],
+            'booked_unit'=>'ILS', 'providers'=>[['id'=>8]], 'provider_payments'=>[['id'=>11,'amount'=>'6.00']],
+            'clinical_lines'=>[['id'=>10],['id'=>20]],
+        ];
+        $payload = ['amount_original'=>'5.00', 'lines'=>[], 'reason'=>'Review', 'idempotency_key'=>str_repeat('a',32)];
+        $read = fn(bool $direct, array $charges) => $preview->invoke($service, 1, 2, 3, $payload,
+            $state + ['source_review'=>compact('direct','charges')]);
+        $original = $read(false, []);
+        self::assertTrue($original['requires_manager_approval']);
+        foreach ([$read(false,[10]), $read(false,[20]), $read(true,[20])] as $changed) {
+            self::assertSame($original['request_hash'], $changed['request_hash']);
+            self::assertSame($original['projected_position'], $changed['projected_position']);
+            self::assertSame($state['provider_payments'], $changed['provider_impact']['payments']);
+            try {
+                $verify->invoke($service, $original, $changed['source_hash']);
+                self::fail('A stale review must not authorize a correction.');
+            } catch (\DomainException $error) {
+                self::assertStringContainsString('Refresh', $error->getMessage());
+            }
+            $original = $changed;
+        }
+    }
+
     public function testHistoricalLinesRemainOpenButCannotBeQuoted(): void
     {
         $row = ['status'=>'completed','finance_id'=>null,'currency'=>'ILS','net_production_amount'=>'45.25'];

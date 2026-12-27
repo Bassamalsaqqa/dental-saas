@@ -198,11 +198,11 @@ class MoneyTrailService
                 AND src.id=ccl.source_entity_id AND src.clinic_id=ccl.clinic_id AND src.patient_id=ccl.patient_id" . ($lock ? ' FOR UPDATE' : '') . ')', $lock);
     }
 
-    private function documentSources(bool $onlyAffected = false, bool $lock = false): \CodeIgniter\Database\BaseBuilder
+    private function documentSources(bool $onlyAffected = false, bool $lock = false, bool $includeLines = true): \CodeIgniter\Database\BaseBuilder
     {
         $lineError = '';
         // A trace can contain only a subset of the invoice's lines.
-        if (ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') !== '0' && $this->db->tableExists('clinical_charge_lines')) {
+        if ($includeLines && ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') !== '0' && $this->db->tableExists('clinical_charge_lines')) {
             $lines = $this->db->table('clinical_charge_lines ccl')->select('1', false)
                 ->join('treatments t', 't.id=ccl.treatment_id AND t.clinic_id=ccl.clinic_id AND t.patient_id=ccl.patient_id', 'left')
                 ->where('ccl.clinic_id=f.clinic_id AND ccl.finance_id=f.id', null, false)
@@ -228,11 +228,39 @@ class MoneyTrailService
         return $this->documentSources(true)->where('f.clinic_id', $clinic);
     }
 
+    /** Preserve direct document status separately, even if another line is already affected. */
+    public function correctionReview(array $invoice, bool $lock = false): array
+    {
+        if ($lock && !$this->db->transDepth) throw new \LogicException('A locked review requires a transaction.');
+        $query = $this->documentSources(lock:$lock, includeLines:false)
+            ->where(['f.clinic_id'=>$invoice['clinic_id'], 'f.id'=>$invoice['id'], 'f.patient_id'=>$invoice['patient_id']]);
+        $hasLines = $this->db->tableExists('clinical_charge_lines');
+        if ($hasLines) {
+            $query->join('clinical_charge_lines ccl', 'ccl.clinic_id=f.clinic_id AND ccl.finance_id=f.id', 'left')
+                ->join('treatments t', 't.id=ccl.treatment_id AND t.clinic_id=ccl.clinic_id AND t.patient_id=ccl.patient_id', 'left')
+                ->select('ccl.id AS charge_id')->select($this->chargeError($lock).' AS affected', false)
+                ->orderBy('ccl.id');
+        }
+        $rows = $this->db->query($query->getCompiledSelect().($lock ? ' FOR UPDATE NOWAIT' : ''))->getResultArray();
+        if (!$rows) throw new \DomainException('Invoice unavailable.');
+        $ids = [];
+        foreach ($rows as $row) {
+            if (!empty($row['affected'])) $ids[] = (int)$row['charge_id'];
+        }
+        return ['direct'=>(bool)$rows[0]['entered_in_error'], 'charges'=>$ids];
+    }
+
+    public function affectedIds(int $clinic, array $ids): array
+    {
+        if (!$ids) return [];
+        $affected = $this->affectedDocuments($clinic)->whereIn('f.id', $ids)->get()->getResultArray();
+        return array_fill_keys(array_column($affected, 'id'), true);
+    }
+
     public function displayDocuments(int $clinic, array $rows): array
     {
         if (!$rows) return [];
-        $affected = $this->affectedDocuments($clinic)->whereIn('f.id', array_column($rows, 'id'))->get()->getResultArray();
-        $ids = array_flip(array_column($affected, 'id'));
+        $ids = $this->affectedIds($clinic, array_column($rows, 'id'));
         foreach ($rows as $key=>$row) {
             if (isset($ids[$row['id']])) $rows[$key] = self::concealDocument($row);
         }

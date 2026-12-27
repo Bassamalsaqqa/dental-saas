@@ -13,6 +13,13 @@ $hasApproval = !empty($payload['approval_id']);
 <?php if (empty($preview['transfer'])): ?>
 <header class="ic-heading"><h1><?= esc($tr('preview')) ?></h1><a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId.'/corrections'),'attr') ?>"><?= esc($tr('returnCorrections')) ?></a></header><div class="ic-note ic-warning"><?= esc($tr('operationalNotice')) ?></div>
 <?php endif ?>
+<?php if (!empty($preview['source_review']['direct']) || !empty($preview['source_review']['charges'])): ?>
+    <p class="ic-note ic-warning"><?= esc(lang('Finance.clinicalDebtReview')) ?>
+        <?php foreach ($preview['source_review']['charges'] as $id): ?>
+            <?= esc(lang('Finance.affectedCharge')) ?> <bdi dir="ltr">#<?= (int)$id ?></bdi>
+        <?php endforeach ?>
+    </p>
+<?php endif ?>
 <section class="ic-card">
     <?php if (!empty($preview['transfer'])): ?>
     <h1><?= esc($tr('move')) ?></h1>

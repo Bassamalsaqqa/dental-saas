@@ -56,6 +56,7 @@
                             <a href="<?= esc($invoice . '#finance-settlement', 'attr') ?>">
                                 <bdi><?= esc($row['number']) ?></bdi> · <bdi dir="ltr"><?= esc(formatDate($row['date'])) ?></bdi>
                             </a>
+                            <?php if (!empty($row['source_review'])): ?><p class="money-warning"><?= esc(lang('Finance.sourceReviewRequired')) ?></p><?php endif ?>
                             <div><?= esc(lang('Finance.remainingNow')) ?> <strong><bdi dir="ltr"><?= esc($row['due'] . ' ' . $open['currency']) ?></bdi></strong></div>
                         </div>
                         <?php if ($offerHere): ?>

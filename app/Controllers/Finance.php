@@ -6145,7 +6145,10 @@ class Finance extends BaseController
                 if ($outcome !== null) return $panel;
                 $draftRef = $review['draft_ref'] ?? '';
                 $preserved = $draftRef !== '' && session()->getTempdata($scope . 'draft_' . $draftRef) !== null;
-                return $panel + ['review' => $review, 'draft_preserved'=>$preserved];
+                $affected = (new \App\Services\MoneyTrailService($this->db))->affectedIds(
+                    $clinic, array_keys($review['preview']['changes'] ?? [])
+                );
+                return $panel + ['review' => $review, 'draft_preserved'=>$preserved, 'affected_invoices'=>$affected];
             }
             if ($this->request->getGet('correct') === '1') {
                 $page = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('page'), 100000) ?? 1;

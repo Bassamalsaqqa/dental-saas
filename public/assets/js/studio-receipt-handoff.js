@@ -64,6 +64,12 @@ window.initReceiptHandoff = (form, panel) => {
     };
     const money = value => Math.floor(value / 100) + '.' + String(value % 100).padStart(2, '0');
 
+    function invoiceLabel(row) {
+        const parts = [isolate(row.number), isolate(row.date), labels.remaining + ' ' + isolate(row.due + ' ' + result.currency)];
+        if (row.source_review) parts.push(labels.sourceReview);
+        return parts.join(' · ');
+    }
+
     function prepareSplit() {
         const saved = labels.draft?.patient === current ? labels.draft.rows : null;
         const rows = control('rows');
@@ -73,8 +79,7 @@ window.initReceiptHandoff = (form, panel) => {
             const label = document.createElement('label'), input = document.createElement('input');
             const due = document.createElement('input');
             label.className = 'form-field';
-            label.textContent = [isolate(row.number), isolate(row.date), labels.remaining + ' ' +
-                isolate(row.due + ' ' + result.currency)].join(' · ');
+            label.textContent = invoiceLabel(row);
             input.inputMode = 'decimal';
             input.dir = 'ltr';
             input.value = saved?.[row.id]?.amount ?? '';
@@ -169,7 +174,7 @@ window.initReceiptHandoff = (form, panel) => {
     }
 
     function warnings(data) {
-        return [data.uncertain && labels.uncertain, data.incompatible && labels.incompatible].filter(Boolean);
+        return [data.rows.some(row => row.source_review) && labels.sourceReview, data.uncertain && labels.uncertain, data.incompatible && labels.incompatible].filter(Boolean);
     }
 
     function showChoices() {
@@ -184,8 +189,7 @@ window.initReceiptHandoff = (form, panel) => {
             const item = document.createElement('li'), button = document.createElement('button');
             button.type = 'button';
             button.className = 'button secondary';
-            button.textContent = [isolate(row.number), isolate(row.date), labels.remaining + ' ' +
-                isolate(row.due + ' ' + result.currency)].join(' · ');
+            button.textContent = invoiceLabel(row);
             button.addEventListener('click', () => switchTo(row.id));
             if (!offer.hidden && !apply.hidden && result.creditOffer.targets.includes(row.id)) {
                 const link = apply.cloneNode(true);

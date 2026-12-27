@@ -50,7 +50,7 @@ $errors = !$retry && $sources && $invoices && in_array($message, ['invalidAmount
                 <?php foreach ($invoices as $id=>$invoice): ?>
                     <?php if ($retry && (string)$id !== $draft['invoice']) continue ?>
                     <option value="<?= (int)$id ?>" <?= (string)$id === $draft['invoice'] ? 'selected' : '' ?>>
-                        <?= esc($invoice['number'].' · '.$invoice['date'].' · '.$invoice['due'].' '.$unit) ?>
+                        <?= esc($invoice['number'].' · '.$invoice['date'].' · '.$invoice['due'].' '.$unit) ?><?php if (!empty($invoice['source_review'])): ?> · <?= esc(lang('Finance.sourceReviewRequired')) ?><?php endif ?>
                     </option>
                 <?php endforeach ?>
             </select>
@@ -60,6 +60,7 @@ $errors = !$retry && $sources && $invoices && in_array($message, ['invalidAmount
         <?php if ($review): ?>
             <section aria-labelledby="credit-preview-title" data-credit-preview>
                 <h2 id="credit-preview-title" tabindex="-1" <?= !empty($post) && !$message ? 'autofocus' : '' ?>><?= $t('creditProposal') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
+                <?php if (!empty($invoices[$draft['invoice']]['source_review'])): ?><p class="money-warning"><?= esc(lang('Finance.sourceReviewRequired')) ?></p><?php endif ?>
                 <p><strong><?= $t('creditDue') ?> <bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></strong></p>
                 <p><strong><?= $t('creditLeft') ?> <bdi dir="ltr"><?= $money($available - $review['total']) ?></bdi></strong></p>
                 <?php if (count($sources) > 1 && $available > $review['total']): ?>

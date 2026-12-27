@@ -2,7 +2,7 @@
 <select id="ic-replacement" name="target_finance_id" required dir="ltr">
     <option value=""><?= esc($tr('chooseInvoice')) ?></option>
     <?php foreach ($targets as $target): ?>
-        <option value="<?= (int)$target['id'] ?>" <?= count($targets) === 1 && isset($suggestedAmount) ? 'selected' : '' ?>><?= esc($target['transaction_id'].' · '.$target['due_label']) ?></option>
+        <option value="<?= (int)$target['id'] ?>" <?= count($targets) === 1 && isset($suggestedAmount) ? 'selected' : '' ?>><?= esc($target['transaction_id'].' · '.$target['due_label']) ?><?php if (!empty($target['source_review'])): ?> · <?= esc(lang('Finance.sourceReviewRequired')) ?><?php endif ?></option>
     <?php endforeach ?>
 </select>
 <?php if (count($targets) === 1): $only = reset($targets); ?>

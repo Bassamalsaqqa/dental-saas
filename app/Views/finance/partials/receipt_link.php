@@ -370,8 +370,11 @@ $jsConfig = [
             <?php endif ?>
             <?php if (!empty($preview['changes'])): ?>
                 <div class="rl-changes" role="region" aria-label="<?= $t('before') ?> / <?= $t('after') ?>">
-                    <?php foreach ($preview['changes'] as $change): ?>
+                    <?php foreach ($preview['changes'] as $invoiceId=>$change): ?>
                         <div class="rl-change-row">
+                            <?php if (isset($panel['affected_invoices'][$invoiceId])): ?>
+                                <p class="money-warning"><?= esc(lang('Finance.sourceReviewRequired')) ?></p>
+                            <?php endif ?>
                             <span class="rl-change-doc"><?= $t('invoice') ?> <bdi dir="ltr"><?= esc($change['number']) ?></bdi></span>
                             <?php if (isset($change['credit_before'])): ?>
                                 <span><?= esc(lang('InvoiceCorrections.patientCredit')) ?> <bdi dir="ltr"><?= esc($change['credit_before'].' '.$preview['unit']) ?></bdi></span>
@@ -625,7 +628,7 @@ $jsConfig = [
                             data-due-cents="<?= Money::cents($choice['due']) ?>"
                             <?php if (!$eligible): ?>disabled data-rl-ineligible="1" data-rl-ineligible-reason="<?= esc($reasonText, 'attr') ?>"<?php endif ?>
                             <?= ($eligible && $selectedId === $choiceId) ? 'selected' : '' ?>>
-                        <?= esc($choice['number'] . ' · ' . $choice['date'] . ' · ' . $dueDecimal . ' ' . $unit) ?><?php if (!$eligible): ?> — <?= esc($reasonText) ?><?php endif ?>
+                        <?= esc($choice['number'] . ' · ' . $choice['date'] . ' · ' . $dueDecimal . ' ' . $unit) ?><?php if (!empty($choice['source_review'])): ?> · <?= esc(lang('Finance.sourceReviewRequired')) ?><?php endif ?><?php if (!$eligible): ?> — <?= esc($reasonText) ?><?php endif ?>
                     </option>
                 <?php endforeach ?>
             <?php };
