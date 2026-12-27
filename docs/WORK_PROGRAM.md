@@ -6,6 +6,15 @@
 
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
+**December 27 · treatment retry review and checkout evidence.** Draft PR 38 advanced from `d1607f5b` to `c4e2da9e` after review. The following two fixes remain local.
+
+- `3bb85c65` reproduced the saved cost warning after access loss in EN and AR. Treatment create, quick-create and edit now resolve allowed message keys with current permissions after each token rotation. Older message text falls back to generic material guidance. Offline TreatmentRecovery passed in both languages, including translated guidance, revocation and a legacy token. Quick-create checked the session message at the view boundary.
+- `483ae16f` checks that omitted appointment and finance metadata reaches the model as a sixth argument of null. Mock ActivityLoggerTest passed 3 tests and 113 assertions. PHP lint, SaaS guardrails and whitespace checks passed.
+- **14A / 15A** Independent isolated QA at `d3873cd3` passed 2 tests and 372 assertions. The booked discount stayed at 142.86. Print, statement and billed CSV agreed at 1,000 → 950.25 → 1,100. Provider shares were 300 → 285.08 → 330. The original document retained 1,000.
+- **28A** Independent isolated QA at `d3873cd3` passed 60 assertions. Concurrent credit and cash scenarios each produced one invoice with 125 due and no duplicate credit application or payment. Browser recovery evidence covered captured English desktop responses only.
+
+The isolated financial checks used doubles without feature activation. No database tests, live changes or deployment in this follow-up. Next independently review the local fixes and verify permission loss through routed retries on an isolated fixture.
+
 **December 27 · follow-up to the review at `d3873cd3`.** This writer made local commits only. Independent QA below used isolated fixtures at the indicated pins.
 
 - `c054072d` disables transfer autocomplete, resets history restores to the server values, hides cached documents until reload and confirms discarding edits before switching languages. Three JS checks passed. Independent Chromium QA with the Studio layout and synthetic operator switch passed EN/AR desktop and mobile. Back showed B’s defaults, Forward denied A’s draft, cancel and Escape retained edits, explicit discard worked and expiry returned 404. Five previews made five POSTs. Real session changes and actual browser back-forward cache restoration remain unverified.
