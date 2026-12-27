@@ -1,5 +1,13 @@
 <?php
 return [
+    'wrongFile' => 'Wrong patient file?',
+    'errorEffects' => 'The signed original and history stay here. This permanently stops printing, new addenda and new billing for this work. Review existing invoices, receipts, pay and stock separately. Nothing moves or reverses.',
+    'confirmError' => 'I checked the file number. This examination belongs to someone else.',
+    'markError' => 'Mark as entered in error',
+    'enteredError' => 'Entered in error on the wrong file. Keep for history only. Do not use for care.',
+    'freshExam' => 'Start a blank examination for another patient',
+    'reviewBilling' => 'Review billing',
+    'linkedBilling' => 'Review linked charges ({0}) and financial records ({1})',
     'amendText' => 'Correct treatment',
     'textEffect' => 'The previous record stays in history. This changes only the clinical record. Charges, payments, commissions and stock stay the same.',
     'drafts' => 'Earlier unsigned drafts',

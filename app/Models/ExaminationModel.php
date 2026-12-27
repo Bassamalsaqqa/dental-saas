@@ -50,6 +50,7 @@ class ExaminationModel extends TenantAwareModel
                 ->where('clinic_id', $clinicId)
                 ->whereIn('appointment_id', $chunk)
                 ->where('deleted_at', null)
+                ->where('NOT ' . \App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
                 ->whereIn('status', self::VISIT_STATUSES)
                 ->orderBy('id', 'ASC');
 
@@ -187,6 +188,7 @@ class ExaminationModel extends TenantAwareModel
         $builder = $this->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id')
             ->join('patients', 'patients.id = examinations.patient_id')
             ->where('examinations.clinic_id', $clinicId)
+            ->where('NOT ' . \App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
             ->where('patients.clinic_id', $clinicId); // Join guard
 
         if (!empty($status)) {

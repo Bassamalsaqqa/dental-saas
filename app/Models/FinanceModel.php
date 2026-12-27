@@ -170,6 +170,10 @@ class FinanceModel extends TenantAwareModel
         $clinic = $this->resolveActiveClinicId();
         $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock($row, $clinic);
         $row = $data['data'];
+        // Only new inserts. Request replay and historical reconciliation still resolve the original parents.
+        if (\App\Services\ExaminationError::blocked($this->db, $clinic, (int)($row['examination_id'] ?? 0))) {
+            throw new \App\Services\FinanceCreationParentException(lang('ClinicalReview.enteredError'));
+        }
         \App\Services\FinancePeriod::requireOpen($this->db, $clinic, $row['transaction_date'] ?? $row['paid_date'] ?? null,
             $row['paid_date'] ?? $row['transaction_date'] ?? null);
         return $data;

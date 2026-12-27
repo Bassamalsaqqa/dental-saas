@@ -30,7 +30,7 @@ class ClinicalChargeLineModel extends TenantAwareModel
     /** Quotes remain editable. Only finished work can create debt. */
     public static function isInvoiceable(array $line): bool
     {
-        if (!empty($line['charge_conflict']) || ($line['status'] ?? '') !== 'completed' || !self::isOpen($line)
+        if (!empty($line['entered_in_error']) || !empty($line['charge_conflict']) || ($line['status'] ?? '') !== 'completed' || !self::isOpen($line)
             || (float) ($line['net_production_amount'] ?? 0) <= 0) {
             return false;
         }

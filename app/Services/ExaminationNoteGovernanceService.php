@@ -111,6 +111,7 @@ class ExaminationNoteGovernanceService
                 throw $invalid;
             }
         }
+        ExaminationError::marked($entries);
         return [$note, $signature, $entries];
     }
 
@@ -285,6 +286,20 @@ class ExaminationNoteGovernanceService
         string $reason,
         string $body
     ): array {
+        if (trim($reason) === ExaminationError::REASON) {
+            throw new DomainException('Reserved correction.');
+        }
+        return $this->append($clinicId, $examinationId, $actorUserId, $actorName, $reason, $body);
+    }
+
+    public function markEnteredInError(int $clinic, int $exam, int $actor, string $name, string $revision): array
+    {
+        return $this->append($clinic, $exam, $actor, $name, ExaminationError::REASON, ExaminationError::BODY, $revision);
+    }
+
+    private function append(int $clinicId, int $examinationId, int $actorUserId, string $actorName,
+        string $reason, string $body, ?string $revision = null): array
+    {
         $reason = trim($reason);
         $body = trim($body);
         if ($reason === '' || mb_strlen($reason) > 255) {
@@ -296,6 +311,10 @@ class ExaminationNoteGovernanceService
 
         $this->beginOwnedTransaction();
         try {
+            if ($revision !== null) {
+                // Take the billing lock before establishing a consistent read snapshot.
+                (new FinanceCreationGuard($this->db))->lockParents($clinicId);
+            }
             // Serialize even the first append, when there is no tip row to lock.
             $signature = $this->db->query(
                 'SELECT id, content_hash, signed_at FROM examination_note_signatures WHERE clinic_id=? AND examination_id=? FOR UPDATE',
@@ -315,8 +334,16 @@ class ExaminationNoteGovernanceService
             if (!$exam) {
                 throw new DomainException('Missing examination.');
             }
-            $this->printableNote($clinicId, $exam);
+            [, , $entries] = $this->printableNote($clinicId, $exam);
+            if (ExaminationError::marked($entries)) {
+                throw new DomainException('Already corrected.');
+            }
             $previousHash = (string) ($tip ?? $signature)['content_hash'];
+            if ($revision !== null) {
+                ClinicalWriteTransaction::lockParents($this->db, $clinicId, $exam['patient_id'], $examinationId);
+                $review = ExaminationError::review($this->db, $clinicId, $examinationId, $previousHash);
+                RecordRevision::check($revision, $review['revision']);
+            }
             $createdAt = $this->appendTimestamp();
             if ($createdAt < $signature['signed_at'] || ($tip && $createdAt < $tip['created_at'])) {
                 throw new DomainException('Addendum time precedes the latest entry.');
@@ -337,6 +364,12 @@ class ExaminationNoteGovernanceService
             ]);
 
             $state = $this->state($clinicId, $examinationId);
+            if ($revision !== null) {
+                [, , $stored] = $this->printableNote($clinicId, $exam);
+                if (!ExaminationError::marked($stored) || !hash_equals($contentHash, end($stored)['content_hash'])) {
+                    throw new DomainException('Unable to verify correction.');
+                }
+            }
             if (!$written || (int) $this->db->transDepth !== 1 || !$this->db->transStatus()) {
                 throw new DomainException('Unable to add the clinical note addendum.');
             }

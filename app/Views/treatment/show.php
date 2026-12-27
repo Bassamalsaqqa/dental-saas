@@ -20,7 +20,7 @@ $chargeLineAmount = $chargeLine['net_production_amount'] ?? null;
 $chargeLineCurrency = (string) ($chargeLine['currency'] ?? '');
 $chargeLineIsOpen = empty($charge_protected) && $chargeLineId > 0 && \App\Models\ClinicalChargeLineModel::isOpen($chargeLine);
 $treatmentReturnTarget = 'treatment/' . (int) ($treatment['id'] ?? 0);
-$readyToBill = $chargeLineIsOpen && ($treatment['status'] ?? '') === 'completed'
+$readyToBill = empty($enteredInError) && $chargeLineIsOpen && ($treatment['status'] ?? '') === 'completed'
     && \App\Models\ClinicalChargeLineModel::isInvoiceable(['treatment_status'=>'completed'] + $chargeLine);
 $billThisTreatmentUrl = $readyToBill && \App\Services\ClinicalChargeLineService::invoiceQuote([$chargeLine]) && !empty($treatment['patient_id'])
     ? workflow_context_url('finance/create?patient_id=' . (int) $treatment['patient_id'] . '&transaction_type=invoice&clinical_charge_line_ids[]=' . $chargeLineId, $treatmentReturnTarget)

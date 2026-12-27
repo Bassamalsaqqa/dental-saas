@@ -6,6 +6,8 @@
 
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
+**5A / 30C · signed wrong-file correction, local implementation.** Examination editors with view access can confirm a terminal linked addendum after reviewing consequences. The original stays accessible. No destination, transfer, financial reversal, stock or pay change. Routine print and old print requests are blocked. New billing, estimates and visit selection exclude corrected work. A separate blank exam starts without context. Offline ExaminationErrorTest passed 3 tests / 12 assertions, PHP lint and whitespace checks passed. Pending isolated PatientWorkflowRoutingHttpTest and AppointmentCheckoutServiceTest, archive replay, web/API billing, concurrent claim and amendment checks, EN/AR RTL browser review and independent review. Heavy verification deferred for shared worker availability.
+
 | Owner decisions | Branch evidence and remaining acceptance |
 | --- | --- |
 | 1A, 7A, 9A, 17A | Partial. EverydayAccount and Issue36PaymentCorrection cover clinic context, free credit, reversals and direct actions. A verified clinic visit can reach standalone corrections. Verified platform receipt application and audit attribution. Same-day staff rules and broader manager coverage remain open. The existing receipt workflow still handles each payment separately. |

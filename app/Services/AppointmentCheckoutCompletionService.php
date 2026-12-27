@@ -32,7 +32,7 @@ final class AppointmentCheckoutCompletionService
         $visit = $review['appointment'] ?? [];
         $needsExam = in_array($visit['status'] ?? '', ['in_chair', 'checkout'], true)
             && !array_filter($review['examinations'] ?? [], static fn(array $exam): bool =>
-                ClinicalEncounterActionResolver::belongsToVisit((int) ($visit['clinic_id'] ?? 0), $visit, $exam)
+                empty($exam['entered_in_error']) && ClinicalEncounterActionResolver::belongsToVisit((int) ($visit['clinic_id'] ?? 0), $visit, $exam)
                 && in_array($exam['status'] ?? '', \App\Models\ExaminationModel::VISIT_STATUSES, true)
             );
         $issues = [];

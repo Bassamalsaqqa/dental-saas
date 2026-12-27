@@ -16,6 +16,7 @@ use App\Services\ClinicalAppointmentContextService;
 use App\Services\ClinicalRecordChanged;
 use App\Services\ClinicalDocumentationQueueService;
 use App\Services\ExaminationNoteGovernanceService;
+use App\Services\ExaminationError;
 use App\Services\MoneyTrailService;
 use App\Services\ParentRemovalReview;
 use App\Services\OdontogramSnapshotService;
@@ -148,6 +149,7 @@ class Examination extends BaseController
                 }
             }
             $priorExam = $this->examinationModel->select('id')
+                ->where('NOT ' . ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
                 ->where('clinic_id', $clinicId)->where('patient_id', $selectedPatient['id'])
                 ->where('status', 'completed')->where('examination_date <=', $appointmentContext['appointment_date'])
                 ->groupStart()->where('appointment_id', null)->orWhere('appointment_id !=', $appointmentContext['id'])->groupEnd()
@@ -347,6 +349,7 @@ class Examination extends BaseController
         if ($signature) {
             $examination = $note + ['treating_name_snapshot' => null] + $examination;
         }
+        $enteredInError = ExaminationError::marked($addenda);
         $path = 'examination/' . (int) $id;
         $retry = null;
         $token = $this->request->getGet('retry');
@@ -412,6 +415,10 @@ class Examination extends BaseController
                 ->where('patient_id', $examination['patient_id'])->where('deleted_at', null)->getTreatmentsByExamination($id),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
                 ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getGet('return_to'), (int) ($examination['appointment_id'] ?? 0)),
+            'enteredInError' => $enteredInError,
+            'errorReview' => $signature && !$enteredInError && has_permission('examinations', 'edit')
+                ? ExaminationError::review($this->db, (int)$clinicId, (int)$id, ($addenda ? end($addenda) : $signature)['content_hash'])
+                : null,
             'clinical_note_state' => ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda],
             'record_revision' => !$signature && has_permission('examinations', 'edit')
                 ? ExaminationNoteGovernanceService::revision($examination) : null,
@@ -933,6 +940,29 @@ class Examination extends BaseController
         }
     }
 
+    public function markEnteredInError($id)
+    {
+        $clinic = (int) session('active_clinic_id');
+        $actor = $this->getCurrentUser();
+        if (!$clinic || empty($actor->id) || !has_permission('examinations', 'view')
+            || !$this->examinationModel->where('clinic_id', $clinic)->find($id)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+        $target = base_url('examination/' . (int)$id);
+        $revision = $this->request->getPost('error_revision');
+        try {
+            if ($this->request->getPost('confirm_error') !== '1' || !is_string($revision)) {
+                throw new DomainException();
+            }
+            $this->noteGovernanceService->markEnteredInError($clinic, (int)$id, (int)$actor->id,
+                trim($actor->first_name . ' ' . $actor->last_name) ?: ('User #' . $actor->id), $revision);
+        } catch (DomainException) {
+            return redirect()->to($target)->with('error', lang('Studio.recordNeedsReview'));
+        }
+        $this->activityLogger->logExaminationActivity('add_note_addendum', (int)$id, 'Signed examination marked entered in error.');
+        return redirect()->to($target);
+    }
+
     public function addClinicalNoteAddendum($id)
     {
         $clinicId = (int) session()->get('active_clinic_id');
@@ -1229,6 +1259,15 @@ class Examination extends BaseController
         if (!$exam) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
+        // Check before archive lookup, including requests issued before the correction.
+        try {
+            [, , $entries] = $this->noteGovernanceService->printableNote($clinic, $exam);
+            if (ExaminationError::marked($entries)) {
+                return $response->setStatusCode(409)->setBody(lang('ClinicalReview.enteredError'));
+            }
+        } catch (DomainException|\JsonException) {
+            return $response->setStatusCode(409)->setBody(lang('Examination.evidence_unavailable'));
+        }
         if (!$this->request->is('post')) {
             return $response->setBody(view('examination/confirm_print', [
                 'printPath' => "examination/$id",
@@ -1250,6 +1289,9 @@ class Examination extends BaseController
             return $response->setStatusCode(409)->setBody(view('examination/confirm_print', [
                 'printPath' => "examination/$id", 'archiveUnavailable' => true,
             ]));
+        }
+        if (ExaminationError::blocked($this->db, $clinic, (int)$id, false)) {
+            return $response->setStatusCode(409)->setBody(lang('ClinicalReview.enteredError'));
         }
         return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $html));
     }

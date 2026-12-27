@@ -1842,6 +1842,50 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame($completed, $onlyRow('examinations'));
         self::assertSame($signature, $onlyRow('examination_note_signatures'));
         self::assertSame($visit, $onlyRow('appointments'));
+
+        $loginAs($reviewer);
+        $details = $page($this->withSession()->get($path));
+        $revision = $details->evaluate("string(//input[@name='error_revision']/@value)");
+        self::assertSame(64, strlen($revision));
+        $mark = ['error_revision'=>$revision, 'confirm_error'=>'1', 'body'=>'NEVER COPY THIS', 'patient_id'=>9999];
+        $command = "$path/clinical-note/entered-in-error";
+        $this->postWithCsrf($command, ['confirm_error'=>'0'] + $mark)->assertRedirect();
+        $this->postWithCsrf($command, ['error_revision'=>str_repeat('0',64)] + $mark)->assertRedirect();
+        self::assertSame($entry, $onlyRow('examination_note_addenda'));
+        $balances = function (): array {
+            $rows = [];
+            foreach (['finances','finance_payments','clinical_charge_lines','provider_payouts','inventory_usage','inventory'] as $table) {
+                $rows[$table] = $this->db->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+            }
+            return $rows;
+        };
+        $before = $balances();
+        $this->postWithCsrf("/examinations/$id/clinical-note/entered-in-error", $mark)->assertRedirect();
+        $this->postWithCsrf($command, $mark)->assertRedirect();
+        [, $original, $entries] = $governance->printableNote($this->clinic, $completed);
+        self::assertSame($signature, $original);
+        self::assertCount(2, $entries);
+        self::assertSame($entry, $entries[0]);
+        self::assertSame($entry['content_hash'], $entries[1]['previous_hash']);
+        self::assertSame(\App\Services\ExaminationError::BODY, $entries[1]['body']);
+        self::assertSame($before, $balances());
+        self::assertSame($completed, $onlyRow('examinations'));
+        $loginAs($this->actor);
+        foreach (['en','ar'] as $locale) {
+            $view = $page($this->withSession()->get("$path?lang=$locale"));
+            self::assertSame(0, $view->query("//form[@data-clinical-print or @id='note-addendum']")->length);
+            self::assertSame(1, $view->query("//nav[@class='clinical-actions']/a[@href='".base_url('examination/create')."']")->length);
+            self::assertStringNotContainsString('NEVER COPY THIS', $view->evaluate('string(//body)'));
+        }
+        $blank = $page($this->withSession()->get('/examination/create'));
+        self::assertStringNotContainsString($saved['chief_complaint'], $blank->evaluate('string(//body)'));
+        self::assertSame('', $blank->evaluate("string(//input[@name='patient_id']/@value)"));
+        foreach (['examination','examinations'] as $alias) {
+            $this->withSession()->get("/$alias/$id/print")->assertStatus(409);
+            if ($canArchive) {
+                $this->postWithCsrf("/$alias/$id/print", ['print_request'=>$key])->assertStatus(409);
+            }
+        }
     }
 
     public function testBearerPatientAndExaminationMutationBoundaries(): void

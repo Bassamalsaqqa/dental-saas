@@ -210,6 +210,26 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         $service->addAddendum($this->clinic,$this->id,$this->actor,'Signer','Review','New correction');
     }
 
+    public function testCorrectionBlocksPreviouslyUsablePrintKeyAndDownload(): void
+    {
+        $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $signed = $service->sign($this->clinic,$this->id,$this->actor,'Signer',$this->examRevision());
+        $key = bin2hex(random_bytes(16));
+        $this->submit($key)->assertStatus(200);
+        $this->submit($key,'examinations')->assertStatus(200);
+        $files = $this->files();
+        $review = \App\Services\ExaminationError::review($this->db,$this->clinic,$this->id,$signed['signature']['content_hash']);
+        $service->markEnteredInError($this->clinic,$this->id,$this->actor,'Signer',$review['revision']);
+        foreach (['examination','examinations'] as $alias) {
+            $result = $this->submit($key,$alias);
+            $result->assertStatus(409);
+            self::assertStringNotContainsString($this->prefix,$result->getBody());
+            $this->submit(bin2hex(random_bytes(16)),$alias)->assertStatus(409);
+        }
+        $this->missing(fn() => $this->withSession(session()->get())->get('/file/download/'.$files[0]['id']));
+        self::assertSame($files,$this->files());
+    }
+
     public function testSignedArchiveAndReplay(): void
     {
         $service = new \App\Services\ExaminationNoteGovernanceService($this->db);

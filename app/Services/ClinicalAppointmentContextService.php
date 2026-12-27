@@ -138,6 +138,7 @@ class ClinicalAppointmentContextService
             if ($visit && $model instanceof \App\Models\ExaminationModel && $this->db->query(
                 $this->db->table('examinations')->select('id')
                     ->where(['clinic_id' => $clinicId, 'patient_id' => $row['patient_id'], 'appointment_id' => $visit['id'], 'deleted_at' => null])
+                    ->where('NOT ' . ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id', true), null, false)
                     ->whereIn('status', $model::VISIT_STATUSES)->limit(1)->getCompiledSelect() . ' FOR UPDATE'
             )->getRowArray()) {
                 throw new DomainException(lang('DoctorScheduleSettings.existingExam'));

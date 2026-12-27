@@ -18,7 +18,28 @@ $focus = $draft['focus'] ?? null;
         <p class="form-notice form-notice--error" role="alert"><?= esc($tr('evidence_unavailable')) ?></p>
     <?php elseif ($signed): ?>
         <p class="clinical-note-message"><?= esc($tr('signed_note_help')) ?></p>
-        <p class="clinical-note-message clinical-note-message--warning"><?= esc(lang('ClinicalReview.wrongPatient')) ?></p>
+        <?php if (!empty($errorReview) && $canEdit): ?>
+            <details>
+                <summary class="clinical-note-message clinical-note-message--warning"><?= esc(lang('ClinicalReview.wrongFile')) ?></summary>
+                <form class="clinical-note-form" method="post" action="<?= base_url($notePath . 'entered-in-error') ?>" data-prevent-repeat>
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="error_revision" value="<?= esc($errorReview['revision'], 'attr') ?>">
+                    <strong><bdi><?= esc(trim($examination['first_name'].' '.$examination['last_name'])) ?></bdi>
+                        <bdi dir="ltr"><?= esc($examination['patient_number']) ?></bdi></strong>
+                    <p><?= esc(lang('ClinicalReview.errorEffects')) ?></p>
+                    <?php if (has_permission('finance', 'view')): ?>
+                        <a href="#billing-review"><?= esc(lang('ClinicalReview.linkedBilling', [$errorReview['charges'], $errorReview['documents']])) ?></a>
+                    <?php endif ?>
+                    <label class="clinical-attestation">
+                        <input type="checkbox" name="confirm_error" value="1" required>
+                        <span><?= esc(lang('ClinicalReview.confirmError')) ?></span>
+                    </label>
+                    <button class="button secondary" type="submit"><?= esc(lang('ClinicalReview.markError')) ?></button>
+                </form>
+            </details>
+        <?php elseif (empty($enteredInError)): ?>
+            <p class="clinical-note-message clinical-note-message--warning"><?= esc(lang('ClinicalReview.wrongPatient')) ?></p>
+        <?php endif ?>
         <?php if (!$canEdit): ?><p><?= esc(lang('ClinicalReview.askClinician')) ?></p><?php endif ?>
         <dl class="settings-summary">
             <div><dt><?= esc($tr('signed_by')) ?></dt><dd><bdi><?= esc($signature['signed_by_name'] ?? '') ?></bdi></dd></div>
@@ -30,14 +51,15 @@ $focus = $draft['focus'] ?? null;
                 <article class="clinical-addendum"<?= $index === array_key_last($addenda) ? ' id="latest-addendum" tabindex="-1"' : '' ?>>
                     <?php if ($index === array_key_last($addenda)): ?><h4><?= esc(lang('ClinicalReview.latest')) ?></h4><?php endif ?>
                     <header>
-                        <strong dir="auto"><?= esc($addendum['reason'] ?? '') ?></strong>
+                        <?php $marker = $addendum['reason'] === \App\Services\ExaminationError::REASON ?>
+                        <strong dir="auto"><?= esc($marker ? lang('ClinicalReview.wrongFile') : $addendum['reason']) ?></strong>
                         <small><bdi><?= esc($addendum['added_by_name'] ?? '') ?></bdi> · <bdi><?= esc(formatDateTime($addendum['created_at'] ?? '')) ?></bdi></small>
                     </header>
-                    <p class="clinical-narrative" dir="auto"><?= esc($addendum['body'] ?? '') ?></p>
+                    <p class="clinical-narrative" dir="auto"><?= esc($marker ? lang('ClinicalReview.enteredError') : $addendum['body']) ?></p>
                 </article>
             <?php endforeach ?>
         <?php endif ?>
-        <?php if ($canEdit): ?>
+        <?php if ($canEdit && empty($enteredInError)): ?>
             <form id="note-addendum" method="post" action="<?= base_url($notePath . 'addendum') ?>" class="clinical-note-form"
                   data-unsaved-form data-prevent-repeat data-pending-text="<?= esc(lang('Studio.submittingForm'), 'attr') ?>"
                   <?= !empty($draft) ? 'data-recovered' : '' ?>>

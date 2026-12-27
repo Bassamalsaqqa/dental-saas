@@ -62,6 +62,7 @@ final class AppointmentCheckoutService
         }
 
         $examinationCandidates = $this->db->table('examinations e')
+            ->select(ExaminationError::predicate($this->db, 'e.clinic_id', 'e.id') . ' AS entered_in_error', false)
             ->select('e.*, u.first_name AS doctor_first_name, u.last_name AS doctor_last_name')
             ->join('users u', 'u.id = e.created_by', 'left')
             ->where('e.clinic_id', $clinicId)
@@ -104,7 +105,7 @@ final class AppointmentCheckoutService
         $examinationIds = $this->ids($examinations);
         // Keep links to historical work for billing, but only open a current exam.
         $examinations = array_values(array_filter($examinations, static fn(array $row): bool =>
-            in_array($row['status'], \App\Models\ExaminationModel::VISIT_STATUSES, true)
+            empty($row['entered_in_error']) && in_array($row['status'], \App\Models\ExaminationModel::VISIT_STATUSES, true)
         ));
         $explicitTreatmentIds = array_values(array_unique(array_filter(array_map(
             static fn(array $row): int => (int) ($row['treatment_id'] ?? 0),
@@ -188,6 +189,9 @@ final class AppointmentCheckoutService
         $summary = $trail['summary'] ?? [];
         $billing = 'not_captured';
         foreach ($trail['charge_lines'] ?? [] as $line) {
+            if (!empty($line['entered_in_error']) && empty($line['finance_id']) && $line['status'] !== 'invoiced') {
+                continue;
+            }
             if (!empty($line['charge_conflict']) || (($line['status'] ?? '') === 'invoiced' && empty($line['finance_id']))) {
                 $billing = 'needs_review';
                 break;

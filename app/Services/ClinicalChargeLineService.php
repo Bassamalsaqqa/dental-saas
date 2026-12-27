@@ -49,11 +49,12 @@ class ClinicalChargeLineService
     }
 
     /** Multiple live source charges or previous billing need reconciliation before quoting or billing. */
-    private function unclaimedCharges(int $clinic, int $patient)
+    private function unclaimedCharges(int $clinic, int $patient, bool $lock = false)
     {
         return $this->chargeLineModel->db->table('clinical_charge_lines c')
             ->join($this->chargeLineModel->db->prefixTable('clinical_charge_lines') . ' prior', ClinicalChargeLineModel::conflictCondition('c'), 'left', false)
             ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient, 'c.finance_id'=>null, 'prior.id'=>null])
+            ->where('NOT ' . ExaminationError::chargePredicate($this->chargeLineModel->db, 'c', $lock), null, false)
             ->where('c.net_production_amount >', 0);
     }
 
@@ -76,7 +77,7 @@ class ClinicalChargeLineService
     private function invoiceable(int $clinic, int $patient, array $ids = [], bool $lock = false): array
     {
         $db = $this->chargeLineModel->db;
-        $query = $this->unclaimedCharges($clinic, $patient)->select('c.*, t.status AS treatment_status')
+        $query = $this->unclaimedCharges($clinic, $patient, $lock)->select('c.*, t.status AS treatment_status')
             ->join('treatments t', 't.id=c.treatment_id AND t.clinic_id=c.clinic_id AND t.patient_id=c.patient_id AND t.deleted_at IS NULL', 'left')
             ->where('c.status', 'completed');
         // Late charges and charges present at completion use the same evidence.
@@ -137,7 +138,7 @@ class ClinicalChargeLineService
         $currency = null;
         foreach ($rows as $row) {
             $unit = $row['currency'] ?? null;
-            if (!in_array($unit, self::CURRENCIES, true) || ($currency !== null && $unit !== $currency)) {
+            if (!empty($row['entered_in_error']) || !in_array($unit, self::CURRENCIES, true) || ($currency !== null && $unit !== $currency)) {
                 return null;
             }
             $currency = $unit;
@@ -200,7 +201,7 @@ class ClinicalChargeLineService
             return ['success' => true, 'rows' => [], 'total' => 0.0, 'currency' => null, 'service_details' => '', 'examination_id' => null];
         }
 
-        $rows = $this->invoiceable($clinicId, $patientId, $ids);
+        $rows = $this->invoiceable($clinicId, $patientId, $ids, (int)$this->chargeLineModel->db->transDepth > 0);
 
         if (count($rows) !== count($ids)) {
             return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
@@ -247,6 +248,7 @@ class ClinicalChargeLineService
         if ($ids === null) { return false; }
         sort($ids, SORT_NUMERIC);
         if ($ids === []) { return true; }
+        (new FinanceCreationGuard($db))->lockParents($clinicId);
         $table = static fn (string $name): string => $db->escapeIdentifiers($db->prefixTable($name));
         $invoice = $db->query('SELECT id, clinic_id, patient_id, transaction_type FROM ' . $table('finances')
             . ' WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT', [$clinicId, $financeId]);
@@ -346,6 +348,9 @@ class ClinicalChargeLineService
     {
         $clinic = (int) $treatment['clinic_id'];
         $id = (int) $treatment['id'];
+        if (ExaminationError::blocked($this->chargeLineModel->db, $clinic, (int)($treatment['examination_id'] ?? 0))) {
+            throw new ClinicalRecordChanged();
+        }
         // Only the initial transition may capture terms, even if a charge is added later.
         (new ProviderEarnings($this->chargeLineModel->db))->captureCompletion($treatment, $procedure);
         $state = $this->lockedTreatmentChargeState($clinic, $id);
@@ -353,7 +358,8 @@ class ClinicalChargeLineService
         if (!$line || $state['charge_protected']) {
             return;
         }
-        if ((int) $line['patient_id'] !== (int) $treatment['patient_id'] || (int) $line['source_entity_id'] !== $id
+        if (ExaminationError::blocked($this->chargeLineModel->db, $clinic, (int)($line['examination_id'] ?? 0))
+            || (int) $line['patient_id'] !== (int) $treatment['patient_id'] || (int) $line['source_entity_id'] !== $id
             || (!empty($procedure['clinical_charge_line_id']) && (int) $procedure['clinical_charge_line_id'] !== (int) $line['id'])) {
             throw new ClinicalRecordChanged();
         }
@@ -374,6 +380,11 @@ class ClinicalChargeLineService
         $state = $this->lockedTreatmentChargeState($clinicId, $treatmentId);
         $existing = $state['charge_line'];
         $enabled = $this->truthy($payload['charge_enabled'] ?? null);
+        if (($enabled || $existing) && (ExaminationError::blocked($db, $clinicId, (int)($treatment['examination_id'] ?? 0))
+            || ExaminationError::blocked($db, $clinicId, (int)($existing['examination_id'] ?? 0)))) {
+            return $enabled ? ['success' => false, 'message' => lang('ClinicalReview.enteredError')]
+                : ['success' => true, 'line' => null];
+        }
 
         if ($state['charge_protected'] || ($existing && !ClinicalChargeLineModel::isOpen($existing))) {
             return $enabled

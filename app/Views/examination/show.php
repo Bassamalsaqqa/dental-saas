@@ -29,7 +29,8 @@ if ($clinicalNoteSigned) {
 }
 $clinicalNoteSignature = $clinicalNoteState['signature'] ?? null;
 $clinicalNoteAddenda = $clinicalNoteState['addenda'] ?? [];
-$canAddendum = $clinicalNoteSigned && $clinicalNoteSignature && $v4Can('examinations', 'edit');
+$enteredInError = !empty($enteredInError);
+$canAddendum = !$enteredInError && $clinicalNoteSigned && $clinicalNoteSignature && $v4Can('examinations', 'edit');
 $canEdit = !$clinicalNoteSigned && $v4Can('examinations', 'edit');
 $canReviewNote = $canEdit && $statusKey === 'completed';
 $draft = !$clinicalNoteSigned && in_array($statusKey, ['pending', 'in_progress'], true);
@@ -73,11 +74,22 @@ $missing = [];
             <?php if (!$clinicalNoteSigned && $v4Can('examinations', 'view') && $v4Can('examinations', 'create')): ?>
                 <a class="button secondary" href="<?= esc(workflow_context_url($returnToContext . '/duplicate', $return_to ?? null), 'attr') ?>"><?= esc(lang('Studio.copyExam')) ?></a>
             <?php endif ?>
-            <?php if ($v4Can('examinations', 'view')): ?>
+            <?php if (!$enteredInError && $v4Can('examinations', 'view')): ?>
                 <?= view('components/clinical_print', ['printPath' => $returnToContext]) ?>
             <?php endif ?>
         </nav>
     </header>
+    <?php if ($enteredInError): ?>
+        <p class="form-notice form-notice--error" role="status"><?= esc(lang('ClinicalReview.enteredError')) ?></p>
+        <nav class="clinical-actions">
+            <?php if ($v4Can('examinations', 'create')): ?>
+                <a class="button primary" href="<?= base_url('examination/create') ?>"><?= esc(lang('ClinicalReview.freshExam')) ?></a>
+            <?php endif ?>
+            <?php if ($v4Can('finance', 'view')): ?>
+                <a class="button secondary" href="#billing-review"><?= esc(lang('ClinicalReview.reviewBilling')) ?></a>
+            <?php endif ?>
+        </nav>
+    <?php endif ?>
     <?php if (session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif ?>
     <?php if (!empty($chart_invalid)): ?><p class="form-notice form-notice--error" role="alert"><?= esc(lang('Studio.chartConflict')) ?></p><?php endif ?>
     <dl class="clinical-context-strip">
@@ -119,6 +131,7 @@ $missing = [];
             <?= view('examination/partials/clinical_note_governance', [
                 'examination' => $examination, 'status_key' => $statusKey,
                 'record_revision' => $record_revision ?? null,
+                'enteredInError' => $enteredInError, 'errorReview' => $errorReview ?? null,
                 'clinical_note_signed' => $clinicalNoteSigned, 'clinical_note_signature' => $clinicalNoteSignature,
                 'clinical_note_addenda' => $clinicalNoteAddenda, 'draft' => $addendumDraft ?? [],
             ]) ?>
@@ -176,10 +189,10 @@ $missing = [];
                         <?php if ($canViewFile): ?>
                             <a class="button secondary" href="<?= $recordLink('patient/' . $patientId) ?>"><?= esc(lang('UI.patientProfile')) ?></a>
                         <?php endif ?>
-                        <?php if ($v4Can('treatments', 'create')): ?>
+                        <?php if (!$enteredInError && $v4Can('treatments', 'create')): ?>
                             <a class="button secondary" href="<?= $recordLink('treatment/create?examination_id=' . $examId) ?>"><?= esc($tr('add_treatment')) ?></a>
                         <?php endif ?>
-                        <?php if ($v4Can('patients', 'edit')): ?>
+                        <?php if (!$enteredInError && $v4Can('patients', 'edit')): ?>
                             <a class="button secondary" href="<?= $recordLink('contracts/create/' . $patientId . '?examination_id=' . $examId) ?>"><?= esc($tr(!empty($latest_contract) ? 'add_new_plan' : 'add_treatment_plan')) ?></a>
                         <?php endif ?>
                         <?php if ($v4Can('finance', 'create') && $invoiceableChargeLineIds && $quote): ?>
@@ -243,7 +256,9 @@ $missing = [];
         </aside>
     </div>
 <?php if ($v4Can('finance', 'view')): ?>
+<div id="billing-review" tabindex="-1">
 <?= view('components/studio_money_trail',['money_trail'=>$money_trail??[],'is_rtl'=>$isRtl,'return_to'=>$returnToContext,'patient_id'=>(int)$examination['patient_id']]) ?>
+</div>
 <?php endif; ?>
 <?php if (!empty($versions)): ?><?= view('components/clinical_versions', ['versions'=>$versions]) ?><?php endif ?>
 </div>

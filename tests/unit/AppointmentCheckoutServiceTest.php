@@ -26,6 +26,11 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         if ($this->db) {
+            foreach (['examination_note_addenda','examination_note_signatures'] as $table) {
+                if ($this->examinationIds) {
+                    $this->db->table($table)->whereIn('examination_id', $this->examinationIds)->delete();
+                }
+            }
             $this->deleteRows('clinical_charge_lines', $this->chargeLineIds);
             $this->deleteRows('treatments', $this->treatmentIds);
             $this->deleteRows('examinations', $this->examinationIds);
@@ -35,6 +40,45 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         }
 
         parent::tearDown();
+    }
+
+    public function testErrorExcludesIndirectAndLateChargesButKeepsHistoryAndReplacement(): void
+    {
+        [$clinic,$patient,$visit] = $this->createVisitFixture();
+        $exam = $this->createExamination($clinic,$patient,$visit);
+        $treatment = $this->createTreatment($clinic,$patient,$exam);
+        $line = $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'55.00','ILS');
+        $this->db->table('clinical_charge_lines')->where('id',$line)->update(['examination_id'=>null]);
+        $charges = new \App\Services\ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($this->db));
+        $note = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $record = $this->db->table('examinations')->where('id',$exam)->get()->getRowArray();
+        $sig = $note->sign($clinic,$exam,901,'Doctor',$note::revision($record))['signature'];
+        $review = \App\Services\ExaminationError::review($this->db,$clinic,$exam,$sig['content_hash']);
+        self::assertSame(1, $review['charges']);
+        self::assertTrue($charges->prepareInvoiceSelection($clinic,$patient,[$line])['success']);
+        foreach ([
+            fn() => $note->markEnteredInError($clinic+1,$exam,901,'Doctor',$review['revision']),
+            fn() => $note->addAddendum($clinic,$exam,901,'Doctor',\App\Services\ExaminationError::REASON,\App\Services\ExaminationError::BODY),
+        ] as $invalid) {
+            try { $invalid(); self::fail('Invalid correction accepted'); } catch (DomainException) {}
+        }
+        $note->markEnteredInError($clinic,$exam,901,'Doctor',$review['revision']);
+        self::assertFalse($charges->prepareInvoiceSelection($clinic,$patient,[$line])['success']);
+        $checkout = new AppointmentCheckoutService($this->db);
+        self::assertSame([], $checkout->review($clinic,$visit)['examinations']);
+        $replacement = $this->createExamination($clinic,$patient,$visit);
+        $valid = $this->createChargeLine($clinic,$patient,$visit,$replacement,null,'65.00','ILS');
+        $result = $checkout->review($clinic,$visit);
+        self::assertSame([$replacement],array_map('intval',array_column($result['examinations'],'id')));
+        self::assertSame([$valid],$result['invoiceable_charge_line_ids']);
+        self::assertTrue($charges->prepareInvoiceSelection($clinic,$patient,[$valid])['success']);
+        $this->db->table('treatments')->where('id',$treatment)->update(['status'=>'active']);
+        $this->db->table('clinical_charge_lines')->where('id',$line)->update(['status'=>'planned']);
+        self::assertSame([], $charges->plannedCharges($clinic,$patient));
+        $late = $this->createTreatment($clinic,$patient,$exam);
+        $row = $this->db->table('treatments')->where('id',$late)->get()->getRowArray();
+        self::assertFalse($charges->syncTreatmentChargeLine($clinic,$row,['charge_enabled'=>'1','charge_unit_price'=>'55.00'])['success']);
+        self::assertSame(2, $this->db->table('clinical_charge_lines')->where('clinic_id',$clinic)->countAllResults());
     }
 
     public function testReviewAggregatesSameVisitClinicalWorkAndOpenCharges(): void

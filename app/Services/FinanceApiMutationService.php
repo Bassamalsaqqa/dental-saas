@@ -321,7 +321,8 @@ class FinanceApiMutationService
                         'SELECT id, patient_id FROM ' . $this->table('examinations') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE',
                         [$clinicId, $targetExamId]
                     )->getRowArray();
-                    if (!$exam) {
+                    if (!$exam || ((int)$targetExamId !== (int)($existing['examination_id'] ?? 0)
+                        && ExaminationError::blocked($this->db, $clinicId, (int)$targetExamId))) {
                         throw new FinanceValidationException(['examination_id' => 'Examination does not belong to the active clinic.']);
                     }
                     if ($targetPatientId !== null && (int) ($exam['patient_id'] ?? 0) !== $targetPatientId) {

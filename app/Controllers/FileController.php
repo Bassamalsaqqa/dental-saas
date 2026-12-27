@@ -380,6 +380,11 @@ class FileController extends BaseController
             throw new PageNotFoundException('File not found');
         }
 
+        if ($entityType === 'examination' && \App\Services\ClinicalHtmlArchive::mandatory($entityType, $purpose)
+            && \App\Services\ExaminationError::blocked($db, (int)$clinicId, (int)$entityId, false)) {
+            throw new PageNotFoundException('File not found');
+        }
+
         if ($mode !== 'download' && \App\Services\ClinicalHtmlArchive::mandatory($entityType, $purpose)) {
             throw new PageNotFoundException('File not found');
         }

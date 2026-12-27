@@ -265,6 +265,7 @@ class MoneyTrailService
             return $rows;
         }
 
+        $builder->select(ExaminationError::chargePredicate($this->db, 'ccl') . ' AS entered_in_error', false);
         $builder->select(\App\Models\ClinicalChargeLineModel::conflictProjection($this->db) . ' AS charge_conflict', false);
         return $builder
             ->orderBy('ccl.charge_date', 'DESC')

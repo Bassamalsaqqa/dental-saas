@@ -305,7 +305,7 @@ class Treatment extends BaseController
         $exam = null;
         if ($examRaw !== '') {
             $exam = $examinationId ? (new ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
-            if (!$exam) {
+            if (!$exam || \App\Services\ExaminationError::blocked($this->db, (int)$clinicId, (int)$examinationId, false)) {
                 return redirect()->to('/treatment')->with('error', 'Examination not found.');
             }
             if ($draft === null && $patientRaw === '') {
@@ -524,6 +524,7 @@ class Treatment extends BaseController
                     $treatmentData['examination_id']
                 );
                 if ((int) ($lockedExam['appointment_id'] ?? 0) !== (int) ($appointmentContext['id'] ?? 0)
+                    || \App\Services\ExaminationError::blocked($this->db, (int)$clinicId, (int)$treatmentData['examination_id'])
                     || ($lockedExam && !in_array($lockedExam['status'], ExaminationModel::VISIT_STATUSES, true))) {
                     throw new DomainException(lang('DoctorScheduleSettings.reviewExam'));
                 }
@@ -665,6 +666,7 @@ class Treatment extends BaseController
             'usage_records' => $usageRecords,
             'completionStock' => $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
                 ? \App\Services\TreatmentStock::completion((int)$clinicId, (int)session('user_id'), $treatment, !empty($usageRecords)) : null,
+            'enteredInError' => \App\Services\ExaminationError::blocked($this->db, (int)$clinicId, $examId, false),
             ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
             'procedure_lifecycle' => $procedure,
             'money_trail' => $canViewFinance ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forTreatment((int) $clinicId, (int) $id) : [],

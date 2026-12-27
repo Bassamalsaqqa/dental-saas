@@ -2415,7 +2415,8 @@ class Finance extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
         $exam = $retry['draft']['examination_id'] ?? null;
-        if ($exam && $this->validateOwnedFinanceReferences($clinic, $patientId, (int) $exam)) {
+        if ($exam && ($this->validateOwnedFinanceReferences($clinic, $patientId, (int) $exam)
+            || \App\Services\ExaminationError::blocked($this->db, $clinic, (int)$exam, false))) {
             unset($retry['draft']['examination_id']);
             $retry['errors']['examination_id'] = lang('Finance.selectExaminationOptional');
         }
@@ -2478,7 +2479,8 @@ class Finance extends BaseController
         }
         $patient = (int) $retry['draft']['patient_id'];
         if (str_starts_with($retry['path'], 'patient/') && isset($retry['draft']['examination_id'])
-            && $this->validateOwnedFinanceReferences($clinic, $patient, (int) $retry['draft']['examination_id'])) {
+            && ($this->validateOwnedFinanceReferences($clinic, $patient, (int) $retry['draft']['examination_id'])
+                || \App\Services\ExaminationError::blocked($this->db, $clinic, (int)$retry['draft']['examination_id'], false))) {
             unset($retry['draft']['examination_id']);
             $errors['examination_id'] = lang('Finance.selectExaminationOptional');
         }
