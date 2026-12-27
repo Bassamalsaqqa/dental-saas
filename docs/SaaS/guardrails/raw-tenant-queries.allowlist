@@ -5,8 +5,8 @@
 # Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
-app/Controllers/Api/Finance.php:287:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:298:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:290:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:301:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
@@ -19,12 +19,12 @@ app/Controllers/FileController.php:439:        return $db->table('patients')
 app/Controllers/Finance.php:2340:                $this->db->table('inventory_usage iu')
 
 
-app/Controllers/Finance.php:4795:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:4807:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:672:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
 app/Controllers/Inventory.php:678:                $history = $this->db->query(
-app/Controllers/Inventory.php:893:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:892:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
@@ -35,5 +35,5 @@ app/Controllers/Examination.php:594:            if ($this->db->query("SELECT id 
 app/Controllers/Patient.php:1846:            $last = $this->patientModel->db->table('activity_logs')->select('description')
 app/Controllers/Patient.php:1897:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
 app/Controllers/Prescription.php:459:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
-app/Controllers/Treatment.php:806:        return $this->db->query(
-app/Controllers/Treatment.php:815:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"
+app/Controllers/Treatment.php:798:        return $this->db->query(
+app/Controllers/Treatment.php:807:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"

@@ -14,6 +14,9 @@ namespace CodeIgniter\Exceptions {
 namespace CodeIgniter\Database {
     class BaseConnection { public int $transDepth = 1; }
 }
+namespace CodeIgniter\I18n {
+    class Time { public static function now($zone) { return new \DateTimeImmutable('2026-12-17', $zone); } }
+}
 namespace App\Services {
     require_once __DIR__.'/../../app/Services/ClinicalAppointmentContextService.php';
     class ProviderDirectoryService {
@@ -22,6 +25,7 @@ namespace App\Services {
             return $GLOBALS['doctors'];
         }
     }
+    class TreatingDoctorPrice { public function forTreatment(int $clinic, array $treatment): ?string { return null; } }
     class ClinicalVersions {
         public function page(string $kind, array $row, mixed $requested): ?array {
             if ($kind !== 'treatment' || $row['clinic_id'] !== 1 || $requested !== null) throw new \Exception('Unexpected version request');
@@ -94,6 +98,13 @@ namespace App\Models {
         }
         public function find($id) { return $GLOBALS['exams'][$id] ?? null; }
     }
+    class InventoryBatchModel {
+        public function expiryByItem($clinic, $ids) {
+            if ($clinic !== 1 || $ids !== [4]) throw new \Error('Unexpected lot scope');
+            return [];
+        }
+        public static function expiryAlerts($item, $day) { return []; }
+    }
     class InventoryUsageModel {
         public function where(...$args) { return $this; }
         public function orderBy(...$args) { return $this; }
@@ -156,6 +167,8 @@ namespace {
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require APPPATH.'Services/InventoryUsageOptions.php';
+    require APPPATH.'Services/ClinicTemporalPolicyService.php';
     require_once APPPATH.'Libraries/StudioContext.php';
     require_once APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
@@ -223,9 +236,24 @@ namespace {
         }
         private array $filters = [];
         public function where($key, $value) { $this->filters[$key] = $value; return $this; }
+        public function __get($field) {
+            if ($field !== 'db') throw new Error('Unexpected property');
+            return new class extends CodeIgniter\Database\BaseConnection {
+                public function table($table) {
+                    if ($table !== 'settings') throw new Error('Unexpected settings table');
+                    return $this;
+                }
+                public function where($scope) {
+                    if ($scope !== ['clinic_id'=>1,'setting_key'=>'timezone']) throw new Error('Unexpected clock scope');
+                    return $this;
+                }
+                public function get() { return $this; }
+                public function getRowArray() { return ['setting_type'=>'string','setting_value'=>'UTC']; }
+            };
+        }
         public function select($fields) {
             $this->filters = [];
-            if ($fields !== 'id, item_name, quantity, unit, unit_price') throw new Error('Stock projection');
+            if ($fields !== 'id, item_name, quantity, unit, unit_price, status, expiry_date') throw new Error('Stock projection');
             return $this;
         }
         public function whereIn($key, $ids) {

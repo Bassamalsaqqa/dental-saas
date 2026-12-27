@@ -190,6 +190,7 @@ return [
     'charge_notes_placeholder' => 'Optional notes for this charge line...',
     'patient_billing' => 'Patient Billing',
     'patient_billing_help' => 'Trace how this treatment turns into a patient invoice.',
+    'agreed_price' => 'Agreed treatment price',
     'captured_charge' => 'Captured Charge',
     'not_billed_yet' => 'Not billed yet',
     'already_billed' => 'Already billed',

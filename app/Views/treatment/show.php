@@ -252,6 +252,11 @@ $timeline = [
         <aside class="clinical-record-context">
             <section class="record-panel clinical-next-work">
                 <header><h2><?= esc($tr('treatment_overview')) ?></h2></header>
+                <?php if (isset($ownPrice)): ?>
+                    <dl class="settings-summary">
+                        <div><dt><?= esc($tr('agreed_price')) ?></dt><dd><bdi dir="ltr"><?= esc($ownPrice) ?></bdi></dd></div>
+                    </dl>
+                <?php endif ?>
                 <nav class="clinical-workflow-actions">
                     <?php if ($v4Can('patients', 'view')): ?>
                         <a class="button secondary" href="<?= esc(workflow_context_url('patient/'.(int) $treatment['patient_id'], $treatmentReturnTarget), 'attr') ?>"><?= esc($tr('back_to_patient')) ?></a>
@@ -299,13 +304,9 @@ $timeline = [
                 <?php endif ?>
             </section>
             <?php if (!$canDelete): ?>
-                <details class="record-panel"<?= ($statusRaw === 'cancelled' || $procedureStatus === 'cancelled') ? ' open' : '' ?>>
-                    <summary><?= esc(lang('ClinicalReview.review')) ?></summary>
+                <section class="record-panel" aria-labelledby="treatment-review">
+                    <header><h2 id="treatment-review"><?= esc(lang('ClinicalReview.review')) ?></h2></header>
                     <dl class="settings-summary">
-                        <div><dt><?= esc($tr('status')) ?></dt><dd><bdi><?= esc($statusLabel) ?></bdi></dd></div>
-                        <?php if ($procedureLifecycle): ?>
-                            <div><dt><?= esc($tr('procedure_lifecycle')) ?></dt><dd><bdi><?= esc($procedureStatusLabel) ?></bdi></dd></div>
-                        <?php endif ?>
                         <div><dt><?= esc(lang('DoctorScheduleSettings.treating')) ?></dt><dd><bdi><?= esc($doctorName ?: '—') ?></bdi></dd></div>
                         <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?></bdi></dd></div>
                         <?php if ($canViewFinance): ?>
@@ -377,15 +378,6 @@ $timeline = [
                     <p><?= esc(lang('ClinicalReview.effects')) ?></p>
                     <?php
                     $reviewActions = [];
-                    if ($canEdit && $editUrl !== '') {
-                        $reviewActions[] = [$editUrl, $editLabel];
-                    }
-                    if ($canViewFinance && $linkedInvoiceUrl !== '') {
-                        $reviewActions[] = [$linkedInvoiceUrl, $tr('open_linked_invoice')];
-                    }
-                    if (!empty($examination_target)) {
-                        $reviewActions[] = [workflow_context_url($examination_target, $treatmentReturnTarget), lang('Examination.examination_details')];
-                    }
                     if ($linkedAppointmentTarget !== null) {
                         $reviewActions[] = [workflow_context_url($linkedAppointmentTarget, $treatmentReturnTarget), lang('ClinicalReview.openLinkedVisit')];
                     }
@@ -400,7 +392,7 @@ $timeline = [
                             <?php endforeach ?>
                         </nav>
                     <?php endif ?>
-                </details>
+                </section>
             <?php endif ?>
             <?php if ($canViewFinance || $mayInvoice): ?>
                 <section class="record-panel">

@@ -245,6 +245,7 @@ return [
     'charge_notes_placeholder' => 'ملاحظات اختيارية لهذه المطالبة...',
     'patient_billing' => 'فوترة المريض',
     'patient_billing_help' => 'تتبّع كيف يتحول هذا العلاج إلى فاتورة على المريض.',
+    'agreed_price' => 'سعر العلاج المتفق عليه',
     'captured_charge' => 'مطالبة مسجلة',
     'not_billed_yet' => 'لم تُفوتر بعد',
     'already_billed' => 'تمت فوترتها',
