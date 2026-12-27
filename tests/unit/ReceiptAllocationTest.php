@@ -3820,6 +3820,99 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testPatientMovePreservesHistoricalReceivablesAndBilling(): void
+    {
+        $this->prepareCorrections();
+        $this->grantReceiptExtension();
+        $target = $this->createPatient('target');
+        $id = $this->record(100, false, '2026-01-04');
+        $read = new \App\Services\FinanceObligationReadService($this->db);
+        $totals = function (string $from, string $end) use ($read): array {
+            $row = $read->summary($this->clinic, $end, true, $from);
+            return [$row['total_balance_due'], $row['billed'], $row['invoice_count'], $row['unknown_count']];
+        };
+        $once = [100.0, 100.0, 1, 0];
+        $january = $totals('2026-01-01', '2026-01-31');
+        self::assertSame($once, $january);
+        $original = config('InvoiceCorrections');
+        self::assertFalse($original->enabled);
+        $fixture = clone $original;
+        $fixture->enabled = true;
+        \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $fixture);
+        try {
+            $path = "/finance/$id/corrections";
+            $input = ['reason'=>'Wrong patient', 'idempotency_key'=>bin2hex(random_bytes(16)),
+                'destination_patient'=>(string)$target, 'amount_original'=>'100.00'];
+            $preview = $this->postFinance("$path/preview", $input);
+            $preview->assertOK();
+            self::assertSame(1, preg_match('/name="source_hash" value="([a-f0-9]{64})"/', $preview->response()->getBody(), $match));
+            $wire = $input + ['source_hash'=>$match[1], 'confirm'=>'1'];
+            $targets = fn() => $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'patient_id'=>$target])->get()->getResultArray();
+            $documents = fn() => $this->db->table('invoice_corrections')->where(['clinic_id'=>$this->clinic, 'finance_id'=>$id])->get()->getResultArray();
+            $this->withFailureTrigger('fail_move_audit', 'activity_logs', "NEW.action='invoice_correction_issued'",
+                function () use ($path, $wire): void {
+                    $this->postFinance("$path/issue", $wire)->assertRedirect();
+                    $this->db->resetTransStatus();
+                    self::assertSame(0, $this->db->transDepth);
+                });
+            self::assertSame([], $targets());
+            self::assertSame([], $documents());
+            self::assertSame($january, $totals('2026-01-01', '2026-01-31'));
+
+            // The controller constructs its own service. Pin only the successful write to the clinic day.
+            $service = new \App\Services\InvoiceCorrectionService($this->db);
+            $service->clock = static fn() => new \DateTimeImmutable('2026-02-02 09:00:00 UTC');
+            $service->issue($this->clinic, $id, $this->actor, $wire);
+            $rows = $targets();
+            $docs = $documents();
+            self::assertCount(1, $rows);
+            self::assertCount(1, $docs);
+            self::assertSame('2026-02-02', $rows[0]['transaction_date']);
+            self::assertSame('2026-02-02', substr($docs[0]['issued_at'], 0, 10));
+            $snapshot = json_decode($docs[0]['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame((int)$rows[0]['id'], $snapshot['replacement_finance_id']);
+            $this->postFinance("$path/issue", $wire)->assertRedirectTo(site_url('finance/'.$rows[0]['id']));
+            self::assertSame($rows, $targets());
+            self::assertSame($docs, $documents());
+            $carry = [100.0, 0.0, 1, 0];
+            self::assertSame([
+                'original day'=>$once, 'January'=>$january, 'day before'=>$carry,
+                'through move'=>$once, 'move day'=>$once, 'day after'=>$carry,
+            ], [
+                'original day'=>$totals('2026-01-04', '2026-01-04'),
+                'January'=>$totals('2026-01-01', '2026-01-31'),
+                'day before'=>$totals('2026-02-01', '2026-02-01'),
+                'through move'=>$totals('2026-01-01', '2026-02-02'),
+                'move day'=>$totals('2026-02-02', '2026-02-02'),
+                'day after'=>$totals('2026-02-03', '2026-02-03'),
+            ]);
+
+            // Reproduce the stored date from the old writer in this synthetic fixture only.
+            $replacement = (int)$rows[0]['id'];
+            $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$replacement])
+                ->update(['transaction_date'=>'2026-01-04']);
+            self::assertSame($january, $totals('2026-01-01', '2026-01-31'));
+            self::assertSame($once, $totals('2026-02-02', '2026-02-02'));
+            $day = $read->billedInvoices($this->clinic, '2026-02-02', '2026-02-02', 100, 0);
+            self::assertCount(1, $day);
+            self::assertSame($replacement, (int)$day[0]['id']);
+            self::assertSame('2026-02-02', $day[0]['issued_on']);
+            $sql = (new \App\Services\InvoiceCorrectionReadService($this->db))
+                ->datedReceivableProjection($this->clinic, '2026-01-31', [$replacement], $target);
+            self::assertSame([], $this->db->query($sql)->getResultArray());
+            self::assertSame('2026-01-04', $targets()[0]['transaction_date']);
+
+            $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic, 'entity_type'=>'finance',
+                'entity_id'=>$id, 'action'=>'invoice_correction_issued'])->update(['metadata'=>'{}']);
+            $unknown = $read->summary($this->clinic, '2026-02-02', true, '2026-01-01');
+            self::assertNull($unknown['billed']);
+            self::assertNull($unknown['total_balance_due']);
+            self::assertSame(1, $unknown['unknown_count']);
+        } finally {
+            \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $original);
+        }
+    }
+
     public function testInvoiceTransferRetainsCashAndRejectsChangedPatients(): void
     {
         $this->prepareCorrections();

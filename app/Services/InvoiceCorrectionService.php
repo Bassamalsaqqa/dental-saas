@@ -370,20 +370,21 @@ class InvoiceCorrectionService
         return ['from'=>$patients[$from], 'to'=>$patients[$to]];
     }
 
-    private function reissue(int $clinic, int $actor, array $payload, array $preview): int
+    private function reissue(int $clinic, int $actor, array $payload, array $preview, string $issueDay): int
     {
         $source = $preview['invoice'];
         $fields = [
-            'clinic_id'=>$clinic, 'created_by'=>$actor, 'patient_id'=>$payload['destination_patient'],
+            'clinic_id'=>$clinic, 'created_by'=>$actor, 'patient_id'=>$payload['destination_patient'], 'transaction_date'=>$issueDay,
             'transaction_type'=>'invoice', 'payment_status'=>'pending', 'service_type'=>'other',
             'amount'=>$preview['amount_base'], 'amount_original'=>$payload['amount_original'],
             'amount_paid'=>'0.00', 'balance_due'=>$preview['amount_base'],
-        ] + array_intersect_key($source, array_flip(['transaction_date','due_date','currency','exchange_rate','payment_method']));
+        ] + array_intersect_key($source, array_flip(['due_date','currency','exchange_rate','payment_method']));
         $model = new \App\Models\FinanceModel($this->db);
         if (!$model->insert($fields)) throw new \RuntimeException('Invoice transfer failed.');
         $id = (int)$model->getInsertID();
         $saved = $this->invoice($clinic, $id, true);
-        if ((int)$saved['patient_id'] !== $payload['destination_patient'] || $saved['total_amount'] !== $preview['amount_base']) {
+        if ((int)$saved['patient_id'] !== $payload['destination_patient'] || $saved['transaction_date'] !== $issueDay
+            || $saved['total_amount'] !== $preview['amount_base']) {
             throw new \RuntimeException('Replacement invoice mismatch.');
         }
         $this->audit($clinic, $actor, 'create', $id, ['booked_currency'=>$preview['booked_unit'],
@@ -558,7 +559,7 @@ class InvoiceCorrectionService
             foreach ($before['corrections'] as &$prior) unset($prior['snapshot_json']);
             unset($prior);
             $link = isset($payload['destination_patient'])
-                ? ['replacement_finance_id'=>$this->reissue($clinic, $actor, $payload, $preview)] : [];
+                ? ['replacement_finance_id'=>$this->reissue($clinic, $actor, $payload, $preview, substr($now, 0, 10))] : [];
             if (isset($preview['line_price'])) $link['line_price'] = $preview['line_price'];
             // An older reader must reject an unfamiliar increase, never count it as a credit.
             $mode = isset($payload['increase']) ? 'operational_debit' : 'operational';

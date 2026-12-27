@@ -21,6 +21,55 @@ final class InvoiceCorrectionReadService
         if (!$date || $date->format('Y-m-d') !== $day) { throw new \DomainException('Invalid accounting report date.'); }
         return $day;
     }
+    /** Older patient moves copied the source date. Resolve the issue day before any period or patient filter. */
+    private function moveDates(int $clinic): string
+    {
+        $corrections = $this->table('invoice_corrections');
+        $audit = $this->table('activity_logs');
+        $finances = $this->table('finances');
+        $value = static fn(string $column, string $path) =>
+            "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID({$column}),{$column},NULL),'$.{$path}'))";
+        $replacement = $value('c.snapshot_json', 'replacement_finance_id');
+        $issuedTarget = $value('metadata', 'replacement_finance_id');
+        $createdSource = $value('metadata', 'source_finance_id');
+        $hash = $value('metadata', 'request_hash');
+        // Group the three independent records by target. Missing or duplicate evidence must never multiply balances.
+        return "SELECT target_id, MAX(target_patient) patient_id,
+            CASE WHEN COUNT(*)=3 AND COUNT(DISTINCT kind)=3 AND MIN(evidence_valid)=1
+                AND COUNT(source_id)=3 AND MIN(source_id)=MAX(source_id) AND MIN(source_id)<>target_id
+                AND COUNT(correction_id)=2 AND MIN(correction_id)=MAX(correction_id)
+                AND COUNT(digest)=3 AND MIN(digest)=MAX(digest) AND MIN(digest) REGEXP '^[a-f0-9]{64}$'
+                AND MAX(target_patient)>0 AND MAX(target_patient)<>MAX(source_patient)
+                THEN MAX(issue_day) END issue_day
+            FROM (
+                SELECT 1 kind, CAST({$replacement} AS UNSIGNED) target_id, c.finance_id source_id,
+                    c.id correction_id, BINARY c.request_hash digest, DATE(c.issued_at) issue_day,
+                    c.patient_id source_patient, NULL target_patient,
+                    IF(src.id IS NOT NULL AND c.document_mode='operational'
+                        AND {$value('c.snapshot_json','invoice.id')}=c.finance_id
+                        AND {$value('c.snapshot_json','invoice.patient_id')}=c.patient_id
+                        AND {$value('c.snapshot_json','invoice.clinic_id')}=c.clinic_id
+                        AND {$replacement} REGEXP '^[1-9][0-9]*$',1,0) evidence_valid
+                FROM {$corrections} c LEFT JOIN {$finances} src ON src.clinic_id=c.clinic_id
+                    AND src.id=c.finance_id AND src.patient_id=c.patient_id AND src.transaction_type='invoice'
+                WHERE c.clinic_id={$clinic} AND {$replacement} IS NOT NULL
+                UNION ALL
+                SELECT 2, CAST({$issuedTarget} AS UNSIGNED), entity_id,
+                    CAST({$value('metadata','correction_id')} AS UNSIGNED), BINARY {$hash}, NULL, NULL, NULL,
+                    IF({$issuedTarget} REGEXP '^[1-9][0-9]*$' AND {$value('metadata','correction_id')} REGEXP '^[1-9][0-9]*$',1,0)
+                FROM {$audit} WHERE clinic_id={$clinic} AND entity_type='finance'
+                    AND action='invoice_correction_issued' AND {$issuedTarget} IS NOT NULL
+                UNION ALL
+                SELECT 3, entity_id, CAST({$createdSource} AS UNSIGNED), NULL, BINARY {$hash}, NULL, NULL,
+                    CAST({$value('metadata','finance_after.patient_id')} AS UNSIGNED),
+                    IF({$createdSource} REGEXP '^[1-9][0-9]*$' AND {$value('metadata','finance_after.id')}=entity_id
+                        AND {$value('metadata','finance_after.clinic_id')}=clinic_id
+                        AND {$value('metadata','finance_after.transaction_type')}='invoice',1,0)
+                FROM {$audit} WHERE clinic_id={$clinic} AND entity_type='finance'
+                    AND action='create' AND {$createdSource} IS NOT NULL
+            ) evidence GROUP BY target_id";
+    }
+
     /** Caller-supplied dates are validated and escaped; identifiers are fixed source constants. */
     private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = [], bool $aging = false, ?int $patient = null, bool $allBalances = false): string
     {
@@ -52,6 +101,15 @@ final class InvoiceCorrectionReadService
         $appCut = $cut === null ? '' : ' AND a.created_at <= ' . $cut;
         $returnCut = $cut === null ? '' : ' AND r.created_at <= ' . $cut;
         $transactionDate = $this->db->fieldExists('transaction_date', 'finances') ? 'f.transaction_date' : 'NULL';
+        $moveJoin = '';
+        $moveGap = '0';
+        if (($asOf !== null || $start !== null || $end !== null)
+            && ($hasCorrections ?? $this->db->tableExists('invoice_corrections'))
+            && $this->db->fieldExists('snapshot_json', 'invoice_corrections') && $this->db->tableExists('activity_logs')) {
+            $moveJoin = "LEFT JOIN ({$this->moveDates($clinic)}) moved ON moved.target_id=f.id";
+            $moveGap = '(moved.target_id IS NOT NULL AND (moved.issue_day IS NULL OR NOT (moved.patient_id <=> f.patient_id)))';
+            $transactionDate = "COALESCE(moved.issue_day,{$transactionDate})";
+        }
         $paidDate = $this->db->fieldExists('paid_date', 'finances') ? 'f.paid_date' : 'NULL';
         $docDate = 'COALESCE(' . $transactionDate . ', ' . $paidDate . ', DATE(f.created_at))';
         $where = "f.clinic_id={$clinic} AND f.transaction_type='invoice'";
@@ -114,9 +172,9 @@ final class InvoiceCorrectionReadService
         }
         $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,({$gross})+COALESCE(c.increases,0) gross,COALESCE(c.increases,0) increases,
             COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
-            {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,COALESCE(c.invalid,0) credit_invalid,
+            {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,(COALESCE(c.invalid,0) OR {$moveGap}) credit_invalid,
             COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0)+{$linkAmount} incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
-            FROM {$f} f {$linkJoin}
+            FROM {$f} f {$moveJoin} {$linkJoin}
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) cash,SUM(CASE WHEN type='adjustment' THEN amount ELSE 0 END) adjustments,SUM(amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment')) invalid FROM {$p} WHERE clinic_id={$clinic}{$financeSelection}{$paymentCut} GROUP BY finance_id) p ON p.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id) allp ON allp.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(IF(document_mode='operational_debit',0,amount_base)) credits,

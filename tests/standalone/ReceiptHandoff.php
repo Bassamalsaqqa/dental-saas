@@ -54,19 +54,20 @@ namespace {
 
     $db = new CodeIgniter\Database\BaseConnection();
     $read = new FinanceStatementReadService($db);
-    $row = ['id'=>'81', 'transaction_id'=>'INV-81', 'document_date'=>'2021-01-17', 'due'=>'9.08',
+    $row = ['seq'=>101, 'id'=>'81', 'transaction_id'=>'INV-81', 'document_date'=>'2021-01-17', 'due'=>'9.08',
         'eligible'=>1, 'eligible_count'=>101, 'eligible_total'=>'1000000000000.08', 'has_uncertain'=>1, 'has_incompatible'=>1];
     $db->batch = [$row];
     $page = $read->openInvoices(4, 5, 'ILS', PHP_INT_MAX);
     check(count($db->queries) === 1, 'one page query');
     foreach (['f.clinic_id=4', 'f.patient_id=5', 'finance_id IN (SELECT id FROM fixture_finances WHERE clinic_id=4 AND patient_id=5',
+        'COALESCE(moved.issue_day,f.transaction_date)', 'invoice_correction_issued', 'COUNT(DISTINCT kind)=3',
         'invoice_id IN (SELECT id FROM fixture_finances', 'payment_count<>all_payment_count', "COALESCE(payment_status,'')<>'cancelled'",
         'ORDER BY eligible DESC, document_date DESC, id DESC', 'SUM(IF(eligible,due,0)) OVER ()', 'ORDER BY seq LIMIT 100'] as $sql) {
         check(str_contains($db->queries[0], $sql), $sql);
     }
     check($page['page'] === 2 && $page['pages'] === 2 && $page['count'] === 101 && $page['total'] === '1000000000000.08'
         && $page['rows'] === [['id'=>81, 'number'=>'INV-81', 'date'=>'2021-01-17', 'due'=>'9.08']], 'exact totals and last page');
-    $db->batch = [['eligible'=>0, 'eligible_count'=>0, 'eligible_total'=>'0.00'] + $row];
+    $db->batch = [['seq'=>1, 'eligible'=>0, 'eligible_count'=>0, 'eligible_total'=>'0.00'] + $row];
     $review = $read->openInvoices(4, 5, 'ILS');
     check(!$review['rows'] && $review['uncertain'] && $review['incompatible'], 'no out-of-scope details on summary row');
     $db->batch = [];
