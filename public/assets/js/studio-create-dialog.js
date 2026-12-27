@@ -179,7 +179,11 @@
         confirmation.hidden = true;
         bookingButton.removeAttribute('aria-describedby');
     };
-    picker.addEventListener('change', clearConfirmation);
+    picker.addEventListener('change', () => {
+        clearConfirmation();
+        const notice = bookingButton.form.previousElementSibling;
+        if (picker.value && notice?.hasAttribute('data-intake-review-error')) notice.hidden = true;
+    });
     bookingButton.form.addEventListener('reset', clearConfirmation);
     const walkIn = bookingButton.form.querySelector('#bookingWalkIn');
     const savedNotice = () => walkIn?.checked && !walkIn.disabled ? confirmation.dataset.arrival : confirmation.dataset.booked;
@@ -283,12 +287,16 @@
      for(const[key,message]of Object.entries(errors)){
       if(typeof message!=='string')continue;
       const li=document.createElement('li');
+      let releaseError;
       const node=disabled.find(([input,locked])=>!locked&&(input.name===key||input.id===key))?.[0];
       if(node?.id){
        const link=document.createElement('a');
        link.href='#'+node.id;
        link.textContent=message;
-       if(window.StudioControls?.bindFieldError)fieldErrors.push(window.StudioControls.bindFieldError(link,node));
+       if(window.StudioControls?.bindFieldError) {
+           releaseError = window.StudioControls.bindFieldError(link,node);
+           fieldErrors.push(releaseError);
+       }
        else link.addEventListener('click',event=>{
         event.preventDefault();
         if(node.closest('#optionalSection'))form.querySelector('#optionalEnabled[aria-expanded="false"]')?.click();
@@ -296,7 +304,22 @@
        });
        li.append(link);
       }else li.textContent=message;
-      feedback.querySelector('ul').append(li);
+      const list = feedback.querySelector('ul');
+      list.append(li);
+      if (rejectedPatient && key === 'patient_id' && node) {
+        const resolved = () => {
+            if (!node.value || node.value === rejectedPatient) return;
+            node.removeEventListener('change', resolved);
+            li.remove();
+            if (!list.children.length) clearFeedback();
+            else if (releaseError) {
+                fieldErrors.splice(fieldErrors.indexOf(releaseError), 1);
+                releaseError();
+            }
+        };
+        node.addEventListener('change', resolved);
+        fieldErrors.push(() => node.removeEventListener('change', resolved));
+      }
      }
      feedback.hidden=false;feedback.focus();return;
     }

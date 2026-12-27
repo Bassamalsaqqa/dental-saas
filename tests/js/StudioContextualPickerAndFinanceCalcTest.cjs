@@ -115,6 +115,7 @@ class MockNode {
     return force;
   }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
   dispatchEvent(ev) {
     ev.target = ev.target || this;
     ev.currentTarget = this;
@@ -986,7 +987,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
   assert.equal(lostHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-07');
   assert.equal(lostHarness.reconcile.hidden, false);
 
-  for (const error of [{message:'Review'}, {errors:{patient_id:'Review'}}]) {
+  for (const error of [{message:'Review'}, {errors:{patient_id:'Review'}}, {errors:{patient_id:'Review',room_id:'Room'}}]) {
     const booking = buildBookingModalHarness({fetchImpl: async () => ({
       ok:false, status:422, headers:{get:()=>'application/json'},
       json: async () => ({success:false, code:'PATIENT_REVIEW', ...error}),
@@ -1002,6 +1003,11 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
     await new Promise(setImmediate);
     assert.deepEqual([selected.value, removed, ready, booking.dateInput.value, booking.reconcile.hidden],
       ['', true, false, '2026-12-08', true]);
+    assert.equal(booking.feedback.hidden, false);
+    selected.value = 'new-' + 'b'.repeat(32);
+    selected.fire('change');
+    assert.equal(booking.feedback.hidden, !error.errors?.room_id);
+    assert.deepEqual(booking.feedback.querySelector('ul').children.map(item=>item.textContent), error.errors?.room_id ? ['Room'] : []);
   }
 
   // (b) Invalid submitted date (e.g. 2026-02-31) does NOT overwrite valid default reconciliation date, and EXECUTION_ERROR triggers uncertain lock

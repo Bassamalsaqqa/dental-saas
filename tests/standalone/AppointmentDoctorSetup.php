@@ -483,7 +483,7 @@ namespace {
         $ajax = false;
         $stale = retryQuery($appointments->prepare([], $staged)->store());
         $reviewHtml = $appointments->prepare($stale)->create();
-        check(str_contains($reviewHtml, 'data-review-intake="'.$intakeHeader.'"') && str_contains($reviewHtml, lang('Studio.bookingReopenPatient'))
+        check(str_contains($reviewHtml, 'data-intake-review-error') && str_contains($reviewHtml, 'data-review-intake="'.$intakeHeader.'"') && str_contains($reviewHtml, lang('Studio.bookingReopenPatient'))
             && str_contains($reviewHtml, '"selectedTime":"10:45"') && !str_contains($reviewHtml, 'value="'.$intakeHeader.'"')
             && !str_contains($reviewHtml, '0500000000'), 'review has no selection, keeps slot, fetches answers only on reopen');
         $ajax = true;
