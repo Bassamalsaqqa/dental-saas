@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'startBefore' => 'Start before change',
+    'endBefore' => 'End before change',
+    'startAfter' => 'Start after change',
+    'endAfter' => 'End after change',
+    'dateUnset' => 'No date set',
     'doctorCorrection' => 'Treating doctor corrected',
     'sourceReceipt' => 'Source receipt',
     'receiptLink' => 'Link number',

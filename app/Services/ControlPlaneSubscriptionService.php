@@ -588,6 +588,8 @@ class ControlPlaneSubscriptionService
                 'metadata' => [
                     'clinic_id' => $clinicId,
                     'subscription_id' => (int) $lockedSub['id'],
+                    'previous_start_at' => $lockedSub['start_at'],
+                    'previous_end_at' => $lockedSub['end_at'],
                     'start_at' => $finalStartAt,
                     'end_at' => $finalEndAt,
                 ],

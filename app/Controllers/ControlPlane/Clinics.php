@@ -383,7 +383,7 @@ class Clinics extends BaseController
             'clinic' => $clinic,
             'can_impersonate' => self::canImpersonate($clinic, $subscription),
             'admin_info' => $adminInfo,
-            'platformOutcome' => $statusOutcome ?? $this->clinicSectionOutcome($id, $waOrigin)
+            'platformOutcome' => $statusOutcome ?? $this->clinicSectionOutcome($id, $waOrigin, $subscription)
                 ?? PlatformAccountResult::take("controlplane/clinics/$id", $this->request->getGet('result'), (int) ($adminUser['id'] ?? 0)),
             'adminPasswordReview' => $adminUser
                 ? (new PlatformAccountActions($this->ionAuth, $this->auditService))->administrator($id, $adminInfo) : '',
@@ -520,6 +520,15 @@ class Clinics extends BaseController
             ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
+        if ($zone === 'UTC' && $result['code'] === 'invalid_dates') {
+            $result['dateDraft'] = [
+                'start_at'=>str_replace(' ', 'T', $startAt ?? ''),
+                'end_at'=>str_replace(' ', 'T', $endAt ?? ''),
+                'review'=>PlatformFormResult::fields($this->request, [
+                    'expected_subscription_id', 'expected_start_at', 'expected_end_at', 'expected_updated_at',
+                ]),
+            ];
+        }
         return $this->subscriptionResult($id, 'dates', $result);
     }
 
@@ -530,12 +539,13 @@ class Clinics extends BaseController
         $code = $result['code'];
         $label = $operation === 'start' && in_array($code, ['missing_concurrency_token', 'stale_state'], true)
             ? 'SubscriptionReview.retry' : 'UI.subscriptionCode_' . $code;
-        $token = PlatformFormResult::issue(session(), "$path#clinic-subscription", compact('success', 'label', 'operation'));
+        $dateDraft = $result['dateDraft'] ?? null;
+        $token = PlatformFormResult::issue(session(), "$path#clinic-subscription", compact('success', 'label', 'operation', 'dateDraft'));
         return redirect()->to(base_url("$path?section=subscription&result=$token") . '#clinic-subscription');
     }
 
     /** Keep feedback next to the reviewed form, including after a language switch. */
-    private function clinicSectionOutcome(int $id, array $origin): ?array
+    private function clinicSectionOutcome(int $id, array $origin, ?array $subscription): ?array
     {
         $section = $this->request->getGet('section');
         $token = $this->request->getGet('result');
@@ -543,7 +553,20 @@ class Clinics extends BaseController
 
         $path = $section === 'whatsapp' ? WhatsAppNavigation::clinic($id, $origin) : "controlplane/clinics/$id#clinic-subscription";
         try {
-            $result = PlatformFormResult::take(session(), $path, $token);
+            $result = PlatformFormResult::take(session(), $path, $token, true, static function (array $result) use ($subscription): array {
+                // Never pair an earlier draft with replacement or concurrently edited dates.
+                $draft = $result['dateDraft'] ?? null;
+                if ($draft !== null && $draft['review'] !== [
+                    'expected_subscription_id'=>(string)($subscription['id'] ?? ''),
+                    'expected_start_at'=>$subscription['start_at'] ?? '__NULL__',
+                    'expected_end_at'=>$subscription['end_at'] ?? '__NULL__',
+                    'expected_updated_at'=>$subscription['updated_at'] ?? '__NULL__',
+                ]) {
+                    $result['dateDraft'] = null;
+                    $result['label'] = 'UI.subscriptionCode_stale_state';
+                }
+                return $result;
+            });
         } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
             $result = ['success'=>false, 'label'=>'Studio.commandUnknown'];
         }
@@ -551,6 +574,7 @@ class Clinics extends BaseController
         return [
             'success'=>null, 'token'=>$result['languageRetry'] ?? null,
             'section'=>$section, 'saved'=>$result['success'], 'message'=>lang($result['label']),
+            'dateDraft'=>$result['dateDraft'] ?? null,
             'retryOperation'=>$result['success'] ? null : ($result['operation'] ?? null),
         ];
     }

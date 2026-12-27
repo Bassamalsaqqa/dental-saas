@@ -285,6 +285,20 @@ namespace {
         check(!str_contains(json_encode($data), $secret), 'platform details privacy');
     }
 
+    $dates = App\Libraries\ActivityPresentation::present([
+        'id'=>17, 'actor_user_id'=>7, 'first_name'=>'Admin', 'event_type'=>'subscription_dates_update',
+        'method'=>'POST', 'ip'=>'192.0.2.1', 'metadata_json'=>json_encode([
+            'subscription_id'=>9, 'previous_start_at'=>null, 'previous_end_at'=>'2029-02-01 01:02:03',
+            'start_at'=>'2029-01-01 11:22:33', 'end_at'=>'2030-01-01 00:00:00', 'private'=>'excluded',
+        ]),
+    ], true);
+    check($dates['user_name']==='Admin' && $dates['ip_address']==='192.0.2.1' && $dates['metadata']===null
+        && !str_contains(json_encode($dates), 'excluded'), 'Date audit privacy and actor');
+    foreach (['startBefore'=>lang('ActivityLog.dateUnset'), 'endBefore'=>'2029-02-01 01:02:03 UTC',
+        'startAfter'=>'2029-01-01 11:22:33 UTC', 'endAfter'=>'2030-01-01 00:00:00 UTC'] as $label=>$value) {
+        check(($dates['details'][lang('ActivityLog.'.$label)] ?? null) === $value, 'Subscription audit '.$label);
+    }
+
     function csvRows(Exchange $response): array
     {
         check($response->headers['Content-Type'] === 'text/csv; charset=UTF-8', 'type');

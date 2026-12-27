@@ -294,6 +294,18 @@ final class ActivityPresentation
                 if (is_int($meta[$key] ?? null)) $details[lang('ActivityLog.'.$key)] = (string)$meta[$key];
             }
         }
+        if ($event === 'subscription_dates_update') {
+            foreach (['previous_start_at'=>'startBefore', 'previous_end_at'=>'endBefore',
+                'start_at'=>'startAfter', 'end_at'=>'endAfter'] as $key=>$label) {
+                if (!array_key_exists($key, $meta)) continue;
+                $stamp = $meta[$key];
+                if ($stamp === null) {
+                    $details[lang('ActivityLog.'.$label)] = lang('ActivityLog.dateUnset');
+                } elseif (is_string($stamp) && preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', $stamp)) {
+                    $details[lang('ActivityLog.'.$label)] = $stamp.' UTC';
+                }
+            }
+        }
         if ($event === 'subscription_extend') {
             foreach (['previous_end_at'=>'before','new_end_at'=>'after'] as $key=>$label) {
                 $stamp = $meta[$key] ?? null;

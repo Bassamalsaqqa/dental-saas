@@ -168,7 +168,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                 <div class="form-field">
                     <label for="clinic-<?= $field ?>"><?= $cl($label) ?> · UTC</label>
                     <input id="clinic-<?= $field ?>" type="datetime-local" step="1" name="<?= $field ?>" dir="ltr"
-                           value="<?= esc($dates[$field] === '--' ? '' : $dates[$field], 'attr') ?>" aria-describedby="subscription-time-help">
+                           value="<?= esc($platformOutcome['dateDraft'][$field] ?? ($dates[$field] === '--' ? '' : $dates[$field]), 'attr') ?>" aria-describedby="subscription-time-help">
                 </div>
             <?php endforeach ?>
             <?php $clinicEnd($cl('ChangeDates')); ?>
