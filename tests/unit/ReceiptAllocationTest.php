@@ -142,10 +142,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return $controller;
     }
 
-    private function createPatient(string $suffix, string $phone = '0599000111'): int
+    private function createPatient(string $suffix, string $phone = '0599000111', ?int $clinic = null): int
     {
         $this->db->table('patients')->insert([
-            'clinic_id'=>$this->clinic,
+            'clinic_id'=>$clinic ?? $this->clinic,
             'patient_id'=>$this->prefix.$suffix,
             'first_name'=>'Synthetic',
             'last_name'=>ucfirst($suffix),
@@ -413,6 +413,35 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return [$post, $pay, $requests];
     }
 
+    public function testLinkedCorrectionRejectsForeignPatientOtherCollectorAndRevokedCreation(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(500);
+        [$post,$pay] = $this->linkedPaymentRequests($invoice);
+        $payment = $pay('100.00');
+        $path = "/$payment/correct";
+        $foreign = $this->createPatient('foreign', '0599876101', $this->otherClinic);
+        $move = ['stage'=>'review','operation'=>'transfer','notes'=>'Wrong patient'];
+        foreach ([$foreign, $this->patient] as $denied) {
+            $result = $post($path, $move + ['destination_patient'=>(string)$denied]);
+            self::assertFalse($result['success']);
+            self::assertArrayNotHasKey('preview',$result);
+        }
+        $scope = ['clinic_id'=>$this->clinic,'finance_id'=>$invoice,'id'=>$payment];
+        $terms = $move + ['destination_patient'=>(string)$this->createPatient('eligible')];
+        $this->db->table('finance_payments')->where($scope)->update(['created_by'=>$this->providers[0]]);
+        self::assertFalse($post($path, $terms)['success']);
+        $this->db->table('finance_payments')->where($scope)->update(['created_by'=>$this->actor]);
+        $review = $post($path, $terms);
+        self::assertTrue($review['success'], json_encode($review));
+        $permission = $this->db->table('permissions')->where(['module'=>'finance','action'=>'create'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$permission])->delete();
+        $denial = $post($path, ['stage'=>'confirm'] + $terms + $review['wire']);
+        self::assertSame('RECEIPT_UNAUTHORIZED',$denial['error']);
+        self::assertSame(1,$this->db->table('finance_payments')->where('clinic_id',$this->clinic)->countAllResults());
+        self::assertSame(1,$this->db->table('finances')->where('clinic_id',$this->clinic)->countAllResults());
+    }
+
     public function testLinkedCorrectionKeepsCashOnCollectionDatesAcrossMonths(): void
     {
         $this->ensureLinkSchema();
@@ -573,6 +602,15 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame('SETTLEMENT_STALE', $post($move, $save)['error']);
         self::assertSame($rows, $read());
         $save = ['stage'=>'confirm'] + $transfer + $post($move, ['stage'=>'review'] + $transfer)['wire'];
+        $this->withFailureTrigger('fail_advance_audit', 'activity_logs', "NEW.action='create' AND NEW.clinic_id={$this->clinic}",
+            function () use ($post, $move, $save): void {
+                self::assertFalse($post($move, $save)['success']);
+                self::assertSame(0, $this->db->transDepth);
+                $this->db->resetTransStatus();
+            });
+        self::assertSame($rows, $read());
+        self::assertSame('299.99', $due());
+        self::assertSame(0, $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'patient_id'=>$target])->countAllResults());
         $result = $post($move, $save);
         self::assertTrue($result['success'], json_encode($result));
         self::assertTrue($post($move, $save)['request_replayed']);
