@@ -51,6 +51,9 @@ final class EverydayAccountTest extends CIUnitTestCase
         [$visible, $history] = $rows([$original, $void]);
         self::assertSame(['finance-1'], array_column($visible, 'row_id'));
         self::assertSame(['settlement-2'], array_column($history, 'row_id'));
+        self::assertSame(lang('Finance.receiptVoided'), $history[0]['status_label']);
+        [, $pair] = $rows([$original, $void, ['id'=>4] + $original, ['id'=>5, 'related_payment_id'=>4] + $void]);
+        self::assertEqualsCanonicalizing([2,4], array_column($pair, 'payment_id'));
         foreach ([
             [$original, ['amount'=>'100.001'] + $void],
             [$original, ['amount'=>'75.00'] + $void, ['id'=>4, 'type'=>'refund', 'amount'=>'25.00'] + $void],
@@ -60,6 +63,19 @@ final class EverydayAccountTest extends CIUnitTestCase
             [$visible, $history] = $rows($entries);
             self::assertCount(count($entries) + 1, $visible);
             self::assertSame([], $history);
+        }
+    }
+
+    public function testDirectVoidRequiresAnExactMatchingChild(): void
+    {
+        $actions = new \App\Services\PatientLedgerActions(false, false, false, false);
+        $receipt = ['id'=>7, 'transaction_type'=>'payment', 'booked_currency'=>'ILS', 'total_amount'=>'50.00',
+            'standalone_receipt'=>['currency'=>'ILS','void_base'=>'50.00','net_base'=>'0.00']];
+        foreach (['50.00'=>1, '49.99'=>0, '50.000000000000001'=>0, '5e1'=>0] as $amount=>$count) {
+            [$visible, $history] = $actions->rows([$receipt], [['id'=>8, 'finance_id'=>7, 'type'=>'void',
+                'amount'=>$amount, 'booked_unit'=>'ILS']], [], [], [], [], []);
+            self::assertCount($count, $history);
+            if (!$count) self::assertSame('unknown', $visible[0]['receipt_status']['key']);
         }
     }
 

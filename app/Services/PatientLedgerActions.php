@@ -76,6 +76,10 @@ final class PatientLedgerActions
             $projection = $direct ? StandaloneReceiptProjection::status($document, $document['booked_currency'] ?? null) : null;
             $entries = $byDocument[$id] ?? [];
             $voided = isset($hasVoid[$id]) ? self::cancelledReceipts($document, $invoice, $entries, $projection) : [];
+            if (($projection['key'] ?? '') === 'void' && !isset($voided[0])) {
+                $projection = ['effective'=>true, 'unknown'=>true, 'key'=>'unknown',
+                    'label_key'=>'Finance.historicalBalanceUnavailable'];
+            }
             $base = [
                 'finance_id'=>$id, 'reference'=>$document['transaction_id'] ?? '#'.$id,
                 'clinical_sources'=>$sources[$id] ?? [], 'provider_payouts'=>$payouts[$id] ?? [],
@@ -161,9 +165,9 @@ final class PatientLedgerActions
         }
 
         $receipt = $row['standalone_receipt'] ?? [];
-        $void = ($receipt['refund_base'] ?? '0.00') === '0.00' && ($free > 0 || ($free === 0 && isset($receipt['allocated_base']) && $receipt['allocated_base'] !== '0.00'));
-        $replace = $void && $this->actor && ReceiptReplacement::permitted($row, $this->actor, $this->today, $this->manager);
         $allocated = isset($receipt['allocated_base']) && $receipt['allocated_base'] !== '0.00';
+        $void = ($receipt['refund_base'] ?? '0.00') === '0.00' && ($free > 0 || ($free === 0 && $allocated));
+        $replace = $void && $this->actor && ReceiptReplacement::permitted($row, $this->actor, $this->today, $this->manager);
         return [
             'can_correct' => true,
             'operations' => array_keys(array_filter([
