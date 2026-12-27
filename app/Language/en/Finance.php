@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'linkedEarningsReview' => 'Recorded doctor payments stay unchanged. Ask a manager to review any difference in provider payouts. Nothing is deducted automatically.',
+    'linkedPrivateReview' => 'If a doctor earns a share of collections, ask a manager to check it after saving.',
+    'destinationCredit' => 'Credit added to the other patient’s account',
+    'invoiceCreditBefore' => 'Invoice credit before correction',
     'correct_paymentRecordedNotice' => 'Payment corrected. The original remains in history. No money changed hands.',
     'reviewLinkedPayment' => 'Check the patient and both amounts. Saving replaces the original entry without collecting or returning money.',
     'reviewLinkedTransfer' => 'The source invoice loses this payment. The other patient receives it as unapplied credit.',

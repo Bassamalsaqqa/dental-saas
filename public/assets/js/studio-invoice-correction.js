@@ -8,6 +8,7 @@
     const preview = find('[data-preview]');
     const review = find('[data-review]');
     const confirm = find('[data-confirm]');
+    const confirmEdit = confirm.textContent;
     const back = find('[data-back]');
     const status = find('[role="status"].rl-live-feedback');
     const history = find('a');
@@ -39,6 +40,7 @@
             const group = find('[data-' + type + ']');
             group.disabled = group.hidden = type !== kind;
         }
+        confirm.textContent = kind === 'transfer' ? confirm.dataset.transferLabel : confirmEdit;
         form.elements.new_amount.value = amount;
         form.elements.new_date.value = date;
         form.elements.new_method.value = key;
@@ -68,6 +70,18 @@
         for (const key of ['due_before','due_after','credit_before','credit_after']) line(key, money(p[key]));
         line('advance', p.new.kind === 'transfer' ? money(p.new.amount) : '');
         line('reason', p.reason);
+        const shares = find('[data-shares]');
+        shares.replaceChildren();
+        find('[data-earnings]').hidden = !p.earnings?.length;
+        find('[data-private-earnings]').hidden = Array.isArray(p.earnings);
+        for (const change of p.earnings || []) {
+            const item = document.createElement('p');
+            const figure = value => isolate(value + ' ' + change.currency);
+            item.textContent = [change.name && isolate(change.name), shares.dataset.before + ' ' + figure(change.earned),
+                shares.dataset.after + ' ' + figure(change.revised_share), shares.dataset.paid + ' ' + figure(change.paid),
+                change.warning].filter(Boolean).join(' · ');
+            shares.append(item);
+        }
         inputs.hidden = review.hidden = status.hidden = true;
         confirm.hidden = preview.hidden = false;
         preview.focus();
@@ -76,6 +90,14 @@
     async function submit(save) {
         if (busy || !trigger || save !== !!reviewed) return;
         const data = reviewed || new FormData(form);
+        if (!save) {
+            if (data.has('new_amount') && window.StudioDigits) {
+                data.set('new_amount', window.StudioDigits(data.get('new_amount')).replace(/٫/g, '.').trim());
+            }
+            const detail = data.get('detail')?.trim();
+            if (detail && data.get('notes')?.trim()) data.set('notes', data.get('notes').trim() + ' — ' + detail);
+            data.delete('detail');
+        }
         data.set('operation', trigger.dataset.kind);
         data.set('stage', save ? 'confirm' : 'review');
         busy = inputs.disabled = review.disabled = confirm.disabled = back.disabled = true;
@@ -97,8 +119,8 @@
                 const target = new URL(location.href);
                 target.searchParams.set('correct_receipt', trigger.dataset.correctPayment);
                 target.hash = 'settlement-result';
-                location.replace(target);
-                if (target.pathname + target.search === location.pathname + location.search) location.reload();
+                if (target.search === location.search) location.reload();
+                else location.replace(target);
                 return;
             }
             present(result.preview);
@@ -109,6 +131,7 @@
             status.hidden = false;
             status.dataset.error = 'true';
             status.textContent = save ? panel.dataset.uncertain : panel.dataset.failed;
+            if (save) confirm.textContent = panel.dataset.retry;
             history.hidden = !save;
         } finally {
             busy = review.disabled = confirm.disabled = false;

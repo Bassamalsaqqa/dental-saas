@@ -133,6 +133,22 @@ final class ReceiptAllocationContractTest extends TestCase
         $class::balances($position, 20000, 37001);
     }
 
+    public function testLinkedCorrectionBindsPaidCommissionButMasksItForRestrictedStaff(): void
+    {
+        $class = \App\Services\InvoicePaymentCorrection::class;
+        $position = \App\Services\InvoiceCorrectionPosition::calculate(100000, 0, 100000, 0);
+        $payout = ['earning_basis'=>'collected','status'=>'paid','split_value'=>'30.00','provider_name_snapshot'=>'Test',
+            'provider_paid_amount'=>'300.00','provider_share_amount'=>'300.00','currency'=>'ILS'];
+        $review = $class::balances($position, 100000, 80000, [$payout]);
+        self::assertSame('240.00', $review['earnings'][0]['revised_share']);
+        self::assertSame('60.00', $review['earnings'][0]['overpayment']);
+        $visible = $class::visibleReview($review + ['show_earnings'=>false]);
+        self::assertArrayNotHasKey('earnings',$visible);
+        self::assertSame('200.00',$visible['due_after']);
+        self::assertNotSame($class::proof($review,'key','revision'), $class::proof($visible,'key','revision'));
+        self::assertSame([], $class::balances($position,100000,80000,[['earning_basis'=>'completed']+$payout])['earnings']);
+    }
+
     public function testLinkedPaymentRequiresFullUnadjustedBaseCurrencyEvidence(): void
     {
         $row = ['amount'=>'200.00','amount_original'=>'200.00','type'=>'payment','payment_method'=>'cash',

@@ -10,7 +10,7 @@ final class InvoicePaymentCorrection
 {
     public static function eligible(array $payment, mixed $reversible, string $unit): bool
     {
-        return ($payment['type'] ?? '') === 'payment' && empty($payment['related_payment_id'])
+        return isset($payment['amount'], $payment['amount_original']) && ($payment['type'] ?? '') === 'payment' && empty($payment['related_payment_id'])
             && in_array($payment['payment_method'] ?? '', ['cash','card','bank_transfer'], true)
             && ClinicSchedulingSettings::validDate($payment['payment_date'] ?? null)
             && ($payment['currency'] ?? '') === $unit && $unit !== 'UNKNOWN'
@@ -20,7 +20,7 @@ final class InvoicePaymentCorrection
             && Money::cents($payment['amount']) === Money::cents($reversible);
     }
 
-    public static function balances(array $position, int $original, int $applied): array
+    public static function balances(array $position, int $original, int $applied, array $payouts = []): array
     {
         $after = InvoiceCorrectionPosition::calculate(
             $position['gross_cents'], $position['credits_cents'], $position['cash_net_cents'] - $original + $applied,
@@ -29,12 +29,22 @@ final class InvoicePaymentCorrection
         if ($after['patient_credit_cents'] > $position['patient_credit_cents'] || $after['noncash_surplus_cents'] > 0) {
             throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT');
         }
-        return ['due_before'=>$position['outstanding'], 'due_after'=>$after['outstanding'],
+        $impact = [];
+        foreach ($payouts as $row) {
+            $change = ProviderEarnings::projection($row, $after);
+            if (!$change || Money::cents($row['provider_share_amount']) === Money::cents($change['revised_share'])) continue;
+            $impact[] = $change + [
+                'name'=>$row['provider_name_snapshot'] ?? '', 'currency'=>$row['currency'],
+                'earned'=>Money::decimal(Money::nonNegative($row['provider_share_amount'])),
+                'paid'=>Money::decimal(Money::nonNegative($row['provider_paid_amount'])),
+            ];
+        }
+        return ['earnings'=>$impact, 'due_before'=>$position['outstanding'], 'due_after'=>$after['outstanding'],
             'credit_before'=>$position['patient_credit'], 'credit_after'=>$after['patient_credit']];
     }
 
     public static function review(BaseConnection $db, array $invoice, array $payment, array $void, string $unit,
-        array $input, int $actor, string $today): array
+        array $input, int $actor, string $today, array $payouts): array
     {
         $clinic = (int) $invoice['clinic_id'];
         $patient = (int) $invoice['patient_id'];
@@ -61,13 +71,33 @@ final class InvoicePaymentCorrection
         FinancePeriod::requireOpen($db, $clinic, $today, $payment['payment_date'], $new['date']);
         $position = (new InvoiceCorrectionService($db))->position($clinic, (int) $invoice['id'], true);
         $applied = $destination === $patient ? Money::cents($new['amount']) : 0;
-        $preview = self::balances($position, Money::cents($payment['amount']), $applied) + [
+        $access = new PermissionService($db);
+        $visible = $access->maySeeTeamEarnings($actor) && $access->maySeeTeamEarnings($actor, 'edit');
+        $preview = self::balances($position, Money::cents($payment['amount']), $applied,
+            $payouts && (new ProviderEarnings($db))->enabled() ? $payouts : []) + [
+            'show_earnings'=>$visible,
             'source'=>[$person['patient_id'], $person['first_name'], $person['last_name']],
             'invoice'=>$invoice['transaction_id'], 'receipt'=>(int) $payment['id'], 'unit'=>$unit, 'today'=>$today,
             'amount'=>Money::decimal(Money::cents($payment['amount'])), 'date'=>$payment['payment_date'],
             'method'=>$payment['payment_method'], 'new'=>$new, 'reason'=>$void['notes'],
         ];
         return [$source, $preview];
+    }
+
+    /** Only expose authorized figures after binding the complete projection to the confirmation. */
+    public static function visibleReview(array $preview): array
+    {
+        if (!$preview['show_earnings']) {
+            unset($preview['earnings']);
+        } else {
+            foreach ($preview['earnings'] as &$change) {
+                if (Money::cents($change['overpayment']) > 0) {
+                    $change['warning'] = ProviderDifference::label($change['overpayment'], $change['currency']);
+                }
+            }
+        }
+        unset($preview['show_earnings']);
+        return $preview;
     }
 
     public static function replacement(BaseConnection $db, int $clinic, int $invoice, int $payment): ?array

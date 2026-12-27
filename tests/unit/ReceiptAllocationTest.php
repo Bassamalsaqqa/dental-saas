@@ -394,24 +394,127 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertTrue(\App\Services\ExaminationError::blocked($this->db,$this->clinic,$id,false));
     }
 
-    public function testLinkedCorrectionReviewsReplaysRollsBackAndTransfersOnlyTheSelectedPayment(): void
+    private function linkedPaymentRequests(int $invoice): array
     {
-        $this->ensureLinkSchema();
-        $invoice = $this->record(500);
         $requests = new \App\Services\FinanceSettlementRequestService($this->db);
         $headers = ['X-Requested-With'=>'XMLHttpRequest','Accept'=>'application/json'];
         $post = fn(string $path, array $fields) => json_decode(
             $this->postFinance("finance/$invoice/payments".$path, $fields, $headers)->getJSON(), true, 512, JSON_THROW_ON_ERROR);
-        $pay = function (string $amount) use ($requests, $invoice, $post): int {
+        $pay = function (string $amount, ?string $date = null) use ($requests, $invoice, $post): int {
             $context = $requests->issue($this->clinic, $this->actor, 'payment', [$invoice]);
             $result = $post('', [
                 'amount'=>$amount, 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash',
-                'liquidity_account'=>'safe_cash', 'payment_date'=>$this->day(),
+                'liquidity_account'=>'safe_cash', 'payment_date'=>$date ?? $this->day(),
                 'request_key'=>$context['request_key'], 'settlement_revision'=>$context['settlement_revision'],
             ]);
             self::assertTrue($result['success'], json_encode($result));
             return (int) $result['settlement_result']['receipts']['finance'][0]['id'];
         };
+        return [$post, $pay, $requests];
+    }
+
+    public function testLinkedCorrectionKeepsCashOnCollectionDatesAcrossMonths(): void
+    {
+        $this->ensureLinkSchema();
+        $today = $this->day();
+        $past = (new \DateTimeImmutable($today))->modify('last day of previous month')->format('Y-m-d');
+        $invoice = $this->record(500, false, null, ['transaction_date'=>$past]);
+        [$post,$pay] = $this->linkedPaymentRequests($invoice);
+        $first = $pay('100.00', $past);
+        $second = $pay('150.00', $past);
+        $cash = new \App\Services\FinanceCashReadService($this->db);
+        $months = fn() => $cash->monthlyReceipts($this->clinic,$past,$today);
+        $previous = substr($past,0,7);
+        $current = substr($today,0,7);
+        $initial = $cash->closingBalances($this->clinic,$past);
+        self::assertSame(250.0, $initial['safe_cash']);
+        $move = ['operation'=>'transfer','destination_patient'=>(string)$this->createPatient('other'),'notes'=>'Wrong person'];
+        $path = "/$first/correct";
+        self::assertFalse($post($path, ['stage'=>'review'] + $move)['success']);
+        $this->grantReceiptExtension();
+        $review = $post($path, ['stage'=>'review'] + $move);
+        self::assertTrue($review['success'], json_encode($review));
+        $saved = $post($path, ['stage'=>'confirm'] + $review['wire'] + $move);
+        self::assertTrue($saved['success'], json_encode($saved));
+        self::assertSame($past,$saved['settlement_result']['receipts']['finance'][0]['payment_date']);
+        self::assertSame($today,$saved['settlement_result']['outcome']['correction_date']);
+        self::assertSame([$previous=>250.0], $months());
+        self::assertSame($initial, $cash->closingBalances($this->clinic,$past));
+        self::assertSame($initial, $cash->closingBalances($this->clinic,$today));
+        $path = "/$second/correct";
+        $edit = ['operation'=>'replace','new_date'=>$today,'new_amount'=>'120.01','new_method'=>'card','notes'=>'Wrong month'];
+        $review = $post($path, ['stage'=>'review'] + $edit);
+        self::assertTrue($review['success'], json_encode($review));
+        $confirm = ['stage'=>'confirm'] + $review['wire'] + $edit;
+        if ($this->db->tableExists('finance_periods')) {
+            $this->db->table('finance_periods')->insert(['clinic_id'=>$this->clinic, 'through_day'=>$past]);
+            $period = $this->db->insertID();
+            try {
+                self::assertFalse($post($path,$confirm)['success']);
+                self::assertSame([$previous=>250.0], $months());
+            } finally {
+                $this->db->table('finance_periods')->where(['clinic_id'=>$this->clinic,'id'=>$period])->delete();
+            }
+        }
+        self::assertTrue($post($path, $confirm)['success']);
+        self::assertSame([$previous=>100.0,$current=>120.01], $months());
+        self::assertSame(100.0, $cash->closingBalances($this->clinic,$past)['safe_cash']);
+        $closing = $cash->closingBalances($this->clinic,$today);
+        self::assertSame(100.0, $closing['safe_cash']);
+        self::assertSame(120.01, $closing['bank']);
+    }
+
+    public function testLinkedCorrectionReviewsPaidCommissionWithoutChangingItsPayment(): void
+    {
+        $this->ensureLinkSchema();
+        $db = $this->db;
+        $difference = new \App\Services\ProviderDifference($db);
+        if (!$difference->available()) self::markTestSkipped('Requires commission difference history.');
+        $invoice = $this->record(1000);
+        [$post,$pay] = $this->linkedPaymentRequests($invoice);
+        $payment = $pay('1000.00');
+        $path = "/$payment/correct";
+        $terms = ['operation'=>'replace','new_date'=>$this->day(),'new_amount'=>'800.00','new_method'=>'cash','notes'=>'Wrong amount'];
+        $review = fn() => $post($path,['stage'=>'review'] + $terms);
+        $confirm = fn($proof) => $post($path,['stage'=>'confirm'] + $terms + $proof['wire']);
+        $db->table('provider_payouts')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$invoice,
+            'patient_id'=>$this->patient,'provider_user_id'=>$this->providers[0],'provider_type'=>'user',
+            'split_mode'=>'percent','split_value'=>30,'gross_amount'=>1000,'provider_share_amount'=>300,
+            'clinic_share_amount'=>700,'provider_paid_amount'=>0,'provider_balance_due'=>300,'status'=>'unpaid',
+            'earning_basis'=>'collected','currency'=>'ILS','created_at'=>date('Y-m-d H:i:s')]);
+        $id = (int)$db->insertID();
+        $before = $review();
+        self::assertTrue($before['success'], json_encode($before));
+        $scope = ['clinic_id'=>$this->clinic,'id'=>$id];
+        $db->table('provider_payouts')->where($scope)->update(['provider_paid_amount'=>300,'provider_balance_due'=>0,'status'=>'paid']);
+        $history = ['clinic_id'=>$this->clinic,'provider_payout_id'=>$id];
+        $db->table('provider_payout_payments')->insert($history + ['amount'=>300,'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash','paid_date'=>$this->day(),'created_by'=>$this->actor,'created_at'=>date('Y-m-d H:i:s')]);
+        $paid = fn() => $db->table('provider_payout_payments')->where($history)->get()->getResultArray();
+        $original = $paid();
+        self::assertSame('SETTLEMENT_STALE', $confirm($before)['error']);
+        $ready = $review();
+        $impact = $ready['preview']['earnings'][0];
+        self::assertSame('300.00',$impact['earned']);
+        self::assertSame('300.00',$impact['paid']);
+        self::assertSame('240.00',$impact['revised_share']);
+        self::assertSame('60.00',$impact['overpayment']);
+        self::assertSame($difference::label('60.00','ILS'),$impact['warning']);
+        self::assertTrue($confirm($ready)['success']);
+        self::assertSame($original, $paid());
+        $row = $db->table('provider_payouts')->where($scope)->get()->getRowArray();
+        self::assertSame('240.00',$row['provider_share_amount']);
+        self::assertSame('300.00',$row['provider_paid_amount']);
+        self::assertSame(0,(int)$row['offset_pending']);
+        self::assertSame(0.0,(float)$row['absorbed_amount']);
+        self::assertSame([], $difference->reviews($this->clinic,$this->actor));
+    }
+
+    public function testLinkedCorrectionReviewsReplaysRollsBackAndTransfersOnlyTheSelectedPayment(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(500);
+        [$post,$pay,$requests] = $this->linkedPaymentRequests($invoice);
         $read = fn() => $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$invoice])
             ->orderBy('id')->get()->getResultArray();
         $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding'];

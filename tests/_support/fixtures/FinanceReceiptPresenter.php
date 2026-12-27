@@ -5,7 +5,7 @@ define('APPPATH', dirname(__DIR__, 3) . '/app/');
 $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
 $expense = ($argv[2] ?? '') === 'expense';
 $canEdit = ($argv[2] ?? '') !== 'viewer';
-foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff', 'ReceiptLink', 'PatientHistory'] as $group) {
+foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff', 'ReceiptLink', 'PatientHistory', 'InvoiceCorrections'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
 }
 foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
@@ -21,6 +21,12 @@ function lang($key, $params = []) {
 }
 function view($name, $data = []) {
     if ($name === 'layouts/clinical_print') return json_encode($data, JSON_UNESCAPED_UNICODE);
+    if (in_array($name, ['finance/partials/replacement_terms','finance/partials/destination_patient'], true)) {
+        extract($data);
+        ob_start();
+        include APPPATH.'Views/'.$name.'.php';
+        return ob_get_clean();
+    }
     if ($name !== 'finance/partials/credit_offer') return '';
     $offer = $data['offer'];
     ob_start();
@@ -231,6 +237,16 @@ class ReceiptView
         }
         foreach ($payments as $index => $payment) {
             $payments[$index] += ['booked_unit' => 'ILS', 'payment_date' => '2026-02-15'];
+        }
+        if ($mode === 'correctable') {
+            $patient = ['id'=>42,'first_name'=>'نور','last_name'=>'Test & Co','patient_id'=>'F-42'];
+            $selected_receipt_id = 31;
+            $clinic_today = '2026-02-15';
+            $can_backdate_correction = false;
+            $payments[0]['liquidity_account'] = 'bank';
+            $payments[0]['amount'] = '10.00';
+            $correctable = [31=>$payments[0]];
+            $reversible = [31=>['amount'=>'10.00']];
         }
         if (in_array($mode, ['converted', 'same-unit', 'legacy', 'unknown-unit', 'expense'], true)) {
             $patient = ['id'=>42, 'first_name'=>'نور', 'last_name'=>'Test & Co', 'patient_id'=>'F-42'];

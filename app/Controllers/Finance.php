@@ -4173,20 +4173,22 @@ class Finance extends BaseController
                 \App\Services\FinancePeriod::requireOpen($this->db, (int)$clinicId, $source['payment_date'] ?? null);
                 if ($correct) {
                     [$original, $preview] = InvoicePaymentCorrection::review($this->db, $finance, $source, $entry,
-                        $bookedCurrency, $input, $actor, $entry['payment_date']);
+                        $bookedCurrency, $input, $actor, $entry['payment_date'], $requestClaim['snapshot']['state'][0]['payouts']);
                     $wire = array_intersect_key($review ? $requestClaim : $input, array_flip(['request_key','settlement_revision']));
                     $proof = InvoicePaymentCorrection::proof($preview, $wire['request_key'], $wire['settlement_revision']);
                     if ($review) {
                         if (!$this->db->transStatus() || !$this->db->transRollback()) throw new \RuntimeException('Review failed.');
                         $transactionStarted = false;
                         return $this->response->setHeader('Cache-Control','no-store, private')->setJSON([
-                            'success'=>true, 'preview'=>$preview, 'wire'=>$wire + ['proof'=>$proof], 'csrf_token'=>csrf_hash(),
+                            'success'=>true, 'preview'=>InvoicePaymentCorrection::visibleReview($preview), 'wire'=>$wire + ['proof'=>$proof], 'csrf_token'=>csrf_hash(),
                         ]);
                     }
                     if (!is_string($input['proof'] ?? null) || !hash_equals($proof, $input['proof'])) {
                         throw new FinanceSettlementConflict('SETTLEMENT_STALE');
                     }
                     $new = $preview['new'];
+                    // Cancel the collection on its original day. Keep the audit and posting clock independent.
+                    $entry['payment_date'] = $source['payment_date'];
                 }
             }
             $display = number_format($entry['amount'], 2);
@@ -4197,7 +4199,7 @@ class Finance extends BaseController
 
             $receiptId = $this->insertedReceiptId();
             if ($new) {
-                $outcome = ['original_id'=>$paymentId, 'void_id'=>$receiptId];
+                $outcome = ['original_id'=>$paymentId, 'void_id'=>$receiptId, 'correction_date'=>$preview['today']];
             }
             $replaceOnInvoice = ($new['kind'] ?? '') === 'replace';
             if (!$replaceOnInvoice && !$this->syncFinanceSettlementStatus($id, (int) $clinicId, $finance)) {
@@ -4206,7 +4208,7 @@ class Finance extends BaseController
             $after = $replaceOnInvoice ? ['balance_due'=>$preview['due_after']] : $this->lockOwnedFinanceRow((int) $clinicId, $id);
             if (!isset($after['balance_due'])) throw new \RuntimeException('Missing updated invoice balance.');
             if (($new['kind'] ?? '') === 'transfer') {
-                $advance = ReceiptReplacement::post($this->db, $original, $new, $actor, $entry['payment_date']);
+                $advance = ReceiptReplacement::post($this->db, $original, $new, $actor, $preview['today']);
                 $outcome['advance_id'] = $advance;
                 if (!$this->activityLogger->logFinanceActivity('create', $advance, 'Transferred payment', [
                     'source_finance_id'=>$id, 'settlement_request_id'=>$requestClaim['id'], 'booked_currency'=>$bookedCurrency,

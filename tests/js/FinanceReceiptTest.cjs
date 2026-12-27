@@ -473,6 +473,26 @@ for (const locale of ['en', 'ar']) {
             assert.deepEqual(submitted, [['/finance/17/payments', '2026-02-28', 'ILS', '1.00', '10.00']]);
         }
     });
+    test(locale + ' linked correction keeps the selected payment, cancellation and refund distinct', () => {
+        const record = render(locale, 'correctable');
+        assert.equal(record.match(/id="invoice-correction"/g)?.length, 1);
+        assert.match(record, /data-correct-payment="31" data-kind="replace"/);
+        assert.match(record, /data-correct-payment="31" data-kind="transfer"/);
+        assert.match(record, /data-finance-void-payment="31"/);
+        assert.match(record, /data-preselect-receipt="31"/);
+        assert.doesNotMatch(record, /data-correct-payment="(32|33)"/);
+        const panel = record.split('id="invoice-correction"')[1].split('</section>')[0];
+        assert.match(panel, /name="new_date" readonly max="2026-02-15"/);
+        assert.match(panel, /name="destination_patient".*data-studio-patient-picker/);
+        assert.match(panel, /data-confirm .* hidden/);
+        assert.match(panel, /F-42/);
+        assert.match(panel, /data-private-earnings hidden/);
+        assert.match(panel, /data-earnings hidden/);
+        assert.doesNotMatch(panel, /(ReceiptLink|Finance|Studio|InvoiceCorrections)\.[a-zA-Z]+/);
+        for (const mode of ['viewer','selected-fx','unverified','selected-blocked']) {
+            assert.doesNotMatch(render(locale, mode), /data-correct-payment=|id="invoice-correction"/);
+        }
+    });
     test(locale + ' account preview is read-only and history only uses recorded custody', () => {
         const {method, account, body} = fixture(html, locale);
         const [cash, bank, checks, invoice, unknown] = locale === 'ar'
