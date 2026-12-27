@@ -6,6 +6,7 @@ const source = fs.readFileSync('public/assets/js/studio-booking.js', 'utf8');
 
 class Field extends EventTarget {
     constructor(value = '') { super(); this.value = value; this.hidden = true; }
+    removeAttribute(key) { delete this[key]; }
     closest() { return null; }
     replaceChildren(...options) { this.value = options.find(option => option.selected)?.value ?? ''; }
     focus() { this.focused = true; }
@@ -79,6 +80,7 @@ class Option {
     for (const moved of [false, true]) {
         const alert = {id:'edit-time-error'};
         const choice = new Field(), editTime = new Field();
+        let available = '11:45';
         choice.setAttribute = (key, value) => { choice[key] = value; };
         editTime.form = new Field();
         const edit = {...controls, appointmentTime:editTime, 'edit-time-error':alert, 'booking-slot-suggestion':choice,
@@ -89,7 +91,7 @@ class Option {
             querySelector: () => new Field('2')};
         vm.runInNewContext(source, {
             document, window:{}, location:{origin:'https://synthetic.invalid'}, URL, Event, Option, AbortController,
-            fetch:async () => ({ok:true, json:async () => [{value:'11:45', display:'11:45'}]})
+            fetch:async () => ({ok:true, json:async () => [{value:available, display:available}]})
         });
         if (moved) document.activeElement = date;
         await new Promise(resolve => setImmediate(resolve));
@@ -99,6 +101,15 @@ class Option {
         assert.equal(editTime.value, '');
         choice.dispatchEvent(new Event('click'));
         assert.equal(editTime.value, '11:45');
+        available = '12:00';
+        choice.focused = false;
+        document.activeElement = editTime;
+        editTime.form.dispatchEvent(new Event('studio:refresh-slots'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(choice.hidden, false);
+        assert.equal(choice.value, '12:00');
+        assert.equal(choice['aria-describedby'], undefined);
+        assert.equal(choice.focused, false);
     }
     console.log('Replacement slot selection and conflict recovery passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

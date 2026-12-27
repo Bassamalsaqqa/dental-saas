@@ -257,11 +257,19 @@ final class FinanceBookedCurrency
         $documents = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
         $json = "IF(JSON_VALID(booking.metadata), booking.metadata, NULL)";
         $raw = "JSON_EXTRACT({$json}, '$.receipt_id')";
+        $recorded = self::recorded('booking');
+        $units = implode("','", self::UNITS);
+        $events = "(SELECT booking.clinic_id, booking.entity_id, booking.action,
+                    booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' malformed,
+                    {$raw} receipt_json, {$recorded} recorded_unit,
+                    IF(BINARY {$recorded} IN ('{$units}'), {$recorded}, NULL) verified_unit,
+                    JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency')) unit_type
+                FROM {$audit} booking WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance')";
+        $raw = 'booking.receipt_json';
         $proved = "JSON_UNQUOTE({$raw})";
         $absent = "COALESCE(JSON_TYPE({$raw}), 'NULL')='NULL'";
-        $recorded = self::recorded('booking');
+        $recorded = 'booking.recorded_unit';
         $actions = implode("','", self::BOOKING_EVENTS);
-        $units = implode("','", self::UNITS);
         $settings = $this->db->escapeIdentifiers($this->db->prefixTable('settings'));
         $matches = [];
         foreach (self::SETTLEMENT_TYPES as $event=>$types) {
@@ -270,11 +278,11 @@ final class FinanceBookedCurrency
         $matches = implode(' OR ', $matches);
         $expense = "BINARY doc.transaction_type='expense'";
         $emptyEdit = "BINARY booking.action='update' AND JSON_TYPE({$raw})='NULL'
-            AND JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency'))='NULL' AND {$expense}";
+            AND booking.unit_type='NULL' AND {$expense}";
         // Keep the collation-aware join so malformed variants cannot disappear into dated fallback.
         $invalid = "CASE
             WHEN booking.action IS NOT NULL AND BINARY booking.action NOT IN ('{$actions}') THEN 1
-            WHEN booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' THEN 1
+            WHEN booking.malformed THEN 1
             WHEN {$recorded} IS NULL THEN booking.action='currency_evidence'
             WHEN {$emptyEdit} THEN 0
             WHEN BINARY {$recorded} NOT IN ('{$units}') THEN 1
@@ -284,7 +292,7 @@ final class FinanceBookedCurrency
             ELSE paid.id IS NULL OR paid.type IS NULL OR NOT ({$matches}) END";
         // JSON null in a no-payment expense edit is not a unit. Invalid values still
         // poison the group above, independently of which member is being requested.
-        $unit = "IF(BINARY {$recorded} IN ('{$units}'), {$recorded}, NULL)";
+        $unit = 'booking.verified_unit';
         $document = "MAX(IF(booking.action='create' OR (booking.action='currency_evidence' AND {$absent}), {$unit}, NULL))";
         $own = $receipt === null ? $document : "MAX(IF(paid.id={$receipt}, {$unit}, NULL))";
         $fallback = "IF(pref.since<{$bookedAt}, pref.unit, NULL)";
@@ -317,7 +325,7 @@ final class FinanceBookedCurrency
                 FROM {$settings} WHERE clinic_id={$clinic} AND setting_key='currency'
                 HAVING COUNT(*)=1 AND BINARY MAX(setting_value) IN ('{$units}')
                     AND MAX(COALESCE(updated_at,created_at))>'0000-00-00 00:00:00') pref ON 1=1
-            LEFT JOIN {$audit} booking ON booking.clinic_id=doc.clinic_id AND booking.entity_type='finance'
+            LEFT JOIN {$events} booking ON booking.clinic_id=doc.clinic_id
                 AND booking.entity_id=doc.id AND booking.action IN ('{$actions}')
             LEFT JOIN {$payments} paid ON paid.clinic_id=doc.clinic_id AND paid.finance_id=doc.id
                 AND paid.id=CAST(IF({$proved} REGEXP '^[1-9][0-9]{0,18}$', {$proved}, NULL) AS UNSIGNED)

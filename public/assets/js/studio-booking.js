@@ -208,7 +208,10 @@ async function load(event) {
  syncPastDateHint();
  if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
  const checkingConflict = event?.type === 'studio:refresh-slots';
- if (suggestion) suggestion.hidden = true;
+ if (suggestion) {
+    suggestion.hidden = true;
+    suggestion.removeAttribute('aria-describedby');
+ }
  const rejectedTime = checkingConflict ? normalizeValidTime(time.value) : '';
  // Availability is a view-only endpoint. Staff granted create alone can
  // submit an explicit time to the same locked availability check on save.
