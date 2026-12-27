@@ -48,7 +48,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
             <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
             <dl class="patient-statement">
                 <?php foreach ($amounts as $label => $value): ?>
-                    <div><dt><?= esc(lang($label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
+                    <div><dt><?= esc(lang($label === 'Finance.moneyReceived' ? 'Finance.grossCollections' : $label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
                 <?php endforeach ?>
             </dl>
         </details>

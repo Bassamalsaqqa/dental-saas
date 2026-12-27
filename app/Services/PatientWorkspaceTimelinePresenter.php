@@ -316,6 +316,13 @@ final class PatientWorkspaceTimelinePresenter
             $paymentStatus = $patient_account['invoices'][$finance['id']]['status'] ?? $finance['payment_status'] ?? 'unknown';
             $financeStatus = lang('Finance.' . $paymentStatus);
             if ($financeStatus === 'Finance.' . $paymentStatus) $financeStatus = ucfirst((string) $paymentStatus);
+            if (isset($finance['standalone_receipt']) || !empty($finance['standalone_receipt_ambiguous'])) {
+                $receipt = StandaloneReceiptProjection::status($finance);
+                if ($receipt['effective']) {
+                    $paymentStatus = $receipt['key'];
+                    $financeStatus = lang($receipt['label_key']);
+                }
+            }
             $financeAmount = $finance['total_amount'] ?? (($finance['amount'] ?? 0) - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0));
             $financeMeta = [];
             $financeMeta[] = [

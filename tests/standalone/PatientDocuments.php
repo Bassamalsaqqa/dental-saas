@@ -75,6 +75,9 @@ namespace {
     require APPPATH.'Services/NavigationService.php';
     require_once APPPATH.'Libraries/AppointmentLabels.php';
     require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
+    require_once APPPATH.'Services/StandaloneReceiptProjection.php';
+    require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
+    $translations['ReceiptLink'] = require APPPATH.'Language/'.$locale.'/ReceiptLink.php';
     require APPPATH.'Services/PrescriptionMedicines.php';
     require_once APPPATH.'Services/ContractPresentation.php';
 
@@ -214,6 +217,12 @@ namespace {
             if (array_column($page['items'],'status_label') !== [lang('Finance.void'),lang('Finance.paid')]
                 || $page['items'][0]['meta'][2]['text'] !== lang('Finance.cash')
                 || !str_ends_with($page['items'][0]['url'],'#receipt-links')) throw new Error('Fresh void timeline');
+            $receipt = ['id'=>5,'transaction_type'=>'payment','created_at'=>'2026-01-01','payment_status'=>'paid',
+                'total_amount'=>'10.00','booked_currency'=>'ILS','standalone_receipt'=>[
+                    'currency'=>'ILS','void_base'=>'10.00','net_base'=>'0.00','refund_base'=>'0.00',
+                ]];
+            $page = App\Services\PatientWorkspaceTimelinePresenter::page(['finances'=>[$receipt]] + $data, $keys, null);
+            if ($page['items'][0]['status_label'] !== lang('ReceiptLink.voided')) throw new Error('Original receipt status');
         }
         $html = $case === 'disabled' ? '' : view('patient/partials/workspace_attachments',$data).view('patient/partials/workspace_contracts',$data);
         $expectedFiles = $case === 'disabled' ? [] : [
