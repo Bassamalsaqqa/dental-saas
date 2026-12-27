@@ -144,3 +144,20 @@ The following synthetic checks used separate exports of `02ee0862`. The interven
 - **Expense focus patch in a rendered fixture.** English and Arabic RTL at 390 × 844, 768 × 1024 and 1440 × 900 focused the visible alert and retained the rejected draft. Tab reached category for the generic discount error. A simulated field error linked to the discount control and marked it invalid. Clean edits had no alert or autofocus. This fixture did not exercise persistence or the full layout.
 
 Physical touch, screen readers and mid-request permission revocation remain unverified.
+
+### Appointment board and Hours
+
+The paired synthetic renders use the appointment registry fixture at `9f1fe6f4` with and without the board CSS. At 1440 × 900, a single populated stage grew from 255 to 573 CSS pixels. With two populated stages each grew to 374. Empty stages kept their names and counts at 176. Fully occupied and entirely empty boards retained equal widths. The reviewed “Checkout and done” heading may wrap at 1351–1440 without clipping.
+
+| View at 1440 × 900 | Before | After |
+|---|---|---|
+| English, three booked | ![Five equal stages](board-en-one-before.png) | ![Wider Booked stage](board-en-one-after.png) |
+| Arabic RTL, three booked | ![Equal stages from the right](board-ar-one-before.png) | ![Wider Booked stage on the right](board-ar-one-after.png) |
+| English, two occupied stages | ![Equal widths for two occupied and three empty stages](board-en-mixed-before.png) | ![Both occupied stages expand](board-en-mixed-after.png) |
+| Arabic RTL, two occupied stages | ![Equal widths in RTL](board-ar-mixed-before.png) | ![Both occupied stages expand in RTL](board-ar-mixed-after.png) |
+
+The 40 layout observations covered English and Arabic across widths of 390, 768, 820, 1350, 1351, 1440 and 1920 pixels. Labels, counts, order, overflow and card targets passed. Six keyboard checks at 390, 820 and 1440 confirmed focus and link destinations with navigation suppressed.
+
+Separate routed acceptance on `004a2bb0` plus the same CSS passed for a synthetic practice manager in English at 1440 × 900 and Arabic RTL at 390 × 844. Enter opened the visit after correcting missing columns in the disposable detail fixture. Hours opened doctor creation with first name focused. Subscription skipped Hours. This run used the earlier interaction probe.
+
+The tightened Hours probe passed 25 valid cases and rejected 18 injected regressions offline using the PHP partials and jsdom with visibility stubbed. Read-only pages allow disabled room names and Save, booking, doctor profiles and schedule reports. The probe rejects room actions, preference disclosure, edit shortcuts and additional schedule forms. It checks denied doctor creation throughout Hours and excludes roster and schedule controls on rooms-only booking return. Restricted browser sessions and server authorization were outside this offline check.

@@ -235,8 +235,15 @@
             if (!check(visible(rooms), 'treatment rooms')) break;
             const resume = params.has('resume_booking');
             if (resume && !check(visible(rooms.querySelector('a[href*="/appointment/create?resume_booking="]')), 'booking return')) break;
-            const save = hours.querySelector('form[action$="/settings/save-schedule"] button[type=submit]');
-            if (!resume || !canEditHours) {
+            const schedule = 'form[action$="/settings/save-schedule"]';
+            const scheduleForms = hours.querySelectorAll('form[action*="/settings/"][action*="schedule"]');
+            if (!canEditHours || !canCreateUsers || resume) {
+                check(!hours.querySelector('a[href*="users/create"]'), 'doctor shortcut restricted');
+            }
+            if (resume && canEditHours) {
+                check(!scheduleForms.length && !hours.querySelector('#clinic-doctors,.settings-hours-fields,.settings-days'), 'rooms only');
+            } else {
+                const save = hours.querySelector(`${schedule} button[type=submit]`);
                 const rosters = hours.querySelectorAll('#clinic-doctors');
                 const roster = rosters[0];
                 const list = roster?.querySelector(':scope > .schedule-shortcuts');
@@ -246,7 +253,11 @@
                     && !hours.querySelector(`#schedulingMode,[name=booking_chair_count],details:not(${preferences})`), 'single roster');
                 if (!check(visible(save) && save.disabled === !canEditHours, 'hours save')) break;
                 if (!canEditHours) {
-                    check(!hours.querySelector('#setting-room-name-new,a[href*="users/create?from=hours"]'), 'read-only hours');
+                    // The view keeps disabled room names and a single schedule form with disabled Save.
+                    check(!hours.querySelector('details,[name=room_action],#treatment-rooms button,[name=room_name]:enabled')
+                        && !hours.querySelector('#setting-room-name-new,a[href$="#setting-room-name-new"]'), 'read-only rooms');
+                    check(scheduleForms.length === 1
+                        && !hours.querySelector(`${schedule} :is(button,input[type=submit]):enabled`), 'read-only schedule');
                     break;
                 }
             }
@@ -255,12 +266,8 @@
                 && !(resume && visible(rooms.querySelector(':scope > p[role=status]')))) {
                 check(visible(rooms.querySelector('input#setting-room-name-new[name=room_name]:enabled')), 'room name');
             }
-            if (resume) break;
+            if (resume || !canCreateUsers) break;
             const add = hours.querySelector('nav.schedule-shortcuts a[href$="/users/create?from=hours"]');
-            if (!canCreateUsers) {
-                check(!add, 'doctor shortcut restricted');
-                break;
-            }
             check(visible(add) && localLink(add, '/users/create'), 'doctor shortcut');
             if (!failures.length) add.click();
             break;

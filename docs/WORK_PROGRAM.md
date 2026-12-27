@@ -4,6 +4,8 @@
 
 ## Everyday clinic work · December 26 · [draft PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) · issue 36
 
+**December 27 · [Appointment board and Hours](ui-evidence/everyday/review-38/README.md#appointment-board-and-hours).** Populated stages share spare desktop space from 1351 px. Paired EN/AR renders and routed acceptance on `004a2bb0` plus the CSS passed. The stricter Hours probe passed 25 valid and 18 negative offline cases. Next, exercise restricted roles and rooms-only return with that probe on an isolated routed fixture.
+
 **December 27 · [Daily and Transactions at 9f1fe6f4](ui-evidence/everyday/review-38/README.md#daily-and-transactions-at-9f1fe6f4) and [form recovery](ui-evidence/everyday/review-38/README.md#plan-and-expense-recovery).** Large Transactions HTTP median fell from 83.40 to 78.47 ms against `4f62a012`. Daily stayed near 102 ms and search rose from 1,566 to 1,650 ms. Checked outputs matched at both sizes. Reports was omitted. Next, isolate search delay from automatic statistics on the same large fixture and recheck dated balances and permissions.
 
 Rejected plan requests now restore available choices and the reason after validation or system errors. Success or an uncertain commit clears outstanding subscription drafts in the same context. Rejected expense edits focus the shared error summary. The interaction probe limits Hours checks to its tab and checks expected permissions. Offline PHP fixtures, JavaScript tests and simulated probe branches passed. Browser and SQL evidence comes from separate exports, with expense persistence checked before the focus fix. Combined routed verification, broader acceptance and release remain open.
