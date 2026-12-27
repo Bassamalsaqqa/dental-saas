@@ -6,6 +6,10 @@
 $returnToContext = (string) ($return_to_context ?? ('appointment/' . (int) ($appointment['id'] ?? 0)));
 // Only examinations belonging to this visit can carry its return to Today.
 $visitDestination = $returnToContext . (($return_to ?? '') === 'dashboard' ? '?return_to=dashboard' : '');
+$visitBack = workflow_back('appointments', $return_to ?? null);
+if (str_starts_with($return_to ?? '', 'appointments?')) {
+    $visitBack .= '#visit-' . (int) $appointment['id'];
+}
 $linkedExaminations = is_array($appointment_linked_examinations ?? null) ? $appointment_linked_examinations : [];
 $linkedTreatments = is_array($appointment_linked_treatments ?? null) ? $appointment_linked_treatments : [];
 $checkout = is_array($appointment_checkout ?? null) ? $appointment_checkout : [];
@@ -86,7 +90,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
         <?php endif ?>
     </div>
     <nav class="care-actions">
-        <a class="button secondary" href="<?= esc(workflow_back('appointments',$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a>
+        <a class="button secondary" href="<?= esc($visitBack,'attr') ?>"><?= esc(lang('Studio.back')) ?></a>
         <?= view('components/clinical_print', ['printPath' => 'appointment/'.(int)$appointment['id']]) ?>
 <?php if ($canReviewReplacement): ?>
     <a class="button primary" aria-describedby="replacement-visit" href="<?= esc(workflow_context_url('appointment/' . (int) $replacement_visit['id'], $returnToContext), 'attr') ?>">

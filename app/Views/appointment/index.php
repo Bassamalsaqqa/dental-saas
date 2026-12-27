@@ -47,7 +47,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
 <?= $this->section('content') ?>
 <header class="visit-desk">
     <div class="visit-heading">
-        <h1><?= esc(lang('Studio.day')) ?></h1>
+        <h1 tabindex="-1"><?= esc(lang('Studio.day')) ?></h1>
         <?php if ($canBook): ?>
             <button class="button secondary" type="button" hidden data-walk-in-open><?= esc(lang('Studio.walkIn')) ?></button>
             <a class="button primary" data-booking-create-open href="<?= esc(workflow_context_url($bookingPath, $listReturn), 'attr') ?>">
@@ -142,9 +142,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
 <?= view('appointment/partials/studio_create_dialog', array_merge($this->getData(), ['studioIcon'=>$studioIcon, 'bookingReturnTo'=>$listReturn])) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<?php if (!$showFilters): ?>
-    <script src="<?= base_url('assets/js/studio-appointment-filters.js') ?>?v=<?= esc(asset_version('assets/js/studio-appointment-filters.js')) ?>" defer></script>
-<?php endif ?>
+<script src="<?= base_url('assets/js/studio-appointment-filters.js') ?>?v=<?= esc(asset_version('assets/js/studio-appointment-filters.js')) ?>" defer></script>
 <?php if ($all): ?>
     <script id="records-config" type="application/json">{}</script>
     <script src="<?= base_url('assets/js/studio-records.js') ?>?v=<?= esc(asset_version('assets/js/studio-records.js')) ?>" defer></script>
