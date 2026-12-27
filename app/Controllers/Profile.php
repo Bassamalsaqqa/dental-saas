@@ -33,6 +33,16 @@ class Profile extends BaseController
             $this->response->noCache();
             $earnings = (new \App\Models\ProviderPayoutModel())->personalEarnings($clinic, (int) session('user_id'));
         }
+        if (\App\Filters\SubscriptionFilter::readOnly()) {
+            if ($earnings === null || !\App\Filters\SubscriptionFilter::readOnly($clinic)) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            return $this->view('profile/index', [
+                'title' => lang('Finance.myEarnings'),
+                'earnings' => $earnings,
+                'archiveEarningsOnly' => true,
+            ]);
+        }
         $revision = UserModel::contactRevision($clinic, $this->getUserDataForView()['user']);
         $retry = FormRetry::take(session(), 'profile', $this->request->getGet('retry'),
             review: static function (array $result) use ($revision): array {

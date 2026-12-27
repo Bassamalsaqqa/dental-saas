@@ -45,6 +45,7 @@ class SubscriptionFilter implements FilterInterface
         $allowed = match ($name) {
             // The toolbar changes the current session. The POST route can update clinic preferences.
             'Settings' => strtoupper($request->getMethod()) === 'GET' ? ['switchLanguage'] : [],
+            'Profile' => strtoupper($request->getMethod()) === 'GET' ? ['index'] : [],
             'Dashboard' => ['index','getStats','getChartData'],
             'Patient' => ['index','show','search','getData','getStatistics','getPatientData','historyReference',
                 'imaging','clinicalAlerts','odontogramVersions','quotation'],

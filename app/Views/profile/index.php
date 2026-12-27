@@ -26,7 +26,7 @@ $invalid = static fn(string $field): string => isset($errors[$field])
 <header class="page-title-row profile-heading">
     <div>
         <h1><?= esc(lang('Studio.profile')) ?></h1>
-        <p><?= esc(lang('CredentialForm.profileScope')) ?></p>
+        <?php if (empty($archiveEarningsOnly)): ?><p><?= esc(lang('CredentialForm.profileScope')) ?></p><?php endif ?>
     </div>
     <?php if (!empty($clinicRole)): ?>
         <div class="profile-role">
@@ -50,6 +50,7 @@ $invalid = static fn(string $field): string => isset($errors[$field])
     <?php endforeach ?>
 </section>
 <?php endif ?>
+<?php if (empty($archiveEarningsOnly)): ?>
 <?php if ($failure || $errors): ?>
     <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
         <?php if ($failure): ?><p><?= esc(strip_tags((string) $failure)) ?></p><?php endif ?>
@@ -141,7 +142,10 @@ $invalid = static fn(string $field): string => isset($errors[$field])
         </div>
     <?php endif ?>
 </section>
+<?php endif ?>
 <?= $this->endSection() ?>
+<?php if (empty($archiveEarningsOnly)): ?>
 <?= $this->section('scripts') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
 <?= $this->endSection() ?>
+<?php endif ?>

@@ -3536,6 +3536,59 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $denied->assertJSONFragment(['error'=>['code'=>'forbidden']]);
     }
 
+    public function testExpiredProfileOnlyAllowsOwnEarningsUntilRenewal(): void
+    {
+        [, $rows] = $this->siblingPayouts();
+        $this->db->table('provider_payouts')->where('id',$rows[1]['id'])->update([
+            'provider_type'=>'user','provider_user_id'=>$this->actor,'provider_name_snapshot'=>null,
+        ]);
+        $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);
+        $grace = $this->db->fieldExists('grace_days', 'clinic_subscriptions');
+        $term = fn(int $offset) => $this->db->table('clinic_subscriptions')->where('clinic_id',$this->clinic)
+            ->update(['end_at'=>gmdate('Y-m-d H:i:s',time()+$offset)] + ($grace ? ['grace_days'=>0] : []));
+        $denied = static function (callable $request): void {
+            try {
+                $request()->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                self::assertSame(404,$e->getCode());
+            }
+        };
+        $term(-86400);
+        $user = fn() => $this->db->table('users')->where('id',$this->actor)->get()->getRowArray();
+        $before = $user();
+        foreach (['en'=>'ltr','ar'=>'rtl'] as $locale=>$direction) {
+            $this->login($locale);
+            $read = fn() => $this->withSession(session()->get())->get('/profile?doctor='.$this->providers[0]);
+            if (!$grace) {
+                $denied($read);
+                continue;
+            }
+            $result = $read();
+            $result->assertOK();
+            $body = $result->getBody();
+            foreach (['dir="'.$direction.'"','id="my-earnings"','100.00 ILS'] as $visible) {
+                self::assertStringContainsString($visible,$body);
+            }
+            foreach (['200.00 ILS','700.00 ILS','profile/update','profile/change-password','name="current_password"'] as $hidden) {
+                self::assertStringNotContainsString($hidden,$body);
+            }
+        }
+        foreach (['update','change-password'] as $action) {
+            $denied(fn() => $this->postFinance('/profile/'.$action, ['first_name'=>'Rejected']));
+        }
+        self::assertSame($before,$user());
+        $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>0]);
+        $this->login();
+        $denied($read);
+        $term(86400);
+        $this->login();
+        $renewed = $read();
+        $renewed->assertOK();
+        self::assertStringContainsString('profile/update',$renewed->getBody());
+        self::assertStringContainsString('profile/change-password',$renewed->getBody());
+        self::assertStringNotContainsString('id="my-earnings"',$renewed->getBody());
+    }
+
     public function testDentistProfileOnlyShowsPersonalEarningsInTheActiveClinic(): void
     {
         [$invoice, $rows] = $this->siblingPayouts();
