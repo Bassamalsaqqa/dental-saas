@@ -327,10 +327,8 @@ final class FinanceStatementReadService
                 if ($currentPatient) {
                     $trail = new MoneyTrailService($this->db, false);
                     $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
-                    $refunds = $this->db->table('finances')
-                        ->select('id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
-                        ->where(['clinic_id'=>$clinic, 'patient_id'=>$scope, 'transaction_type'=>'refund'])
-                        ->where('payment_status !=', 'cancelled')->orderBy('source_entity_id')->getCompiledSelect();
+                    $refunds = ReceiptAllocation::legacyRefundQuery($this->db, $clinic, [$scope])
+                        ->orderBy('source_entity_id')->getCompiledSelect();
                     $evidence = new StatementRefundEvidence($clinic, $scope, $this->stream($refunds, self::PAGE_SIZE));
                     $current = FinanceDocumentSummary::statementAccount($statement, $base,
                         $trail->statementReceipts($clinic, $scope, $base, $today, $evidence));

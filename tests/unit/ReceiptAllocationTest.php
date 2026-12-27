@@ -1844,6 +1844,44 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         fwrite(STDERR, "\n[EXPLAIN latestClassificationId] " . json_encode($plan) . "\n");
     }
 
+    public function testNullableLegacyRefundRestrictsAccountAndStatementUnlessCancelled(): void
+    {
+        $this->ensureLinkSchema();
+        // Shadow the synthetic fixture only on this connection to model legacy nullable status.
+        $this->db->query('CREATE TEMPORARY TABLE legacy_template LIKE finances');
+        try {
+            $this->db->query('ALTER TABLE legacy_template MODIFY payment_status VARCHAR(30) NULL');
+            $this->db->query('CREATE TEMPORARY TABLE finances LIKE legacy_template');
+            $clinic = $this->clinic;
+            $patient = $this->patient;
+            $today = $this->day();
+            $this->record(300, false, $today);
+            $this->record(50, true, $this->shiftDay($today, -1), ['transaction_type'=>'refund', 'payment_status'=>null]);
+            $id = $this->record(200, true, $today);
+            $this->record(50, true, $today, ['transaction_type'=>'refund', 'clinic_id'=>$clinic + 1]);
+            $this->record(50, true, $today, ['transaction_type'=>'refund', 'patient_id'=>$patient + 1, 'payment_status'=>null]);
+            $receipt = $this->db->table('finances')->where('id', $id)->get()->getRowArray();
+            $refund = $this->record(50, true, $today, ['transaction_type'=>'refund', 'payment_status'=>'cancelled']);
+            $trail = new \App\Services\MoneyTrailService($this->db, false);
+            $statements = new \App\Services\FinanceStatementReadService($this->db);
+            $allocation = new \App\Services\ReceiptAllocation($this->db);
+            foreach (['cancelled', null] as $status) {
+                $this->db->table('finances')->where('id', $refund)->update(['payment_status'=>$status]);
+                $account = $trail->patientLedgerAccount($clinic, $patient, 'ILS', $today,
+                    $trail->forPatient($clinic, $patient, true))['patientAccount'];
+                $balance = $statements->selectedStatement($clinic, 'patient', $patient, null, '', '9999-12-31',
+                    true, 1, 1, 'ILS', null)['statement']['patient_balance'];
+                self::assertSame($status === null ? [null, null, null, null, false] : [20000, 10000, '200.00', '100.00', true],
+                    [$account['available_cents'], $account['net_cents'], $balance['credit'] ?? null, $balance['net'] ?? null,
+                        $allocation->canOffer($clinic, $receipt, $today)]);
+                self::assertEmpty($account['verified_receipts'] ?? []);
+                self::assertEmpty($balance['verified_receipts'] ?? []);
+            }
+        } finally {
+            $this->db->query('DROP TEMPORARY TABLE IF EXISTS finances, legacy_template');
+        }
+    }
+
     public function testR2RefundAttributionPerReceiptAndUnrelatedRefundDoesNotFreeze(): void
     {
         $this->ensureLinkSchema();

@@ -399,18 +399,24 @@ final class ReceiptAllocation
         return $reasons;
     }
 
+    /** Legacy NULL status is unresolved evidence. Only explicit cancellation rules it out. */
+    public static function legacyRefundQuery(BaseConnection $db, int $clinic, array $patients): \CodeIgniter\Database\BaseBuilder
+    {
+        return $db->table('finances')
+            ->select('id, patient_id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
+            ->where('clinic_id', $clinic)
+            ->whereIn('patient_id', $patients)
+            ->where('transaction_type', 'refund')
+            ->groupStart()->where('payment_status', null)->orWhere('payment_status !=', 'cancelled')->groupEnd();
+    }
+
     /** Keep legacy refund evidence bounded even on a long-running patient account. */
     private function refundBatches(int $clinic, array $patients): \Generator
     {
         foreach (array_chunk($patients, 200) as $batch) {
             $last = 0;
             do {
-                $rows = $this->db->table('finances')
-                    ->select('id, patient_id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
-                    ->where('clinic_id', $clinic)
-                    ->whereIn('patient_id', $batch)
-                    ->where('transaction_type', 'refund')
-                    ->where('payment_status !=', 'cancelled')
+                $rows = self::legacyRefundQuery($this->db, $clinic, $batch)
                     ->where('id >', $last)->orderBy('id')->get(500)->getResultArray();
                 if (!$rows) break;
                 $last = (int)end($rows)['id'];
@@ -1044,10 +1050,7 @@ final class ReceiptAllocation
             ? min($paidDate, $txnDate) : null;
         $receiptCreated = (string)($receipt['created_at'] ?? '');
 
-        $sql = $this->db->table('finances')
-            ->select('id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
-            ->where(['clinic_id' => $clinic, 'patient_id' => $patient, 'transaction_type' => 'refund'])
-            ->where('payment_status !=', 'cancelled')
+        $sql = self::legacyRefundQuery($this->db, $clinic, [$patient])
             ->orderBy('id')->getCompiledSelect();
         $refunds = $this->db->query($sql . ($lock ? ' FOR UPDATE' : ''))->getResultArray();
         foreach ($refunds as $ref) {
