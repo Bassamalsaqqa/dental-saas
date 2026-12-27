@@ -28,12 +28,15 @@ $request = new class {
 $a = ['clinic_id'=>1, 'role_id'=>3, 'id'=>11];
 $b = ['clinic_id'=>2, 'role_id'=>3, 'id'=>12];
 $clinics->setContext($a);
+$registration = StudioContext::registrationReplayMarker();
 $request->field = $before = StudioContext::marker();
 check(StudioContext::matchesSubmission($request) && StudioContext::matchesSubmission($request), 'unchanged retry');
 $clinics->setContext($b);
 check(!StudioContext::matchesSubmission($request), 'other clinic');
+check(StudioContext::registrationReplayMarker() !== $registration, 'registration crossed clinics');
 $clinics->setContext($a);
 check(!StudioContext::matchesSubmission($request), 'old confirmation accepted after A to B to A');
+check(StudioContext::registrationReplayMarker() === $registration, 'registration lost on return');
 $request->header = StudioContext::marker($store);
 check(!StudioContext::matchesSubmission($request), 'fresh header cannot rescue stale form');
 $request->field = $request->header;
@@ -43,6 +46,8 @@ check(!StudioContext::matchesSubmission($request), 'stale header cannot rescue f
 $store->state['is_impersonating'] = true;
 $store->state['impersonation_visit'] = ['id'=>'first'];
 $visit = StudioContext::marker();
+$supportRegistration = StudioContext::registrationReplayMarker();
 $store->state['impersonation_visit'] = ['id'=>'second'];
 check(StudioContext::marker() !== $visit, 'support visit reused');
+check(StudioContext::registrationReplayMarker() !== $supportRegistration, 'registration crossed support visits');
 echo "Clinic visit confirmation checks passed\n";
