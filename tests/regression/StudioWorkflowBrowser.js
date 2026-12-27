@@ -184,7 +184,8 @@
     function namedPanel(panel, text) {
         const summary = panel?.firstElementChild;
         return summary?.matches('summary:not([role],[aria-label],[aria-labelledby],[tabindex])')
-            && usable(summary) && summary.textContent.trim() === text && summary.childElementCount === 0
+            && shown(summary) && summary.tabIndex >= 0 && !summary.matches(':disabled')
+            && !summary.closest('[aria-disabled=true]') && summary.textContent.trim() === text && summary.childElementCount === 0
             && parseFloat(getComputedStyle(summary).fontSize) > 0 && all('summary', panel).length === 1
             && !panel.matches(unsafeAction + ',[role],[tabindex]') && !panel.querySelector(unsafeAction);
     }
@@ -200,8 +201,8 @@
         const controls = [form, csrf, revision, confirm, submit, link];
         if (panels.length === 1 && namedPanel(panel, arLabel('Wrong patient file?', 'الفحص بملف مريض آخر؟'))
             && form?.method === 'post' && form.action === location.origin + location.pathname + '/clinical-note/entered-in-error'
-            && csrf?.value && csrf.value === document.querySelector('meta[name=csrf-token]')?.content
-            && /^[a-f0-9]{64}$/.test(revision?.value) && confirm && !confirm.defaultChecked
+            && csrf?.name === document.querySelector('meta[name=csrf-name]')?.content && /^[a-f0-9]{64}$/.test(csrf?.value)
+            && /^[a-f0-9]{64}$/.test(revision?.value) && confirm && !confirm.defaultChecked && !confirm.checked
             && confirm.parentElement.textContent.trim() && submit?.textContent.trim() === arLabel('Mark as entered in error','تأكيد تسجيل الفحص بالخطأ')
             && (!link || (link.textContent.trim() && document.querySelector('main #billing-review')))
             && all(interactive + ',[required],[role]', panel).every(node => controls.includes(node))

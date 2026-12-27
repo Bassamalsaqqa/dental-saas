@@ -13,28 +13,30 @@ module.exports = async function checkCorrectionFailures(page) {
         ['form', 'action', '/examination/0/clinical-note/entered-in-error'],
         ['form', 'method', 'get'], ['input:first-child', 'value', ''],
         ['[name=error_revision]', 'value', '0'], ['[name=confirm_error]', 'required', null],
-        ['[name=confirm_error]', 'checked', ''], ['button', 'formaction', '/'],
+        ['[name=confirm_error]', 'checked', ''], ['[name=confirm_error]', 'preselect'], ['button', 'formaction', '/'],
         ['button', 'disabled', ''], ['a', 'href', '#other'],
     ] : [
         ['', 'disabled', null], ['#entry-notes', 'name', 'other'],
         ['#discountAmount', 'name', 'other'], ['#taxPercentage', 'form', 'other'],
         ['#invoiceInternalNote', 'readonly', ''], ['[data-entry-submit]', 'disabled', ''],
     ];
-    probes.push(['summary', 'text', 'Other'], ['', 'duplicate'], ['', 'extra']);
+    probes.push(['summary', 'text', 'Other'], ['', 'duplicate'], ['', 'extra'], ['', 'required']);
     for (const [selector, mutation, value] of probes) {
         const direct = ['#invoiceInternalNote','[data-entry-submit]'].includes(selector);
         const restore = await page.evaluateHandle(({root, selector, mutation, value, direct}) => {
             const area = document.querySelector(root);
             const panel = area.matches('details') ? area : area.querySelector('details');
             const original = selector ? (direct ? document : area).querySelector(selector) : area;
-            if (mutation === 'duplicate' || mutation === 'extra') {
-                const node = mutation === 'duplicate' ? panel.cloneNode(true) : document.createElement('button');
+            if (!selector && ['duplicate','extra','required'].includes(mutation)) {
+                const node = mutation === 'duplicate' ? panel.cloneNode(true) : document.createElement(mutation === 'required' ? 'input' : 'button');
+                if (mutation === 'required') node.required = true;
                 if (mutation === 'duplicate') panel.after(node);
                 else { node.hidden = true; panel.append(node); }
                 return () => node.remove();
             }
             const copy = original.cloneNode(true);
-            if (mutation === 'text') copy.textContent = value;
+            if (mutation === 'preselect') copy.checked = true;
+            else if (mutation === 'text') copy.textContent = value;
             else if (value === null) copy.removeAttribute(mutation);
             else copy.setAttribute(mutation, value);
             original.replaceWith(copy);
