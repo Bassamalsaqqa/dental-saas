@@ -2915,15 +2915,18 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                     'expected_receipt_id'=>$payment, 'related_payment_id'=>$payment, 'payment_method'=>'cash','liquidity_account'=>'safe_cash'];
                 $result = $this->postFinance("finance/$invoice/payments/refund", $refund, $headers);
                 self::assertTrue(json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR)['success']);
-                $target = $this->record(100, overrides: ['transaction_id'=>'INV-REPLACEMENT']);
+                $target = $this->record(100, overrides: ['transaction_id'=>'INV-REPLACEMENT', 'balance_due'=>0]);
+                $this->record(25, overrides: ['transaction_id'=>'INV-UNPROVEN','payment_status'=>'partial','amount_paid'=>5]);
                 $service = new \App\Services\InvoiceCorrectionService($this->db);
                 $correction = (int) $rows()[0]['id'];
                 $detail = "/finance/corrections/$correction";
                 $paid = $this->record(20, overrides: ['transaction_id'=>'INV-CLOSED','payment_status'=>'paid',
-                    'amount_paid'=>20, 'balance_due'=>0]);
+                    'amount_paid'=>20, 'balance_due'=>20]);
                 $options = $this->withSession()->get($detail);
                 $options->assertSee('INV-REPLACEMENT');
                 $options->assertDontSee('INV-CLOSED');
+                $options->assertDontSee('INV-UNPROVEN');
+                $options->assertSee(lang('InvoiceCorrections.incompleteTargets'));
                 $options->assertSee(lang('InvoiceCorrections.creditLimit'));
                 $this->postFinance("$path/link-replacement", ['target_finance_id'=>(string)$paid,
                     'resume_credit'=>(string)$correction, 'confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));

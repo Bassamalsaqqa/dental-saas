@@ -91,6 +91,7 @@ return [
     'creditRetry' => 'Check the current balance and linked invoice before trying again.',
     'noTarget' => 'No matching invoice has an open balance. You can keep the credit for later.',
     'unknownInvoice' => 'Invoice reference unavailable',
+    'incompleteTargets' => 'Only verified invoices are listed. Check any missing invoice before using credit.',
     'creditUnavailable' => 'The replacement balance could not be verified. Review the invoices before applying credit.',
     'audit' => 'Immutable audit reference',
     'noEdit' => 'Issued corrections cannot be edited or deleted. Further corrections require a new auditable document.',

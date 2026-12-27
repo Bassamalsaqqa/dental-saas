@@ -649,7 +649,7 @@ class InvoiceCorrectionService
             $unit = $money->reportingUnit($clinic);
             if (!$unit || !$this->supportsSchema()) return ['creditUnavailable'=>true];
             $rows = $this->db->table('finances f')
-                ->select('f.id, f.transaction_id, f.transaction_date, f.balance_due, f.created_at, l.source_finance_id')
+                ->select('f.id, f.transaction_id, f.transaction_date, f.created_at, l.source_finance_id')
                 ->join('invoice_replacement_links l', 'l.clinic_id=f.clinic_id AND l.target_finance_id=f.id', 'left')
                 ->where(['f.clinic_id'=>$clinic, 'f.patient_id'=>$source['patient_id'], 'f.transaction_type'=>'invoice',
                     'f.currency'=>$source['currency'], 'f.exchange_rate'=>$this->rate($source)])
@@ -658,19 +658,20 @@ class InvoiceCorrectionService
                 ->orderBy('f.transaction_date', 'DESC')->orderBy('f.id', 'DESC')->get()->getResultArray();
             $valid = $money->compatibleActions($clinic, [$source, ...$rows], $unit);
             if (empty($valid[$source['id']])) return ['creditUnavailable'=>true];
-            $eligible = [];
-            foreach ($rows as $row) {
-                if (!empty($valid[$row['id']]) && trim((string)$row['transaction_id']) !== '') {
-                    $eligible[] = $row;
-                } elseif ($row['source_finance_id'] !== null) {
-                    return ['creditUnavailable'=>true];
-                }
-            }
+            $balances = (new InvoiceCorrectionReadService($this->db))->replacementBalances($clinic, array_column($rows, 'id'));
             $options = ['unit'=>$unit, 'targets'=>[], 'linkedTargets'=>[]];
-            foreach ((new \App\Models\FinanceModel($this->db))->withInvoiceCorrectionBalances($eligible, $clinic) as $row) {
-                $due = InvoiceCorrectionMoney::nonNegative($row['balance_due']);
+            foreach ($rows as $row) {
+                $id = $row['id'];
+                if (!isset($balances[$id]) || empty($valid[$id]) || trim((string)$row['transaction_id']) === '') {
+                    $options['incompleteTargets'] = true;
+                    continue;
+                }
+                $due = InvoiceCorrectionMoney::nonNegative($balances[$id]);
                 if ($due) $options[$row['source_finance_id'] ? 'linkedTargets' : 'targets'][] =
-                    $row + ['due_label'=>InvoiceCorrectionMoney::decimal($due).' '.$unit];
+                    $row + ['balance_due'=>$balances[$id], 'due_label'=>InvoiceCorrectionMoney::decimal($due).' '.$unit];
+            }
+            if (!empty($options['incompleteTargets']) && !$options['targets'] && !$options['linkedTargets']) {
+                return ['creditUnavailable'=>true];
             }
             return $options;
         } catch (\DomainException) {

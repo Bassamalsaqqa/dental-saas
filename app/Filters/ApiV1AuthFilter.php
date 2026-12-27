@@ -6,7 +6,6 @@ use CodeIgniter\Filters\FilterInterface;
 use CodeIgniter\HTTP\RequestInterface;
 use CodeIgniter\HTTP\ResponseInterface;
 use App\Models\ApiTokenModel;
-use App\Models\ClinicUserModel;
 use App\Models\ClinicModel;
 use App\Models\UserModel;
 use App\Services\PlanGuard;
@@ -18,7 +17,9 @@ class ApiV1AuthFilter implements FilterInterface
         \App\Libraries\ApiRuntimeContext::clear();
         helper('api');
         try {
-            return $this->authorizeRequest($request);
+            $denied = $this->authorizeRequest($request);
+            if ($denied !== null) \App\Libraries\ApiRuntimeContext::clear();
+            return $denied;
         } catch (\Throwable $e) {
             \App\Libraries\ApiRuntimeContext::clear();
             log_message('error', 'Bearer authorization unavailable.');
@@ -42,7 +43,6 @@ class ApiV1AuthFilter implements FilterInterface
         }
 
         if (empty($authHeader) || !str_starts_with($authHeader, 'Bearer ')) {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(401, 'unauthenticated', 'Authentication required.');
         }
 
@@ -51,7 +51,6 @@ class ApiV1AuthFilter implements FilterInterface
         $userId = $tokenModel->validateToken($rawToken);
 
         if (!$userId) {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(401, 'unauthenticated', 'Authentication required.');
         }
 
@@ -59,19 +58,16 @@ class ApiV1AuthFilter implements FilterInterface
         $userModel = new UserModel();
         $user = $userModel->find($userId);
         if (!$user || (int) ($user['active'] ?? 0) !== 1) {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(401, 'unauthenticated', 'User account is inactive or disabled.');
         }
 
         // 2. Tenant Header Mandatory (X-Clinic-Id)
         $clinicIdHeader = $request->getHeaderLine('X-Clinic-Id');
         if ($clinicIdHeader === '' || $clinicIdHeader === null) {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(422, 'tenant_context_missing', 'X-Clinic-Id header is required.');
         }
 
         if (!preg_match('/^[1-9]\d{0,9}$/', $clinicIdHeader) || (int) $clinicIdHeader > 2147483647) {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(422, 'tenant_context_invalid', 'X-Clinic-Id must be a positive integer.');
         }
 
@@ -81,12 +77,10 @@ class ApiV1AuthFilter implements FilterInterface
         $clinicModel = new ClinicModel();
         $clinic = $clinicModel->find($clinicId);
         if (!$clinic) {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(422, 'tenant_context_invalid', 'Clinic not found.');
         }
 
         if (($clinic['status'] ?? '') !== 'active') {
-            \App\Libraries\ApiRuntimeContext::clear();
             return api_error(403, 'tenant_context_forbidden', 'Clinic is suspended or inactive.');
         }
 
@@ -94,7 +88,6 @@ class ApiV1AuthFilter implements FilterInterface
         $permissionService = new \App\Services\PermissionService();
         $roleId = $permissionService->getTenantRoleId($userId, $clinicId);
         if (!$roleId) {
-            \App\Libraries\ApiRuntimeContext::clear();
             log_message('warning', 'ApiV1AuthFilter membership or role denied: user_id={userId}, clinic_id={clinicId}', [
                 'userId' => $userId,
                 'clinicId' => $clinicId,
@@ -111,7 +104,6 @@ class ApiV1AuthFilter implements FilterInterface
         $decision = $planGuard->assertSubscriptionActive($clinicId);
 
         if (is_array($decision) && array_key_exists('allowed', $decision) && $decision['allowed'] === false) {
-             \App\Libraries\ApiRuntimeContext::clear();
              return api_error(
                  $decision['status_code'] ?? 403,
                  $decision['code'] ?? 'forbidden',

@@ -3379,6 +3379,54 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertFalse($extension());
     }
 
+    public function testDentistCashierCanReadInvoicesWithoutPayrollOrEarlierTeamExports(): void
+    {
+        [$invoice] = $this->siblingPayouts();
+        $salary = $this->salary('Protected Payroll', 'pending', '0.00');
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}',
+            'limits_json'=>'{"exports":5,"storage_gb":1}',
+        ]);
+        $permissions = array_column($this->db->table('permissions')->where('module','finance')
+            ->get()->getResultArray(), 'id', 'action');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permissions['export'],'granted'=>1]);
+        $form = $this->withSession()->get('/finance/reports?start_date=2026-11-01&end_date=2026-11-30');
+        $this->submitExport($this->renderedExport($form->getBody()))->assertRedirect();
+        $this->submitExport(['rendered_context'=>\App\Libraries\StudioContext::marker(),
+            'include_all_events'=>'0','all_history'=>'1','export_request'=>bin2hex(random_bytes(16)),csrf_token()=>csrf_hash()])->assertRedirect();
+        $files = array_column($this->db->table('file_attachments')->where('clinic_id',$this->clinic)->get()->getResultArray(), null, 'purpose');
+        self::assertArrayHasKey('finance_ledger_export', $files);
+        self::assertStringContainsString('Protected Payroll', file_get_contents(WRITEPATH.'uploads/'.$files['finance_export']['file_path']));
+        foreach ($files as $file) $this->assertArchivedDownload($file);
+
+        $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$permissions['reports']])->delete();
+        $this->login();
+        foreach ($files as $file) $this->withSession()->get('/file/download/'.$file['id'])->assertStatus(403);
+        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'synthetic cashier');
+        $read = function (string $suffix) use ($token) {
+            $response = $this->withHeaders(['Authorization'=>'Bearer '.$token,
+                'X-Clinic-Id'=>(string)$this->clinic,'Accept'=>'application/json'])->get('/api/v1/finances'.$suffix);
+            self::assertNull(\App\Libraries\ApiRuntimeContext::getUserId());
+            self::assertNull(\App\Libraries\ApiRuntimeContext::getClinicId());
+            return $response;
+        };
+        $list = $read('');
+        $list->assertStatus(200);
+        $ids = array_column(json_decode($list->getJSON(), true, 512, JSON_THROW_ON_ERROR), 'id');
+        self::assertContains((int)$invoice['id'], array_map('intval', $ids));
+        self::assertNotContains((int)$salary['id'], array_map('intval', $ids));
+        $read('/'.$salary['id'])->assertStatus(404);
+        $detail = $read('/'.$invoice['id']);
+        $detail->assertStatus(200);
+        self::assertStringNotContainsString('Synthetic outside provider', $detail->getJSON());
+        $this->db->table('role_permissions')->where('role_id',$this->role)
+            ->whereIn('permission_id', [$permissions['create'],$permissions['edit']])->delete();
+        $denied = $read('');
+        $denied->assertStatus(403);
+        $denied->assertJSONFragment(['error'=>['code'=>'forbidden']]);
+    }
+
     public function testDentistProfileOnlyShowsPersonalEarningsInTheActiveClinic(): void
     {
         [$invoice, $rows] = $this->siblingPayouts();

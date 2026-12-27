@@ -44,6 +44,9 @@ $success = session()->getFlashdata('correction_success');
             </dl>
         </section>
     <?php endif ?>
+    <?php if (!empty($incompleteTargets)): ?>
+        <p class="ic-note ic-warning ic-noprint"><?= esc($tr('incompleteTargets')) ?></p>
+    <?php endif ?>
     <?php if (!empty($creditUnavailable)): ?>
         <p class="ic-note ic-error ic-noprint" role="alert"><?= esc($tr('creditUnavailable')) ?></p>
     <?php elseif ($canWrite && !empty($canApply) && !empty($document['source_hash']) && !empty($linkedTargets)): ?>

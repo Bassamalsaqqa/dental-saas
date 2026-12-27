@@ -22,7 +22,7 @@ final class InvoiceCorrectionReadService
         return $day;
     }
     /** Caller-supplied dates are validated and escaped; identifiers are fixed source constants. */
-    private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = [], bool $aging = false, ?int $patient = null): string
+    private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = [], bool $aging = false, ?int $patient = null, bool $allBalances = false): string
     {
         if ($clinic <= 0) { throw new \DomainException('Invalid accounting clinic.'); }
         $asOf = $this->day($asOf); $start = $this->day($start); $end = $this->day($end);
@@ -138,7 +138,7 @@ final class InvoiceCorrectionReadService
             : ($aging
                 ? "(all_payment_count=0 AND linked=0 AND (cached_paid<>0 OR COALESCE(payment_status,'') IN ('paid','partial')) AND gross<>0)"
                 : '(all_payment_count=0 AND cached_paid>0)');
-        $project = $asOf === null ? 'affected>0' : '1=1';
+        $project = $asOf === null && !$allBalances ? 'affected>0' : '1=1';
         $missingEvidence = $partialCorrectionSchema ? 1 : 0;
         $normalized = "SELECT x.*,adjustments+({$legacy}) effective_adjustments,({$project}) projected,
             CASE WHEN ({$project}) THEN ({$missingEvidence}=1 OR edited_after_cutoff=1 OR currency_gap=1 OR gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming<0 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
@@ -156,6 +156,18 @@ final class InvoiceCorrectionReadService
     {
         if ((int)($row['invalid'] ?? 0)>0) { throw new \DomainException('Invoice correction report requires reconciliation; historical unledgered settlements cannot be dated implicitly.'); }
     }
+    /** A picker may omit unreconciled documents. Reports must still reject incomplete totals. */
+    public function replacementBalances(int $clinic, array $ids): array
+    {
+        $balances = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $projection = $this->sql($clinic, ids: $chunk, allBalances: true);
+            $rows = $this->db->query("SELECT id,remaining FROM ($projection) p WHERE invalid=0")->getResultArray();
+            $balances += array_column($rows, 'remaining', 'id');
+        }
+        return $balances;
+    }
+
     public function positions(int $clinic, array $ids, ?string $asOf = null): array
     {
         $result=[];

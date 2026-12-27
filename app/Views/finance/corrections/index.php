@@ -82,6 +82,9 @@
 <?php foreach ($corrections as $correction): ?><tr class="ic-record-row" data-href="<?= esc(site_url('finance/corrections/'.(int)$correction['id']),'attr') ?>"><td><bdi><?= esc($correction['document_number']) ?></bdi></td><td><bdi><?= esc($tr($correction['document_mode'] === 'operational_debit' ? 'increase' : 'reduction')) ?> <?= esc(ltrim($correction['amount_original'], '-')) ?> <?= esc($correction['currency']) ?></bdi></td><td><bdi><?= esc($correction['issued_at']) ?></bdi></td><td><a href="<?= esc(site_url('finance/corrections/' . (int) $correction['id']), 'attr') ?>"><?= esc($tr('view')) ?></a></td></tr><?php endforeach ?>
 </tbody></table></div>
 </section><?php endif ?>
+<?php if (!empty($incompleteTargets)): ?>
+<p class="ic-note ic-warning ic-noprint"><?= esc($tr('incompleteTargets')) ?></p>
+<?php endif ?>
 <?php if (!empty($creditUnavailable)): ?>
 <p class="ic-note ic-warning"><?= esc($tr('creditUnavailable')) ?></p>
 <?php elseif ($canWrite && isset($targets)): ?>
