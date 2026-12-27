@@ -133,6 +133,8 @@ function mountStudioBooking(parsed, fetchImpl) {
     duration: parsed.durEl,
     appointmentTime: parsed.timeEl,
     'booking-conflict': parsed.summary,
+    'providerSelect-available': parsed.doctorHint,
+    'roomSelect-available': parsed.roomHint,
     'booking-slot-feedback': parsed.feedbackEl,
     'booking-slot-retry': parsed.retryEl,
     'booking-created-refresh': parsed.noticeEl,
@@ -557,6 +559,8 @@ const flush = () => new Promise(r => setImmediate(r));
       const parsed = parseBookingHtml(renderScenario(locale, 'clinic-multiple'));
       const warning = {};
       parsed.summary = {querySelector:()=>warning};
+      parsed.doctorHint = {dataset:{label:'Doctors'}};
+      parsed.roomHint = {dataset:{label:'Rooms'}};
       const {resourceEl: doctor, roomEl: room, timeEl: time, feedbackEl: feedback} = parsed;
       doctor.options = [new MockOption('Plain','11'), new MockOption('Extra','13')];
       room.options = [new MockOption('A','31'), new MockOption('B','32')];
@@ -571,6 +575,9 @@ const flush = () => new Promise(r => setImmediate(r));
       time.value='09:00'; time.dispatchEvent({type:'change'});
       assert.equal(doctor.value,''); assert.equal(room.value,'');
       assert.ok(doctor.options[1].disabled && room.options[0].disabled);
+      assert.match(parsed.doctorHint.textContent, /Plain/);
+      assert.doesNotMatch(parsed.doctorHint.textContent, /Extra/);
+      assert.match(parsed.roomHint.textContent, /Rooms.*B/);
       const order = locale === 'ar' ? [room,doctor] : [doctor,room];
       for (const field of order) {
         field.value = field === room ? '32' : '11';
@@ -578,11 +585,13 @@ const flush = () => new Promise(r => setImmediate(r));
       }
       assert.equal(requests.length,1);
       assert.equal(time.value,'09:00');
+      assert.ok(parsed.doctorHint.hidden && parsed.roomHint.hidden);
       parsed.durEl.dispatchEvent({type:'input'});
       requests[1].resolve(reply([31])); await flush();
       assert.equal(time.value,'09:00'); assert.equal(doctor.value,'11'); assert.equal(room.value,'32');
       assert.equal(feedback.textContent, 'B · ' + parsed.config.labels.roomBusy);
       assert.ok(time.error && !feedback.hidden && !room.options[0].disabled);
+      assert.match(parsed.roomHint.textContent, /Rooms.*A/);
       assert.equal(warning.textContent, time.error); assert.equal(parsed.summary.hidden, false);
       room.value='31'; room.dispatchEvent({type:'change',target:room});
       assert.ok(!time.error && feedback.hidden && parsed.summary.hidden);
@@ -592,7 +601,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(feedback.textContent, 'Plain · ' + parsed.config.labels.doctorBusy);
       time.value='11:00'; time.dispatchEvent({type:'change'});
       assert.ok(!time.error && feedback.hidden && !doctor.options[0].disabled && !room.options[1].disabled);
-      checks += 16;
+      checks += 21;
     }
 
     // Failed availability leaves the saved slot usable for notes on the original schedule only.

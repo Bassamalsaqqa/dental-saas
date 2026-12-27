@@ -22,6 +22,15 @@ window.bookingChoices = (doctor, room, time, feedback, labels, updated = () => {
             }
         }
         if (changed) field.dispatchEvent(new Event('studio:choices'));
+        const hint = document.getElementById(field.id + '-available');
+        if (!hint) return;
+        const names = ids && !available.has(field.value) ? Array.from(field.options)
+            .filter(option => available.has(option.value) && !option.disabled)
+            .map(option => '\u2068' + option.textContent.trim() + '\u2069') : [];
+        const more = names.length > 2 ? ' · \u2066+' + (names.length - 2) + '\u2069' : '';
+        const text = names.length ? hint.dataset.label + ' · ' + names.slice(0, 2).join(' · ') + more : '';
+        hint.hidden = !text;
+        if (hint.textContent !== text) hint.textContent = text;
     }
     function sync() {
         const slot = rows.find(row => row.value === time.value);

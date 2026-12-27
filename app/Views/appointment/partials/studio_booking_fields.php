@@ -202,7 +202,7 @@ if ($patientId !== '') {
 <div class="booking-resource-grid">
 <div class="form-field"><label for="providerSelect"><?= esc(lang('DoctorScheduling.doctorRequired')) ?> *</label>
 <?php if($isLegacyOrInactive): ?><p class="booking-warning"><?= esc(lang('DoctorScheduling.legacyProviderNotice')) ?> <?= esc($storedChairName) ?></p><?php endif; ?>
-<select id="providerSelect" name="provider_user_id" data-appointment-provider<?php if ($searchDoctors): ?> data-studio-local-picker
+<select id="providerSelect" aria-describedby="providerSelect-available" name="provider_user_id" data-appointment-provider<?php if ($searchDoctors): ?> data-studio-local-picker
     data-placeholder="<?= esc(lang('DoctorScheduling.searchDoctor'), 'attr') ?>"
     data-clear-label="<?= esc(lang('DoctorScheduling.clearDoctor'), 'attr') ?>"
     data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>"<?php endif; ?> <?= $notesOnlyLocked||!$schemaReady||!$providers?'disabled required':($editing&&$currentProviderUserId===null?'':'required') ?><?= $hasError('provider_user_id')?' aria-invalid="true"':'' ?>>
@@ -210,9 +210,11 @@ if ($patientId !== '') {
 <?php elseif(!$providers): ?><option value="<?= (int)($currentProviderUserId??0)?:'' ?>"><?= esc(lang('DoctorScheduling.noEligibleProviders')) ?></option>
 <?php else: ?><?php if($editing&&$currentProviderUserId!==null&&!$isCurrentProviderActive): ?><option value="<?= $currentProviderUserId ?>" data-picker-retired <?= $selectedProviderId===$currentProviderUserId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forInactiveOption($currentProviderUserId,$storedChairName)) ?></option><?php elseif($editing&&$currentProviderUserId===null&&$storedChairName!==''): ?><option value="" <?= $selectedProviderId===''?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forUnassignedOption($storedChairName)) ?></option><?php else: ?><option value=""><?= esc(lang('DoctorScheduling.selectDoctor')) ?></option><?php endif; ?>
 <?php foreach($providers as $provider):$pId=(int)($provider['user_id']??$provider['id']??0);$pName=(string)($provider['name']??trim(($provider['first_name']??'').' '.($provider['last_name']??''))); ?><option value="<?= $pId ?>"<?php if (!empty($provider['preferred_room_id'])): ?> data-preferred-room="<?= (int)$provider['preferred_room_id'] ?>"<?php endif ?> <?= $selectedProviderId===$pId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($pId,$pName)) ?></option><?php endforeach;endif; ?></select>
+<p id="providerSelect-available" class="records-note" role="status" aria-atomic="true" hidden
+   data-label="<?= esc(lang('DoctorSchedulingOutcome.availableDoctors'), 'attr') ?>"></p>
 </div>
 <div class="form-field"><label for="roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
-<select id="roomSelect" name="room_id" data-appointment-room required
+<select id="roomSelect" aria-describedby="roomSelect-available" name="room_id" data-appointment-room required
     <?php if ($schemaReady && !$notesOnlyLocked && count($rooms) > 1): ?>
         data-studio-local-picker data-placeholder="<?= esc(lang('ClinicRooms.select'), 'attr') ?>"
         data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>"
@@ -228,6 +230,8 @@ if ($patientId !== '') {
     <option value="<?= (int) $room['id'] ?>" <?= $selectedRoomId === (string) $room['id'] ? 'selected' : '' ?>><?= esc($roomLabel) ?></option>
 <?php endforeach ?>
 </select>
+<p id="roomSelect-available" class="records-note" role="status" aria-atomic="true" hidden
+   data-label="<?= esc(lang('DoctorSchedulingOutcome.availableRooms'), 'attr') ?>"></p>
 <?php if (!$notesOnlyLocked && array_column($providers, 'preferred_room_id')): ?>
 <button type="button" class="button secondary" id="booking-preferred-room" hidden>
     <?= esc(lang('ClinicRooms.suggested')) ?> <bdi></bdi>

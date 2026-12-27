@@ -99,7 +99,7 @@ if ($clinicToday === null) {
                         <option value=""><?= esc(lang('DoctorScheduling.noEligibleProviders')) ?></option>
                     </select>
                 <?php else: ?>
-                    <select dir="ltr" style="text-align: start;" name="provider_user_id" id="<?= esc($fieldPrefix) ?>providerSelect" class="<?= esc($inputClass) ?>" data-appointment-provider data-no-select2 required<?= $fieldError('provider_user_id') !== '' ? ' aria-invalid="true"' : '' ?>>
+                    <select dir="ltr" style="text-align: start;" name="provider_user_id" id="<?= esc($fieldPrefix) ?>providerSelect" class="<?= esc($inputClass) ?>" data-appointment-provider aria-describedby="<?= esc($fieldPrefix) ?>providerSelect-available" data-no-select2 required<?= $fieldError('provider_user_id') !== '' ? ' aria-invalid="true"' : '' ?>>
                         <option value=""><?= esc(lang('DoctorScheduling.selectDoctorPlaceholder')) ?></option>
                         <?php foreach ($providers as $provider): ?>
                             <?php
@@ -110,15 +110,19 @@ if ($clinicToday === null) {
                             <option value="<?= $pId ?>" <?= ($selectedProviderId === $pId) ? 'selected' : '' ?>><?= esc($pLabel) ?></option>
                         <?php endforeach; ?>
                     </select>
+<p id="<?= esc($fieldPrefix) ?>providerSelect-available" class="records-note" role="status" aria-atomic="true" hidden
+   data-label="<?= esc(lang('DoctorSchedulingOutcome.availableDoctors'), 'attr') ?>"></p>
                     <?php if ($fieldError('provider_user_id') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('provider_user_id')) ?></p><?php endif; ?>
                 <?php endif; ?>
             </div>
         <div>
             <label for="<?= esc($fieldPrefix) ?>roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
-            <select id="<?= esc($fieldPrefix) ?>roomSelect" class="<?= esc($inputClass) ?>" name="room_id" data-appointment-room data-no-select2 required <?= !$schemaReady || !$rooms ? 'disabled' : '' ?><?= $fieldError('room_id') !== '' ? ' aria-invalid="true"' : '' ?>>
+            <select id="<?= esc($fieldPrefix) ?>roomSelect" aria-describedby="<?= esc($fieldPrefix) ?>roomSelect-available" class="<?= esc($inputClass) ?>" name="room_id" data-appointment-room data-no-select2 required <?= !$schemaReady || !$rooms ? 'disabled' : '' ?><?= $fieldError('room_id') !== '' ? ' aria-invalid="true"' : '' ?>>
                 <option value=""><?= esc(lang(!$schemaReady ? 'DoctorScheduling.schemaNotReadyTitle' : (!$rooms ? 'ClinicRooms.noneAvailable' : 'ClinicRooms.select'))) ?></option>
                 <?php foreach ($rooms as $room): ?><option value="<?= (int) $room['id'] ?>" <?= $selectedRoomId === (string) $room['id'] ? 'selected' : '' ?>><?= esc($room['name']) ?></option><?php endforeach ?>
-            </select><p class="field-help"><?= esc(lang('ClinicRooms.bookingHelp')) ?></p>
+            </select>
+<p id="<?= esc($fieldPrefix) ?>roomSelect-available" class="records-note" role="status" aria-atomic="true" hidden
+   data-label="<?= esc(lang('DoctorSchedulingOutcome.availableRooms'), 'attr') ?>"></p><p class="field-help"><?= esc(lang('ClinicRooms.bookingHelp')) ?></p>
         </div>
         <div>
             <label for="<?= esc($fieldPrefix) ?>appointmentDate" ><?= esc(lang('UI.appointmentDateRequired')) ?></label>
