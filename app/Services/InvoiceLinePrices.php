@@ -5,6 +5,19 @@ namespace App\Services;
 /** Replay signed financial changes without modifying the clinical record. */
 final class InvoiceLinePrices
 {
+    /** Redact display copies only. Keep the original snapshot and replay inputs intact. */
+    public static function forDisplay(array $prices, array $sources): array
+    {
+        $visible = array_column($sources, 'procedure_name', 'id');
+        foreach ($prices as $key => $line) {
+            $id = (int)($line['id'] ?? $key);
+            if (!isset($visible[$id])) {
+                $prices[$key]['name'] = lang('Finance.affectedCharge').' #'.$id;
+            }
+        }
+        return $prices;
+    }
+
     public static function current(array $position, array $lines, ?string $unit): array
     {
         $invoice = $position['original'];

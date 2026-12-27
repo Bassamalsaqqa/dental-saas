@@ -9,6 +9,7 @@ function check(bool $ok, string $message): void
     if (!$ok) throw new RuntimeException($GLOBALS['locale'] . ' ' . $message);
 }
 require_once APPPATH . 'Services/FinanceWebMoney.php';
+require_once APPPATH . 'Services/InvoiceLinePrices.php';
 function old($name, $default) { return $default; }
 function helper($name) {}
 function asset_version($path) { return 'fixture'; }
@@ -20,6 +21,7 @@ function esc($text, $context = null) { return htmlspecialchars((string) $text, E
 function lang($key)
 {
     [$group, $name] = explode('.', $key, 2);
+    if ($key === 'Finance.affectedCharge') return $GLOBALS['financeLabels'][$name];
     check($group === 'InvoiceCorrections' && isset($GLOBALS['labels'][$name]), "Missing $key");
     return $GLOBALS['labels'][$name];
 }
@@ -81,6 +83,15 @@ $rows = [
 
 foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     $labels = require APPPATH . "Language/$locale/InvoiceCorrections.php";
+    $financeLabels = require APPPATH . "Language/$locale/Finance.php";
+    $sources = [['id'=>73,'entered_in_error'=>1], ['id'=>74,'procedure_name'=>'Other']];
+    $prices = ['73:15.00'=>['name'=>'Private'], '74:85.00'=>['name'=>'Other']];
+    $display = \App\Services\InvoiceLinePrices::forDisplay($prices, $sources);
+    check($display['73:15.00']['name'] === $financeLabels['affectedCharge'].' #73'
+        && $display['74:85.00']['name'] === 'Other', 'Only affected charge is concealed');
+    $snapshot = ['id'=>73, 'name'=>'Private', 'before'=>'15.00', 'after'=>'0.00'];
+    [$safe] = \App\Services\InvoiceLinePrices::forDisplay([$snapshot], $sources);
+    check($safe['name'] === $display['73:15.00']['name'] && $snapshot['name'] === 'Private', 'Preserve snapshot');
     $flash = ['correction_success'=>'<issued>'];
     $document = compact('correction') + ['applications'=>$rows, 'source_hash'=>'source-fixture'];
     $html = $view->render($document, true);

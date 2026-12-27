@@ -81,6 +81,13 @@ class InvoiceCorrections extends BaseController
                 ? 'InvoiceCorrections.discountTooLarge' : 'InvoiceCorrections.rejected'));
     }
 
+    private function displayPrices(int $clinic, int $invoice, array $prices): array
+    {
+        if (!$prices) return [];
+        $sources = (new \App\Services\MoneyTrailService())->invoiceLines($clinic, $invoice);
+        return \App\Services\InvoiceLinePrices::forDisplay($prices, $sources);
+    }
+
     public function index(int $invoiceId)
     {
         [$clinicId, $actor] = $this->context();
@@ -92,7 +99,7 @@ class InvoiceCorrections extends BaseController
         $options = $write ? $service->replacementOptions($clinicId, $position) : [];
         return $this->view('finance/corrections/index', $options + [
             'requestedCharge' => $this->request->getGet('charge'),
-            'priceLines' => $write ? $service->priceLines($position, $bookedUnit) : [],
+            'priceLines' => $write ? $this->displayPrices($clinicId, $invoiceId, $service->priceLines($position, $bookedUnit)) : [],
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
             'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(
                 $position['original'], $this->permissions()->hasPermission($actor, 'treatments', 'view'),
@@ -129,6 +136,10 @@ class InvoiceCorrections extends BaseController
 
     private function previewPage(array $preview, array $payload, int $actor)
     {
+        if (!empty($preview['line_price'])) {
+            $invoice = $preview['invoice'];
+            [$preview['line_price']] = $this->displayPrices((int)$invoice['clinic_id'], (int)$invoice['id'], [$preview['line_price']]);
+        }
         if (!$this->permissions()->maySeeTeamEarnings($actor)) {
             unset($preview['provider_impact']);
         }
@@ -190,6 +201,10 @@ class InvoiceCorrections extends BaseController
         $write = $this->canWrite($actor);
         $service = new InvoiceCorrectionService();
         $controls = $service->creditControls($clinicId, $document, $write);
+        if (!empty($document['snapshot']['line_price'])) {
+            [$document['snapshot']['line_price']] = $this->displayPrices($clinicId,
+                (int)$document['correction']['finance_id'], [$document['snapshot']['line_price']]);
+        }
         return $this->view('finance/corrections/document', $controls + [
             'title' => lang('InvoiceCorrections.document'), 'document' => $document,
             'idempotencyKey' => bin2hex(random_bytes(24)),
