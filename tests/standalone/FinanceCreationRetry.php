@@ -118,6 +118,23 @@ namespace {
     FinanceCreateRetry::trackCredit($fixture, $token, time() - 1);
     expect(FinanceCreateRetry::expiredCredit($fixture, $token), 'Recognize scoped expiry');
     expect(!FinanceCreateRetry::expiredCredit($fixture, $next), 'Unknown token stays denied');
+    FinanceCreateRetry::trackCredit($fixture, $next, time() + 20);
+    FinanceCreateRetry::trackCredit($fixture, $next, null);
+    expect(count($fixture->values['credit_retry_deadlines']) === 1 && FinanceCreateRetry::expiredCredit($fixture, $token),
+        'Remove only the consumed deadline');
+    $scan = new class {
+        public int $error = UPLOAD_ERR_NO_FILE;
+        public function getError(): int { return $this->error; }
+        public function isValid(): bool { return $this->error === UPLOAD_ERR_OK; }
+        public function getTempName(): string { return __FILE__; }
+    };
+    expect(FinanceCreateRetry::scanDigest($scan) === null && FinanceCreateRetry::scanDigest(null) === null, 'No scan');
+    foreach ([UPLOAD_ERR_PARTIAL, UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_CANT_WRITE] as $error) {
+        $scan->error = $error;
+        expect(FinanceCreateRetry::scanDigest($scan) === false, 'Failed upload cannot match absent scan');
+    }
+    $scan->error = UPLOAD_ERR_OK;
+    expect(FinanceCreateRetry::scanDigest($scan) === hash_file('sha256', __FILE__), 'Exact scan digest');
     $fixture->values['active_clinic_id'] = 19;
     expect(!FinanceCreateRetry::expiredCredit($fixture, $token), 'Cross-clinic expiry stays denied');
     echo "Finance creation fields, draft separation, language and provider recovery passed.\n";

@@ -1096,6 +1096,7 @@ class Finance extends BaseController
             return redirect()->to(site_url('finance/create?transaction_type=payment'))->with('error', lang('ReceiptHandoff.expired'));
         }
         if (isset($retry['creditRequest'])) {
+            FinanceCreateRetry::trackCredit(session(), $this->request->getGet('retry'), null);
             if (!$this->canCheckoutCredit()) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             $patient = $this->patientModel->where('clinic_id', $clinicId)->find((int)$retry['creditRequest']['patient_id']);
             if (!$patient) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -1713,12 +1714,12 @@ class Finance extends BaseController
                 return $this->expiredCreditHistory();
             }
             $original = $retry['creditRequest'] ?? null;
+            if ($original) FinanceCreateRetry::trackCredit(session(), $token, null);
             if (!$original || !$this->canCheckoutCredit()) {
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             }
-            $scan = $this->request->getFile('check_scan');
-            $digest = $scan && $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : null;
-            if ($digest !== $original['_check_scan_sha256']) {
+            $digest = FinanceCreateRetry::scanDigest($this->request->getFile('check_scan'));
+            if ($digest === false || $digest !== $original['_check_scan_sha256']) {
                 return $this->rejectCreation(['path'=>'finance/create', 'creditRequest'=>$original,
                     'until'=>$retry['until'], 'scanMismatch'=>true]);
             }
@@ -1828,8 +1829,8 @@ class Finance extends BaseController
                 $transactionStarted = true;
                 $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
                 unset($payload[config('Security')->tokenName], $payload['checkout_request_key'], $payload['return_to'], $payload['source_modal']);
-                $scan = $this->request->getFile('check_scan');
-                $payload['_check_scan_sha256'] = $scan && $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : null;
+                $payload['_check_scan_sha256'] = $this->retryingCredit
+                    ? $digest : FinanceCreateRetry::scanDigest($this->request->getFile('check_scan'));
                 if ($payload['_check_scan_sha256'] === false) {
                     throw new \RuntimeException('Unable to verify the uploaded check.');
                 }

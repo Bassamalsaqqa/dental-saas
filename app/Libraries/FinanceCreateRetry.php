@@ -44,10 +44,12 @@ final class FinanceCreateRetry
     }
 
     /** Only a scoped digest and deadline survive expiry. Never keep the claim past its TTL. */
-    public static function trackCredit(object $session, string $token, int $until): void
+    public static function trackCredit(object $session, string $token, ?int $until): void
     {
         $deadlines = $session->get('credit_retry_deadlines') ?? [];
-        $deadlines[hash('sha256', StudioContext::marker($session) . $token)] = $until;
+        $key = hash('sha256', StudioContext::marker($session) . $token);
+        if ($until === null) unset($deadlines[$key]);
+        else $deadlines[$key] = $until;
         $session->set('credit_retry_deadlines', array_slice($deadlines, -16, null, true));
     }
 
@@ -56,6 +58,13 @@ final class FinanceCreateRetry
         if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/D', $token)) return false;
         $key = hash('sha256', StudioContext::marker($session) . $token);
         return ($session->get('credit_retry_deadlines')[$key] ?? PHP_INT_MAX) <= time();
+    }
+
+    /** Null means deliberately absent. A failed upload must never match an absent scan. */
+    public static function scanDigest(?object $scan): string|false|null
+    {
+        if (!$scan || $scan->getError() === UPLOAD_ERR_NO_FILE) return null;
+        return $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : false;
     }
 
     /** Keep the canonical checkout separate from the editable draft. Only the scoped token goes to the browser. */
