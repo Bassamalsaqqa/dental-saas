@@ -333,7 +333,7 @@ if ($fallbackId) {
     $candidateLabel = clinic_review_label((int)$eu['id'], ($eu['name']??'') ?: ($eu['email']??''));
 ?>
 <option data-admin-label="<?= esc($candidateLabel, 'attr') ?>" value="<?= (int)$eu['id'] ?>" <?= $fallbackId ? 'selected' : '' ?>>
-<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
+<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??lang('UserRole.teamRole')) ?>]</option>
 <?php endforeach; ?>
 </select>
 </div>
@@ -371,7 +371,7 @@ if ($fallbackId) {
     $candidateLabel = clinic_review_label((int)$eu['id'], ($eu['name']??'') ?: ($eu['email']??''));
 ?>
 <option data-admin-label="<?= esc($candidateLabel, 'attr') ?>" value="<?= (int)$eu['id'] ?>" >
-<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
+<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??lang('UserRole.teamRole')) ?>]</option>
 <?php endforeach; ?>
 </select>
 </div>

@@ -114,7 +114,10 @@ final class RoleLabelsTest extends TestCase
                 $role = ['id'=>42,'clinic_id'=>null,'is_active'=>0,'is_system'=>1,'slug'=>$slug,'name'=>$definition['name']];
                 $translated = RoleLabels::displayName($role);
                 self::assertSame($locale === 'ar', (bool)preg_match('/\p{Arabic}/u', $translated));
-                self::assertSame($role['name'], RoleLabels::matchingDefaults($translated)[$slug]);
+                $padded = '  '.str_replace(' ', '   ', strtoupper($role['name'])).' ';
+                self::assertSame($translated, RoleLabels::displayName(['name'=>$padded] + $role));
+                self::assertSame($role['name'], RoleLabels::matchingDefaults(' '.str_replace(' ', '   ', $translated).' ')[$slug]);
+                self::assertSame([], RoleLabels::matchingDefaults(" \t "));
                 foreach ([['clinic_id'=>7], ['is_system'=>0], ['slug'=>'local'], ['name'=>'Custom'], ['name'=>'خاص']] as $changes) {
                     $custom = $changes + $role;
                     self::assertSame($custom['name'], RoleLabels::displayName($custom));

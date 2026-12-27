@@ -18,12 +18,14 @@ final class RoleLabels
         if (!array_key_exists('clinic_id', $role) || $role['clinic_id'] !== null || (int)($role['is_system'] ?? 0) !== 1) return $name;
         $slug = $role['slug'] ?? '';
         $canonical = \App\Config\Permissions::getDefaultRoles()[$slug]['name'] ?? null;
-        return $canonical && strcasecmp(trim($name), $canonical) === 0 ? lang('UserRole.builtIn_'.$slug) : $name;
+        return $canonical && strcasecmp(PersonNameSearch::normalize($name), $canonical) === 0 ? lang('UserRole.builtIn_'.$slug) : $name;
     }
 
     /** Slug and unmodified stored name, for scoped directory searches. */
     public static function matchingDefaults(string $term): array
     {
+        $term = PersonNameSearch::normalize($term);
+        if ($term === '') return [];
         $matches = [];
         foreach (\App\Config\Permissions::getDefaultRoles() as $slug=>$role) {
             if (mb_stripos(lang('UserRole.builtIn_'.$slug), $term) !== false) $matches[$slug] = $role['name'];
@@ -37,7 +39,7 @@ final class RoleLabels
             $id = (int) $role['id'];
             $name = self::displayName($role);
             $this->names[$id] = $name;
-            $key = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $name)));
+            $key = mb_strtolower(PersonNameSearch::normalize($name));
             $this->keys[$id] = $key;
             $scope = (int) $role['clinic_id'];
             $this->counts[$key][$scope] = ($this->counts[$key][$scope] ?? 0) + 1;

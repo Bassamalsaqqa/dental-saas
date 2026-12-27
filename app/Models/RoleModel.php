@@ -723,7 +723,9 @@ class RoleModel extends Model
     {
         foreach (RoleLabels::matchingDefaults($term) as $slug=>$name) {
             $query->orGroupStart()->where($prefix.'clinic_id', null)->where($prefix.'is_system', 1)
-                ->where($prefix.'slug', $slug)->where($prefix.'name', $name)->groupEnd();
+                ->where($prefix.'slug', $slug)
+                ->where("BINARY LOWER(TRIM(REGEXP_REPLACE({$prefix}name, '[[:space:]]+', ' '))) =", strtolower($name))
+                ->groupEnd();
         }
     }
 
@@ -740,7 +742,7 @@ class RoleModel extends Model
             $query->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinic)->groupEnd()
                 ->where('slug !=', 'super_admin');
         }
-        $search = trim($filters['search'] ?? '');
+        $search = \App\Libraries\PersonNameSearch::normalize($filters['search'] ?? '');
         if ($search !== '') {
             // The builder binds the value and supplies ESCAPE. Treat the typed query as literal text.
             $term = $search;
