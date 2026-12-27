@@ -95,6 +95,45 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return (int)$this->db->insertID();
     }
 
+    public function testCorroboratedLegacyZeroIsNeitherPaidNorCollectible(): void
+    {
+        $clinic = $this->clinic;
+        $other = $this->record(20);
+        $id = $this->record(100, overrides: ['discount_amount'=>10, 'tax_amount'=>9, 'total_amount'=>0,
+            'amount_original'=>0, 'balance_due'=>99]);
+        $read = new \App\Services\InvoiceCorrectionReadService($this->db);
+        $projection = $read->datedReceivableProjection($clinic, '9999-12-31', [$id]);
+        $row = $this->db->query($projection)->getRowArray();
+        self::assertSame(1, (int)$row['invalid']);
+        self::assertNull($row['remaining']);
+        self::assertArrayNotHasKey($id, $read->replacementBalances($clinic, [$id]));
+        $this->reject(fn() => $read->positions($clinic, [$id]));
+        $picker = (new \App\Services\FinanceStatementReadService($this->db))->openInvoices($clinic, $this->patient, 'ILS');
+        self::assertTrue($picker['uncertain']);
+        self::assertNotContains($id, array_map('intval', array_column($picker['rows'], 'id')));
+        foreach ([''=>'currentBalanceUnavailable', '/invoice'=>'historicalBalanceUnavailable'] as $suffix=>$label) {
+            $page = $this->withSession()->get("/finance/$id$suffix");
+            $page->assertStatus(200);
+            $page->assertSee('99.00');
+            $page->assertSee(lang('Finance.'.$label));
+        }
+        $writer = new \App\Services\FinanceSettlementService($this->db);
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $this->reject(fn() => $requests->issue($clinic, $this->actor, 'payment', [$id]));
+        $wire = $requests->issue($clinic, $this->actor, 'bulk_settle', [$other, $id]);
+        $this->reject(fn() => $writer->bulkSettle($clinic, [$other, $id], $this->actor, [], $wire));
+        self::assertSame(0, $this->db->table('finance_payments')->whereIn('finance_id', [$other,$id])->countAllResults());
+        self::assertTrue($this->db->transBegin());
+        try {
+            (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $id, true);
+            self::fail('Accepted a correction on conflicting original terms');
+        } catch (\DomainException $error) {
+            self::assertSame(lang('Finance.settlementConflictHelp'), $error->getMessage());
+        } finally {
+            $this->db->transRollback();
+        }
+    }
+
     private function day(): string
     {
         return \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();

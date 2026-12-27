@@ -2239,7 +2239,10 @@ class Finance extends BaseController
 
     private function documentContext(int $clinicId, array $finance): array
     {
-        $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], $clinicId)[0];
+        // The original document remains readable while the shared projection declines settlement.
+        if (!\App\Services\FinanceWebMoney::conflictingInvoiceTotal($finance)) {
+            $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], $clinicId)[0];
+        }
         $patient = !empty($finance['patient_id'])
             ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id'])
             : null;

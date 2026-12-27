@@ -14,15 +14,32 @@ final class FinanceWebMoney
         $tax = (float)($row['tax_amount'] ?? 0);
         $calculated = round($base + $tax, 2);
         $total = $row['total_amount'] ?? $calculated;
-        // Some older invoices defaulted both totals to zero. Require an independent matching balance.
-        if (($row['transaction_type'] ?? '') === 'invoice' && is_numeric($total) && (float)$total === 0.0
-            && $calculated > 0 && (float)($row['amount_original'] ?? 0) === 0.0
-            && ($row['payment_status'] ?? '') === 'pending' && (float)($row['amount_paid'] ?? 0) === 0.0
-            && is_numeric($row['balance_due'] ?? null) && (float)$row['balance_due'] === $calculated) {
-            $total = $calculated;
-        }
+        if (self::conflictsWithLine($row, $calculated)) $total = $calculated;
         $percent = (float)($row['tax_percentage'] ?? 0);
         return [$total, !$percent && $base > 0 ? round($tax / $base * 100, 2) : $percent];
+    }
+
+    /** Corroboration for display only. Never convert this discrepancy into a receivable. */
+    public static function conflictingInvoiceTotal(array $row): bool
+    {
+        return self::conflictsWithLine($row, round((float)($row['amount'] ?? 0) - (float)($row['discount_amount'] ?? 0)
+            + (float)($row['tax_amount'] ?? 0), 2));
+    }
+
+    private static function conflictsWithLine(array $row, float $calculated): bool
+    {
+        $total = $row['total_amount'] ?? null;
+        return is_numeric($total) && (float)$total === 0.0 && ($row['transaction_type'] ?? '') === 'invoice'
+            && $calculated > 0 && (float)($row['amount_original'] ?? 0) === 0.0
+            && ($row['payment_status'] ?? '') === 'pending' && (float)($row['amount_paid'] ?? 0) === 0.0
+            && is_numeric($row['balance_due'] ?? null) && (float)$row['balance_due'] === $calculated;
+    }
+
+    public static function requireConsistentInvoiceTotal(array $row): void
+    {
+        if (self::conflictingInvoiceTotal($row)) {
+            throw new \DomainException(lang('Finance.settlementConflictHelp'));
+        }
     }
 
     /** @return array{?float,string,?float,bool} Original amount, unit, rate and display eligibility. */

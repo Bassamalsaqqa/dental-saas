@@ -133,7 +133,7 @@ final class FinanceDocumentSummary
     /** Same position as the patient file, separate from the original document used for receipt evidence. */
     public static function invoicePosition(array $row, ?array $position, int $count, string $unit, string $baseCurrency, string $today): array
     {
-        if (!self::verifiedPosition((int) $row['id'], $position, $count, $unit)) {
+        if (FinanceWebMoney::conflictingInvoiceTotal($row) || !self::verifiedPosition((int) $row['id'], $position, $count, $unit)) {
             $unknown = ['due' => null, 'eligible' => false, 'status' => 'unknown'];
             // A legacy paid flag cannot authorize collection or prove a cash receipt.
             if (!$count && $position && (int)($position['id'] ?? 0) === (int)$row['id']

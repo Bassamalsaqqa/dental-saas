@@ -84,6 +84,7 @@ class FinanceSettlementService
         // correction projection performs current reads without acquiring another
         // invoice parent, preserving ascending multi-invoice lock ordering.
         if (($row['transaction_type'] ?? '') === 'invoice') {
+            FinanceWebMoney::requireConsistentInvoiceTotal($row);
             $corrections = new InvoiceCorrectionService($this->db);
             if ($corrections->hasEffects($clinicId, $id, true)) {
                 return $corrections->position($clinicId, $id, true);

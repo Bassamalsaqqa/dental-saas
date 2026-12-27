@@ -4,7 +4,7 @@ use App\Services\FinanceCashReadService;
 
 if (PHP_SAPI !== 'cli') exit(2);
 function lang($key) { return $key; }
-foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'StandaloneReceiptProjection', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
+foreach (['FinanceWebMoney', 'FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'StandaloneReceiptProjection', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
     require dirname(__DIR__, 2) . "/app/Services/$name.php";
 }
 $cash = ['booked_currency' => 'ILS', 'method' => 'cash', 'total_amount' => '100.00',
@@ -58,6 +58,19 @@ $payment = ['finance_id'=>1, 'type'=>'payment', 'amount'=>40, 'booked_unit'=>'IL
 $check = static function (bool $pass): void {
     if (!$pass) throw new RuntimeException('Unreconciled patient account');
 };
+$conflict = ['amount'=>100, 'amount_original'=>0, 'discount_amount'=>10, 'tax_amount'=>9,
+    'total_amount'=>0, 'amount_paid'=>0, 'balance_due'=>99, 'payment_status'=>'pending'] + $invoice;
+$check(App\Services\FinanceWebMoney::documentTerms($conflict)[0] === 99.0);
+$check(App\Services\FinanceDocumentSummary::invoicePosition($conflict, ['remaining'=>0] + $position, 1, 'ILS', 'ILS', '2026-12-01')
+    === ['due'=>null, 'eligible'=>false, 'status'=>'unknown']);
+foreach ([['balance_due'=>98], ['total_amount'=>null], ['amount_original'=>100], ['discount_amount'=>109],
+          ['payment_status'=>'paid'], ['amount_paid'=>1], ['transaction_type'=>'expense']] as $other) {
+    App\Services\FinanceWebMoney::requireConsistentInvoiceTotal($other + $conflict);
+}
+try {
+    App\Services\FinanceWebMoney::requireConsistentInvoiceTotal($conflict);
+    throw new RuntimeException('Conflicting total accepted');
+} catch (DomainException $expected) {}
 foreach ([[], [1=>$position], [1=>['history_unknown'=>1,'payment_count'=>0] + $position]] as $positions) {
     $unknown = App\Services\FinanceDocumentSummary::patientAccount([$invoice], [], $positions, 'ILS', '2026-12-01');
     $check($unknown['open'] === null && !$unknown['eligible']

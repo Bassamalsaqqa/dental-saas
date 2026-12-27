@@ -142,7 +142,13 @@ final class InvoiceCorrectionReadService
         if ($start !== null) { $where .= ' AND ' . $docDate . ' >= ' . $this->db->escape($start); }
         if ($end !== null) { $where .= ' AND ' . $docDate . ' <= ' . $this->db->escape($end); }
         $where .= $invoiceWhere;
-        $gross = $this->db->fieldExists('total_amount','finances') ? 'COALESCE(f.total_amount, f.amount-COALESCE(f.discount_amount,0)+COALESCE(f.tax_amount,0))' : '(f.amount-COALESCE(f.discount_amount,0)+COALESCE(f.tax_amount,0))';
+        $hasTotal = $this->db->fieldExists('total_amount', 'finances');
+        $line = '(f.amount-COALESCE(f.discount_amount,0)+COALESCE(f.tax_amount,0))';
+        $gross = $hasTotal ? "COALESCE(f.total_amount, {$line})" : $line;
+        // Mirror FinanceWebMoney::conflictingInvoiceTotal on the original terms, before any corrections.
+        $original = $this->db->fieldExists('amount_original', 'finances') ? 'COALESCE(f.amount_original,0)' : '0';
+        $conflict = $hasTotal ? "COALESCE(f.total_amount=0 AND {$original}=0 AND f.payment_status='pending'
+            AND COALESCE(f.amount_paid,0)=0 AND f.balance_due>0 AND f.balance_due=ROUND({$line},2),0)" : '0';
         // All amount columns below are persisted base-currency amounts, never original currencies.
         $historyAppCut = $cut === null ? '' : ' AND history_a.created_at <= ' . $cut;
         $activeApps = "SELECT a.* FROM {$a} a WHERE a.clinic_id={$clinic}{$applicationSelection}{$appCut} AND NOT EXISTS (SELECT 1 FROM {$r} r WHERE r.clinic_id=a.clinic_id AND r.application_id=a.id{$returnCut})";
@@ -178,7 +184,7 @@ final class InvoiceCorrectionReadService
             $linkAmount = 'COALESCE(links.amount,0)';
             $linkHistory = '(links.invoice_id IS NOT NULL)';
         }
-        $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,({$gross})+COALESCE(c.increases,0) gross,COALESCE(c.increases,0) increases,
+        $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$conflict} total_conflict,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,({$gross})+COALESCE(c.increases,0) gross,COALESCE(c.increases,0) increases,
             COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
             {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,(COALESCE(c.invalid,0) OR {$moveGap}) credit_invalid,
             COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0)+{$linkAmount} incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
@@ -203,9 +209,9 @@ final class InvoiceCorrectionReadService
         $project = $asOf === null && !$allBalances ? 'affected>0' : '1=1';
         $missingEvidence = $partialCorrectionSchema ? 1 : 0;
         $normalized = "SELECT x.*,adjustments+({$legacy}) effective_adjustments,({$project}) projected,
-            CASE WHEN ({$project}) THEN ({$missingEvidence}=1 OR edited_after_cutoff=1 OR currency_gap=1 OR gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming<0 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
+            CASE WHEN total_conflict THEN 1 WHEN ({$project}) THEN ({$missingEvidence}=1 OR edited_after_cutoff=1 OR currency_gap=1 OR gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming<0 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
             FROM ({$raw}) x";
-        return "SELECT n.*,CASE WHEN projected THEN GREATEST(0,gross-credits-cash-effective_adjustments+outgoing-incoming) ELSE cached_balance END remaining,
+        return "SELECT n.*,CASE WHEN total_conflict THEN NULL WHEN projected THEN GREATEST(0,gross-credits-cash-effective_adjustments+outgoing-incoming) ELSE cached_balance END remaining,
             CASE WHEN projected THEN LEAST(GREATEST(0,cash-outgoing+incoming),GREATEST(0,cash+effective_adjustments-outgoing+incoming-gross+credits)) ELSE 0 END patient_credit,
             cash+effective_adjustments ledger_settled FROM ({$normalized}) n";
     }

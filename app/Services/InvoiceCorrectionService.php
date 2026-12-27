@@ -178,6 +178,7 @@ class InvoiceCorrectionService
         if ($asOf !== null && !preg_match('/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2})?$/D', $asOf)) { throw new \DomainException('Invalid position date.'); }
         if ($asOf !== null && strlen($asOf) === 10) { $asOf .= ' 23:59:59'; }
         $row = $this->invoice($clinic, $invoice, $locked);
+        FinanceWebMoney::requireConsistentInvoiceTotal($row);
         $gross = isset($row['total_amount']) ? InvoiceCorrectionMoney::nonNegative($row['total_amount']) : InvoiceCorrectionMoney::sum(InvoiceCorrectionMoney::nonNegative($row['amount']), -InvoiceCorrectionMoney::nonNegative($row['discount_amount'] ?? 0), InvoiceCorrectionMoney::nonNegative($row['tax_amount'] ?? 0));
         $payments = $this->rows('finance_payments', ['clinic_id' => $clinic, 'finance_id' => $invoice], $locked, $asOf, 'payment_date');
         $cash = 0; $adjustments = 0;
