@@ -103,11 +103,40 @@ class MoneyTrailService
         return [$finances, $invoiceIds, $financeSettlements];
     }
 
+    /** Current statement credit needs complete children per receipt but no invoice or clinical trail. */
+    public function statementReceipts(int $clinic, int $patient, string $base, string $today): \Generator
+    {
+        $booking = (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at');
+        $projection = new StandaloneReceiptProjection($this->db);
+        $last = 0;
+        do {
+            $rows = $this->db->table('finances f')->select('f.*')->select($booking.' AS booked_currency', false)
+                ->where(['f.clinic_id'=>$clinic, 'f.patient_id'=>$patient, 'f.id >'=>$last])
+                ->whereIn('f.transaction_type', ['payment', 'refund'])
+                ->groupStart()->where('f.payment_status', null)->orWhere('f.payment_status !=', 'cancelled')->groupEnd()
+                ->groupStart()->where('f.expense_category', null)->orWhere('f.expense_category !=', 'inventory_cogs')->groupEnd()
+                ->orderBy('f.id')->limit(FinanceStatementReadService::PAGE_SIZE)->get()->getResultArray();
+            if (!$rows) break;
+            $last = (int)end($rows)['id'];
+            $children = $projection->ledgerPayments($rows, $clinic);
+            $documents = $projection->withBalances($rows, $clinic, $children);
+            $payments = [];
+            foreach ($children as $group) {
+                foreach ($group as $child) $payments[] = $child + ['transaction_type'=>'payment'];
+            }
+            $batch = $this->patientLedgerAccount($clinic, $patient, $base, $today,
+                ['finance_rows'=>$documents, 'payment_rows'=>$payments])['patientAccount'];
+            // A batch of refunds alone has no balance. Its units still constrain the account.
+            yield [$batch, array_unique(array_column($rows, 'booked_currency')), in_array('payment', array_column($rows, 'transaction_type'), true)];
+        } while (count($rows) === FinanceStatementReadService::PAGE_SIZE);
+    }
+
     /** Complete ledger or balance-only trail. Never pass a timeline page. */
     public function patientLedgerAccount(int $clinic, int $patient, string $base, string $today, array $trail): array
     {
         [$finances, $invoiceIds, $financeSettlements] = self::patientLedgerRows($trail);
-        $positions = (new FinanceObligationReadService($this->db))->patientPositions($clinic, $patient, array_keys($invoiceIds));
+        $positions = $invoiceIds
+            ? (new FinanceObligationReadService($this->db))->patientPositions($clinic, $patient, array_keys($invoiceIds)) : [];
         [$receiptCredits, $receiptRestrictions, $paymentsByFinance] = (new ReceiptAllocation($this->db))
             ->patientCreditState($clinic, $finances, $today, $trail['payment_rows'] ?? []);
         $patientAccount = FinanceDocumentSummary::patientAccount(

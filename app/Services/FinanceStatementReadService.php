@@ -184,10 +184,13 @@ final class FinanceStatementReadService
                 . " AND EXISTS (SELECT 1 FROM {$table} f WHERE f.clinic_id={$clinic} AND f.id=positions.id AND "
                 . FinanceObligationReadService::NON_SALARY . ')';
         }
+        // Closing correction credit comes from the same dated position as gross debt.
+        $credit = $kind === 'patient' ? ", CASE WHEN payment_status='cancelled' THEN 0
+            WHEN history_unknown OR payment_count<>all_payment_count THEN NULL ELSE patient_credit END invoice_credit" : '';
         $rows = "SELECT id, id finance_id, transaction_id,
                 COALESCE(transaction_date,DATE(created_at)) document_date,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining,
-                history_unknown, booked_currency currency
+                history_unknown, booked_currency currency{$credit}
             FROM ({$sql}) positions WHERE {$condition}";
         return [$rows, $gap];
     }
@@ -321,9 +324,9 @@ final class FinanceStatementReadService
                 $current = null;
                 if (!$explicitEnd && $end === '9999-12-31') {
                     $trail = new MoneyTrailService($this->db, false);
-                    $current = $trail->patientLedgerAccount($clinic, $scope, $base,
-                        ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate(),
-                        $trail->forPatient($clinic, $scope, balanceOnly: true))['patientAccount'];
+                    $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+                    $current = FinanceDocumentSummary::statementAccount($statement, $base,
+                        $trail->statementReceipts($clinic, $scope, $base, $today));
                 }
                 $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement, $current);
             }
@@ -376,8 +379,13 @@ final class FinanceStatementReadService
         $unit = FinanceBookedCurrency::normalizedUnit('currency');
         $before = $openingGap ? 'NULL' : "IF(currency='UNKNOWN' OR opening_unknown, NULL, opening_amount)";
         $after = $closingGap ? 'NULL' : "IF(currency='UNKNOWN' OR closing_unknown, NULL, closing_amount)";
+        $patient = $kind === 'patient' && $end === '9999-12-31';
+        $creditColumn = $patient ? ', invoice_credit' : '';
+        $closingCredit = $patient ? ', MAX(IF(final_position, invoice_credit, NULL)) invoice_credit' : '';
+        $creditTotal = $patient ? 'IF(COUNT(invoice_credit) OVER bucket=COUNT(*) OVER bucket,
+            SUM(invoice_credit) OVER bucket,NULL) total_credit,' : '';
         $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
-                {$before} opening, {$after} closing FROM (
+                {$before} opening, {$after} closing{$creditColumn} FROM (
             SELECT id, MAX(finance_id) finance_id,
                 IF(MAX(final_position),MAX(IF(final_position,transaction_id,NULL)),MAX(transaction_id)) transaction_id,
                 IF(MAX(final_position),MAX(IF(final_position,document_date,NULL)),MAX(document_date)) document_date,
@@ -385,16 +393,16 @@ final class FinanceStatementReadService
                 MAX(IF(final_position,0,history_unknown)) opening_unknown,
                 MAX(IF(final_position,history_unknown,0)) closing_unknown,
                 SUM(IF(final_position,0,ROUND(COALESCE(remaining,0),2))) opening_amount,
-                SUM(IF(final_position,ROUND(COALESCE(remaining,0),2),0)) closing_amount
+                SUM(IF(final_position,ROUND(COALESCE(remaining,0),2),0)) closing_amount{$closingCredit}
             FROM ({$positions}) dated GROUP BY id) paired";
         // With no opening cutoff each ID occurs once. Keep the expensive
         // evidence expressions behind a non-mergeable derived table.
         if ($start === '1000-01-01') {
             $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
-                    {$before} opening, {$after} closing FROM (
+                    {$before} opening, {$after} closing{$creditColumn} FROM (
                 SELECT id, finance_id, transaction_id, document_date, {$unit} currency,
                     0 opening_unknown, history_unknown closing_unknown, 0 opening_amount,
-                    ROUND(COALESCE(remaining,0),2) closing_amount
+                    ROUND(COALESCE(remaining,0),2) closing_amount{$creditColumn}
                 FROM ({$closing}) dated LIMIT 18446744073709551615) unpaired";
         }
         $visible = '1';
@@ -414,6 +422,7 @@ final class FinanceStatementReadService
             SELECT scoped.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, document_date DESC, id DESC) seq,
                 SUM(eligible) OVER () eligible_count,
                 ROW_NUMBER() OVER bucket currency_row,
+                {$creditTotal}
                 IF(COUNT(opening) OVER bucket=COUNT(*) OVER bucket,SUM(opening) OVER bucket,NULL) total_opening,
                 IF(COUNT(closing) OVER bucket=COUNT(*) OVER bucket,SUM(closing) OVER bucket,NULL) total_closing,
                 IF(COUNT(movement) OVER bucket=COUNT(*) OVER bucket,SUM(movement) OVER bucket,NULL) total_movement
@@ -421,12 +430,14 @@ final class FinanceStatementReadService
                 FROM ({$balances}) balances) scoped WINDOW bucket AS (PARTITION BY currency)
             ) ranked WHERE currency_row=1 OR ({$range}) ORDER BY seq";
         $totals = $rows = [];
+        $invoiceCredit = [];
         $count = $delivered = 0;
         foreach ($this->stream($documents, $page === null ? 150 : $size) as $batch) {
             $detail = [];
             foreach ($batch as $row) {
                 $count = (int) $row['eligible_count'];
                 if ($row['currency_row'] == 1) {
+                    if ($patient) $invoiceCredit[$row['currency']] = $row['total_credit'];
                     $totals[$row['currency']] = self::amounts([
                         'opening' => $row['total_opening'], 'movement' => $row['total_movement'], 'closing' => $row['total_closing'],
                     ]);
@@ -470,6 +481,7 @@ final class FinanceStatementReadService
             . ($currency === '' ? '' : " AND {$unit}=" . $this->db->escape($currency))
             . ' ORDER BY event_date DESC, source_rank ASC, id DESC';
         $result = compact('totals', 'currencies');
+        if ($patient) $result['invoice_credit'] = $invoiceCredit;
         $result['undated_expense_cash'] = $cash->hasUndatedExpenseCash($clinic, $scope);
         $result += ['rows' => $rows, 'rows_count' => $count, 'rows_page' => $number, 'events' => []];
         $count = $currency === '' ? array_sum($eventCounts) : ($eventCounts[$currency] ?? 0);

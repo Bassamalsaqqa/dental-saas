@@ -351,20 +351,8 @@ final class ReceiptAllocation
             }
         }
         $candidates = array_diff_key($candidates, $reasons);
-        if ($candidates && $patientIds) {
-            $refundsByPatient = [];
-            foreach (array_chunk(array_keys($patientIds), 200) as $pBatch) {
-                foreach ($this->db->table('finances')
-                    ->select('id, patient_id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
-                    ->where('clinic_id', $clinic)
-                    ->whereIn('patient_id', $pBatch)
-                    ->where('transaction_type', 'refund')
-                    ->where('payment_status !=', 'cancelled')
-                    ->orderBy('id')
-                    ->get()->getResultArray() as $ref) {
-                    $refundsByPatient[(int) $ref['patient_id']][] = $ref;
-                }
-            }
+        if (!$candidates) return $reasons;
+        foreach ($this->refundBatches($clinic, array_keys($patientIds)) as $refundsByPatient) {
             foreach ($candidates as $fid => $receipt) {
                 $pid = (int) ($receipt['patient_id'] ?? 0);
                 if (empty($refundsByPatient[$pid])) {
@@ -406,6 +394,28 @@ final class ReceiptAllocation
             }
         }
         return $reasons;
+    }
+
+    /** Keep legacy refund evidence bounded even on a long-running patient account. */
+    private function refundBatches(int $clinic, array $patients): \Generator
+    {
+        foreach (array_chunk($patients, 200) as $batch) {
+            $last = 0;
+            do {
+                $rows = $this->db->table('finances')
+                    ->select('id, patient_id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
+                    ->where('clinic_id', $clinic)
+                    ->whereIn('patient_id', $batch)
+                    ->where('transaction_type', 'refund')
+                    ->where('payment_status !=', 'cancelled')
+                    ->where('id >', $last)->orderBy('id')->get(500)->getResultArray();
+                if (!$rows) break;
+                $last = (int)end($rows)['id'];
+                $grouped = [];
+                foreach ($rows as $row) $grouped[(int)$row['patient_id']][] = $row;
+                yield $grouped;
+            } while (count($rows) === 500);
+        }
     }
 
     /** Missing keys mean the receipt needs review. Zero means verified but no free funds. */

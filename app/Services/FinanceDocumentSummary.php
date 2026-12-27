@@ -291,6 +291,39 @@ final class FinanceDocumentSummary
         ];
     }
 
+    /** Fold complete receipt batches into the statement's full-scope invoice position. */
+    public static function statementAccount(array $statement, string $base, iterable $batches): array
+    {
+        $unit = array_key_first($statement['totals']);
+        $valid = $statement['currencies'] === [$unit] && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
+        $invoice = $statement['invoice_credit'];
+        $hasEvidence = (bool)$invoice;
+        if (($invoice && !isset($invoice[$unit])) || !isset($statement['totals'][$unit]['closing'])) $valid = false;
+        $free = $verified = 0;
+        try {
+            foreach ($batches as [$batch, $units, $hasPayments]) {
+                foreach ($units as $booked) {
+                    if ($booked !== $unit) $valid = false;
+                }
+                if (!$hasPayments) continue;
+                $hasEvidence = true;
+                $amount = $batch['available_cents'];
+                if ($amount === null || $batch['unit'] !== $unit) $valid = false;
+                $free = InvoiceCorrectionMoney::sum($free, $amount ?? 0);
+                $verified = InvoiceCorrectionMoney::sum($verified, $batch['unit'] === $base ? ($amount ?? 0)
+                    : InvoiceCorrectionMoney::nonNegative($batch['verified_receipts'][$base] ?? 0));
+            }
+            if (!$valid || !$hasEvidence) {
+                return $verified ? ['verified_receipts'=>[$base=>InvoiceCorrectionMoney::decimal($verified)]] : [];
+            }
+            $available = InvoiceCorrectionMoney::sum($free, $invoice ? InvoiceCorrectionMoney::nonNegative($invoice[$unit]) : 0);
+            $gross = InvoiceCorrectionMoney::nonNegative($statement['totals'][$unit]['closing']);
+            return ['unit'=>$unit, 'net_cents'=>$gross - $available, 'available_cents'=>$available];
+        } catch (\DomainException) {
+            return [];
+        }
+    }
+
     /** Only show a current net when it reconciles to the complete statement, across all pages. */
     public static function statementBalance(array $statement, ?array $account): array
     {

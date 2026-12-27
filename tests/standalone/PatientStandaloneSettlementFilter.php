@@ -67,10 +67,12 @@ $paymentRows = [
 ];
 
 // Both the patient file and the statement must use the same complete ledger projection.
-foreach (['Controllers/Patient.php','Services/FinanceStatementReadService.php'] as $consumer) {
+foreach (['Controllers/Patient.php','Services/MoneyTrailService.php'] as $consumer) {
     checkStandaloneFilter(str_contains(file_get_contents(APPPATH . $consumer), '->patientLedgerAccount('), $consumer);
 }
 
+checkStandaloneFilter(str_contains(file_get_contents(APPPATH . 'Services/FinanceStatementReadService.php'), '->statementReceipts('),
+    'Statements must use complete receipt batches');
 $directIds = array_fill_keys(array_column(array_filter($finances,
     static fn(array $row): bool => !empty($row['standalone_receipt'])
 ), 'id'), true);

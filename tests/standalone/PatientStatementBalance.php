@@ -41,4 +41,22 @@ check(isset($partial['notice']) && $partial['verified_receipts'] === ['ILS'=>'89
 [, $ids, $payments] = MoneyTrailService::patientLedgerRows(['finance_rows'=>[$invoice,['standalone_receipt'=>['void_base'=>0]]+$receipt],
     'payment_rows'=>[['finance_id'=>1,'type'=>'void'],['finance_id'=>1,'type'=>'refund'],['finance_id'=>4,'type'=>'payment'],['finance_id'=>9,'type'=>'payment']]]);
 check($ids === [4=>true] && array_column($payments, 'type') === ['void','refund','payment']);
+// Correction credit is carried once from all closing invoices, even on an empty detail page.
+$positionTotals = ['invoice_credit'=>['ILS'=>'800.00']] + $statement;
+$chunks = (static function () use ($account, $receipt) {
+    for ($i = 1; $i <= 101; $i++) {
+        yield [$account([$receipt], [], [1=>$i === 101 ? 89000 : 0]), ['ILS'], true];
+    }
+})();
+$fold = static fn($scope, $batches) => FinanceDocumentSummary::statementAccount($scope, 'ILS', $batches);
+$folded = $fold($positionTotals, $chunks);
+check($folded === ['unit'=>'ILS','net_cents'=>691000,'available_cents'=>169000]);
+$verified = [$account([$receipt], [], [1=>89000]), ['ILS'], true];
+$unknown = [$account([$advance], [], []), ['ILS'], true];
+foreach ([[$verified,$unknown],[$unknown,$verified],[$verified,[[],['USD'],false]]] as $groups) {
+    check($fold($positionTotals, $groups) === ['verified_receipts'=>['ILS'=>'890.00']]);
+}
+check($fold(['invoice_credit'=>['ILS'=>null]] + $statement, [$verified]) === ['verified_receipts'=>['ILS'=>'890.00']]);
+check($fold(['invoice_credit'=>[],'totals'=>['ILS'=>['closing'=>0]]] + $statement, [$verified])['net_cents'] === -89000);
+check($fold($positionTotals, [])['net_cents'] === 780000);
 echo "Patient statement balances passed\n";
