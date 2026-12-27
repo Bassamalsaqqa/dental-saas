@@ -64,5 +64,15 @@ namespace {
             }
         }
     }
+    foreach ([true, false, 'false', 'true', 1, '1', ['enabled'=>true], null] as $value) {
+        foreach ([['finance_reports'=>['enabled'=>$value]], ['reports'=>$value]] as $features) {
+            $plans->features = $features;
+            if ($guard->canAccessFinanceReports(7) !== ($value === true)
+                || $guard->canAccessFinanceReports(7, true) !== ($value === true)
+                || $guard->financePageGrants(7)['finance'] !== ($value === true)) {
+                throw new RuntimeException('Finance report access requires an explicit boolean grant');
+            }
+        }
+    }
     echo "PASS money page grants and single plan lookup\n";
 }

@@ -186,8 +186,10 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
                 'created_at'=>$index === 253 ? '2026-11-01 00:00:00' : $date.' 09:00:00'];
         }
         $this->db->table('finances')->insertBatch($rows);
-        foreach (["\tils\r\n", 'I LS', 'ÍLS'] as $unit) {
-            $this->db->table('finances')->insert(array_replace($rows[0], ['transaction_id'=>bin2hex(random_bytes(9))]));
+        $references = [];
+        foreach (["\tils\r\n", 'I LS', 'ÍLS', 'ILS'] as $unit) {
+            $references[$unit] = bin2hex(random_bytes(9));
+            $this->db->table('finances')->insert(array_replace($rows[0], ['transaction_id'=>$references[$unit]]));
             $this->db->table('activity_logs')->insert([
                 'clinic_id'=>$this->clinic, 'entity_type'=>'finance', 'entity_id'=>$this->db->insertID(),
                 'action'=>'create', 'user_id'=>$this->actor, 'metadata'=>json_encode(['booked_currency'=>$unit]),
@@ -205,7 +207,15 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         }
         $cash = new FinanceCashReadService($this->db);
         $expected = $cash::filterEvents($cash->ledger($this->clinic, $date, $date)['rows'], '', 'in');
-        self::assertCount(258, $expected);
+        self::assertCount(259, $expected);
+        $incoming = array_column($expected, null, 'reference');
+        $canonical = $references['ILS'];
+        unset($references['ILS']);
+        self::assertSame(2.0, $incoming[$canonical]['signed_amount_base']);
+        foreach ($references as $reference) {
+            self::assertArrayHasKey($reference, $incoming);
+            self::assertNull($incoming[$reference]['signed_amount_base']);
+        }
         // The revenue table only includes verified amounts. Analysis preserves all known directions.
         $expected = array_values(array_filter($expected, static fn(array $row) => $row["signed_amount_base"] !== null));
         self::assertCount(255, $expected);
@@ -224,7 +234,7 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         self::assertSame(510.0, $next['amount']);
         self::assertSame([], $next['monthly']);
         self::assertNull($next['comparison']);
-        self::assertSame(3, $next['excluded']);
+        self::assertSame(4, $next['excluded']);
         self::assertSame(0, $next['excluded_period']);
         $filters = ['report_type'=>'overview','start_date'=>$date,'end_date'=>$date];
         $table = $this->report('buildDetailTables','overview')[0];
@@ -233,7 +243,10 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
             $result = $this->report('detailPage', $table, $filters, $page);
             array_push($actual, ...$result['rows']);
         }
-        self::assertSame(array_column($expected,'reference'), array_column($actual,'transaction_id'));
+        $recognized = array_column($actual,'transaction_id');
+        self::assertContains($canonical, $recognized);
+        foreach ($references as $reference) self::assertNotContains($reference, $recognized);
+        self::assertSame(array_column($expected,'reference'), $recognized);
         self::assertSame(array_column($expected,'base_currency'), array_column($actual,'base_currency'));
         $overview = $this->report('getOverviewReports', $date, $date);
         self::assertSame(510.0, $overview['summary']['revenue_this_period']);

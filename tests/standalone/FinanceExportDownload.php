@@ -21,6 +21,11 @@ namespace Config {
         public static function connect() { return new \CodeIgniter\Database\BaseConnection(); }
     }
 }
+namespace App\Filters {
+    class SubscriptionFilter {
+        public static function readOnly(int $clinic): bool { check($clinic === 17); return false; }
+    }
+}
 namespace App\Libraries {
     class IonAuth { public function getUserId() { return 8; } }
     class ApiRuntimeContext { public static function getUserId() { return null; } }
@@ -125,6 +130,7 @@ namespace {
             check($actor === 8 && $clinic === 17);
             return self::$member ? 2 : null;
         }
+        public function maySeeTeamEarnings($actor, $action) { return $actor === 8 && $action === "export"; }
         public function hasPermission($actor, $module, $action) {
             check([$actor,$module,$action] === [8,'finance','export']);
             return self::$permission;

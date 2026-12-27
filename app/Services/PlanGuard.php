@@ -488,12 +488,8 @@ class PlanGuard
 
     public function canAccessFinanceReports(int $clinicId, bool $requireExplicit = false): bool
     {
-        $features = $this->planFeatures($clinicId) ?? [];
-        if ($requireExplicit) {
-            return $this->explicitReportGrant($features);
-        }
-        return $this->featureEnabled($features, 'finance_reports.enabled')
-            || $this->featureEnabled($features, 'reports');
+        // Retain the optional argument for existing callers. All finance report paths require a boolean grant.
+        return $this->reportGrants($clinicId)['finance'];
     }
 
     private function explicitReportGrant(array $features): bool
@@ -511,14 +507,13 @@ class PlanGuard
         ];
     }
 
-    /** Keep legacy report visibility and the strict export grant independent on money pages. */
+    /** Report and export grants remain independent on money pages. */
     public function financePageGrants(int $clinicId): array
     {
         $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
         return [
             'attachments' => in_array($features['attachments']['enabled'] ?? null, [true, 1, '1'], true),
-            'finance' => $this->featureEnabled($features, 'finance_reports.enabled')
-                || $this->featureEnabled($features, 'reports'),
+            'finance' => $this->explicitReportGrant($features),
             'export' => ($features['exports']['enabled'] ?? null) === true,
         ];
     }
