@@ -35,7 +35,7 @@ foreach ($payments as $entry) {
         : ($fullVoid ? 'Finance.receiptVoided' : 'Finance.linkedVoid');
     $changes[$key][] = (!empty($entry['payment_date']) ? formatDate($entry['payment_date']) : lang('Finance.unknown')) . ' · '
         . \App\Services\FinanceDocumentSummary::method($entry['payment_method'] ?? null) . ' · '
-        . ProviderCurrencySummary::native($entry['amount'], $entry['booked_unit'] ?? null);
+        . '#' . (int) $entry['id'] . ' · ' . ProviderCurrencySummary::native($entry['amount'], $entry['booked_unit'] ?? null);
 }
 foreach ($changes as $key => $lines) {
     $fields[$key] = implode("\n", $lines);
