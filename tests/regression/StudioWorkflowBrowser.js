@@ -176,6 +176,73 @@
     // become required only with the date editor open and both dates usable.
     const secondary = new Set();
     const interactive = 'form,input,select,textarea,button,a,details,[tabindex],[contenteditable],[onclick],[role]:not([role=status])';
+    // A correction is the only exceptional action allowed inside this disclosure.
+    const reviewPath = /^\/examination\/[1-9]\d*$/.test(location.pathname);
+    const lockedPath = /^\/finance\/[1-9]\d*\/edit$/.test(location.pathname);
+    const arLabel = (en, ar) => locale === 'ar' ? ar : en;
+    const unsafeAction = '[onclick],[form],[formaction],[formmethod],[formnovalidate],[novalidate],[popovertarget],[contenteditable],[data-href],[target],[download]';
+    function namedPanel(panel, text) {
+        const summary = panel?.firstElementChild;
+        return summary?.matches('summary:not([role],[aria-label],[aria-labelledby],[tabindex])')
+            && usable(summary) && summary.textContent.trim() === text && summary.childElementCount === 0
+            && parseFloat(getComputedStyle(summary).fontSize) > 0 && all('summary', panel).length === 1
+            && !panel.matches(unsafeAction + ',[role],[tabindex]') && !panel.querySelector(unsafeAction);
+    }
+    if (reviewPath) {
+        const panels = all('main #clinical-review.clinical-note-governance > details');
+        const panel = panels[0];
+        const form = panel?.querySelector(':scope > form.clinical-note-form[data-prevent-repeat]');
+        const csrf = form?.querySelector(':scope > input[type=hidden][name=csrf_test_name]:enabled');
+        const revision = form?.querySelector(':scope > input[type=hidden][name=error_revision]:enabled');
+        const confirm = form?.querySelector(':scope > label.clinical-attestation > input[type=checkbox][name=confirm_error][value="1"][required]:enabled');
+        const submit = form?.querySelector(':scope > button[type=submit]:enabled');
+        const link = form?.querySelector(':scope > a[href="#billing-review"]');
+        const controls = [form, csrf, revision, confirm, submit, link];
+        if (panels.length === 1 && namedPanel(panel, arLabel('Wrong patient file?', 'الفحص بملف مريض آخر؟'))
+            && form?.method === 'post' && form.action === location.origin + location.pathname + '/clinical-note/entered-in-error'
+            && csrf?.value && csrf.value === document.querySelector('meta[name=csrf-token]')?.content
+            && /^[a-f0-9]{64}$/.test(revision?.value) && confirm && !confirm.defaultChecked
+            && confirm.parentElement.textContent.trim() && submit?.textContent.trim() === arLabel('Mark as entered in error','تأكيد تسجيل الفحص بالخطأ')
+            && (!link || (link.textContent.trim() && document.querySelector('main #billing-review')))
+            && all(interactive + ',[required],[role]', panel).every(node => controls.includes(node))
+            && [confirm, submit, link].filter(Boolean).every(node => node.tabIndex >= 0
+                && !node.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true]') && (!panel.open || usable(node)))) {
+            secondary.add(panel);
+        }
+    }
+    if (lockedPath) {
+        const locks = all('main form.finance-entry-form > fieldset.finance-entry-locked[disabled]');
+        const lock = locks[0];
+        const form = lock?.form;
+        if (lock || document.querySelector('main #invoiceInternalNote')) {
+            const note = form?.querySelector('textarea#invoiceInternalNote[name=internal_note]:not([readonly])');
+            const save = form?.querySelector(':scope > footer > button[data-entry-submit][type=submit]');
+            const valid = locks.length === 1 && form?.method === 'post'
+                && form.action === location.origin + location.pathname.replace(/edit$/, 'update')
+                && direct(note) && direct(save) && note.form === form && save.form === form
+                && !save.matches(unsafeAction) && save.textContent.trim() === arLabel('Save internal note','حفظ الملاحظة الداخلية');
+            check(valid, 'direct internal note and save');
+            const expected = [
+                ['details', arLabel('Description · Optional details','الوصف · تفاصيل اختيارية'), [
+                    'textarea#entry-description[name=description]', 'input[type=search][data-exam-search]:not([name])',
+                    'button[type=button][data-exam-find]', 'select#examinationSelect[name=examination_id]',
+                    'button[type=button][data-exam-prev]', 'button[type=button][data-exam-next]',
+                    'textarea#entry-service_details[name=service_details]', 'textarea#entry-notes[name=notes]']],
+                ['amount', arLabel('Discount and tax','الخصم والضريبة'), [
+                    'input#discountAmount[type=number][name=discount_amount]', 'input#taxPercentage[type=number][name=tax_percentage]']],
+            ];
+            for (const [section, label, selectors] of expected) {
+                const panels = lock ? all('.finance-entry-section--' + section + ' > details.finance-entry-details', lock) : [];
+                const panel = panels[0];
+                const fields = panel ? all(interactive + ',[required]', panel) : [];
+                const matches = valid && panels.length === 1 && namedPanel(panel, label)
+                    && fields.length === selectors.length && fields.every((field, i) => field.form === form
+                        && field.matches(selectors[i] + ':disabled:not([required],[role],[tabindex])'));
+                check(matches, 'locked invoice ' + section);
+                if (matches) secondary.add(panel);
+            }
+        }
+    }
     function allowPanel(selector, permitted = [], repeated = null, {exact = false, requiredDates = []} = {}) {
         const panels = all(selector);
         if (panels.length !== 1) return;
