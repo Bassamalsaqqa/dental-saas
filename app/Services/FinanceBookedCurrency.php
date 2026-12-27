@@ -260,11 +260,13 @@ final class FinanceBookedCurrency
         $recorded = self::recorded('booking');
         $units = implode("','", self::UNITS);
         $actions = implode("','", self::BOOKING_EVENTS);
+        // Bound both validated units so JSON and TEXT widths do not force disk temporary tables.
+        // Check the full raw values first, including in the settings HAVING clause.
         // Filter before materialization. Keep the column collation so the binary check below sees malformed variants.
         $events = "(SELECT booking.clinic_id, booking.entity_id, booking.action,
                     booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' malformed,
                     {$raw} receipt_json, {$recorded} recorded_unit,
-                    IF(BINARY {$recorded} IN ('{$units}'), {$recorded}, NULL) verified_unit,
+                    CAST(IF(BINARY {$recorded} IN ('{$units}'), {$recorded}, NULL) AS CHAR(3)) verified_unit,
                     JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency')) unit_type
                 FROM {$audit} booking WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance'
                     AND booking.action IN ('{$actions}'))";
@@ -322,7 +324,7 @@ final class FinanceBookedCurrency
         }
         return "(SELECT {$result}
             FROM {$documents} doc
-            LEFT JOIN (SELECT MAX(setting_value) unit, MAX(COALESCE(updated_at,created_at)) since
+            LEFT JOIN (SELECT CAST(MAX(setting_value) AS CHAR(3)) unit, MAX(COALESCE(updated_at,created_at)) since
                 FROM {$settings} WHERE clinic_id={$clinic} AND setting_key='currency'
                 HAVING COUNT(*)=1 AND BINARY MAX(setting_value) IN ('{$units}')
                     AND MAX(COALESCE(updated_at,created_at))>'0000-00-00 00:00:00') pref ON 1=1
