@@ -21,7 +21,7 @@ final class WhatsAppStaffAssistant
     public function __construct(
         private readonly WhatsAppStaffStore $store,
         private readonly PermissionService $permissions,
-        RoleModel $roles,
+        RoleModel $roles, // Retain positional and named callers. PermissionService owns all grant reads.
         private readonly PlanGuard $plan,
         private readonly string $key,
         private readonly Closure $session,

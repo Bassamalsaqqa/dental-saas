@@ -8,6 +8,7 @@ use CodeIgniter\Model;
 
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/WhatsAppWebhookJournal.php';
+require __DIR__ . '/../../app/Models/ClinicSubscriptionModel.php';
 require __DIR__ . '/../../app/Services/WhatsAppStaffSession.php';
 
 $db = new BaseConnection();
@@ -32,16 +33,18 @@ $app = new class implements CodeIgniter\Session\SessionInterface {
 };
 $auth = new App\Libraries\IonAuth();
 $membership = new App\Models\ClinicUserModel();
+$subscription = ['status'=>'active'];
 $owners = [];
 $withdrawals = [];
 $permissions = new App\Services\PermissionService();
 $roles = new App\Models\RoleModel();
 $plan = new App\Services\PlanGuard();
 $session = new App\Services\WhatsAppStaffSession($auth, $app, $membership, $permissions);
-$restart = function () use ($permissions, $roles, $plan, $session, &$owners, &$withdrawals, &$now) {
+$restart = function () use ($permissions, $roles, $plan, $session, &$owners, &$withdrawals, &$now, &$subscription) {
     return new WhatsAppStaffAssistant(Model::$store, $permissions, $roles, $plan, str_repeat('k', 32),
         $session->confirm(7),
-        function ($clinic, $sender, $identity) use (&$owners, &$withdrawals) {
+        function ($clinic, $sender, $identity) use (&$owners, &$withdrawals, &$now, &$subscription) {
+            if (!App\Models\ClinicSubscriptionModel::evaluateStanding($subscription, $now->getTimestamp())['is_valid']) return [];
             return array_intersect_assoc($identity, $withdrawals) ? [] : $owners;
         },
         function () use (&$now) { return $now; }, 60, 300, 10, 5, 3);
@@ -321,6 +324,15 @@ check(!$record(75), 'late patient overlap');
 $owners[0]['patientMatches'] = 0;
 $now = $now->modify('+300 seconds');
 check(!$record(75), 'late delivery');
+$subscription = ['status'=>'active', 'end_at'=>gmdate('Y-m-d H:i:s', $now->getTimestamp()-86399), 'grace_days'=>1];
+check($send(101, 'help') === 'queued' && $send(102, 'help') === 'queued', 'grace allows intake');
+$claim = $assistant->claim(102);
+$prepare(103, 'help');
+$now = $now->modify('+1 second');
+check(!$assistant->claim(101), 'archive before claim');
+check($assistant->process(102, $claim, $never) === 'cancelled', 'archive before handoff');
+check(!$record(103) && !$assistant->open(103) && $send(104, 'help') === 'silent', 'archive before recording and intake');
+$subscription = ['status'=>'active'];
 $prepare(76, 'help');
 check($send(21, 'schedule today') === 'queued', 'schedule');
 $owners[0]['clinicNow'] = $owners[0]['clinicNow']->modify('+1 minute');
