@@ -13,7 +13,8 @@ final class PatientLedgerActions
         private int $actor = 0,
         private string $today = '',
         private bool $manager = false,
-        private bool $invoiceCorrections = false
+        private bool $invoiceCorrections = false,
+        private bool $canCreate = false
     ) {}
 
     public static function balanceLabel(int $net): string
@@ -167,7 +168,8 @@ final class PatientLedgerActions
         $receipt = $row['standalone_receipt'] ?? [];
         $allocated = isset($receipt['allocated_base']) && $receipt['allocated_base'] !== '0.00';
         $void = ($receipt['refund_base'] ?? '0.00') === '0.00' && ($free > 0 || ($free === 0 && $allocated));
-        $replace = $void && $this->actor && ReceiptReplacement::permitted($row, $this->actor, $this->today, $this->manager);
+        $void = $void && $this->actor && ReceiptReplacement::permitted($row, $this->actor, $this->today, $this->manager);
+        $replace = $void && $this->canCreate;
         return [
             'can_correct' => true,
             'operations' => array_keys(array_filter([
@@ -193,7 +195,12 @@ final class PatientLedgerActions
             'void' => lang('ReceiptLink.reasonPriorVoidEvent'),
             default => $eligible ? $this->settlementRestriction($settlement, $parent, $invoice, $paymentId) : null,
         };
-        return ['can_correct_settlement' => $eligible && $reason === null, 'restriction_reason' => $reason];
+        return [
+            'can_correct_settlement' => $eligible && $reason === null,
+            'can_void_settlement' => $eligible && $reason === null
+                && ($this->manager || ReceiptReplacement::ownsPaymentToday($settlement, $this->actor, $this->today)),
+            'restriction_reason' => $reason,
+        ];
     }
 
     private function settlementRestriction(array $settlement, array $parent, array $invoice, int $paymentId): ?string

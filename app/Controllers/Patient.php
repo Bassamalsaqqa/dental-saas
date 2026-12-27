@@ -1000,7 +1000,7 @@ class Patient extends BaseController
         $permissions = new \App\Services\PermissionService($historyDb);
         $ledgerActor = (int) ($this->getCurrentUser()->id ?? 0);
         $access = $permissions->readPermissions($ledgerActor, [
-            'remove'=>['patients','delete'], 'edit'=>['finance','edit'], 'correct'=>['finance','correct_receipts'],
+            'remove'=>['patients','delete'], 'edit'=>['finance','edit'],
             'finance'=>['finance','view'], 'balance'=>['finance','patient_balance'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
             'examine'=>['examinations','create'], 'book'=>['appointments','create'],
         ]);
@@ -1174,9 +1174,9 @@ class Patient extends BaseController
             'invoice_corrections' => $ledgerLoaded && $canCreateFinance && $finances
                 && config('InvoiceCorrections')->enabled && config('InvoiceCorrections')->documentMode === 'operational'
                 && (new \App\Services\InvoiceCorrectionService($historyDb))->supportsSchema(),
-            'replacement_actor' => $canCreateFinance ? $ledgerActor : 0,
-            'replacement_manager' => $ledgerLoaded && $canCreateFinance && $finances
-                && ($access['correct'] || \App\Services\ReceiptReplacement::manager($permissions, $ledgerActor)),
+            'correction_actor' => $ledgerActor,
+            'correction_extended' => $ledgerLoaded && $access['edit'] && $finances
+                && \App\Services\ReceiptReplacement::mayCorrectOthers($permissions, $ledgerActor),
             'patient_account' => $canViewFinance ? $patientAccount : null,
             'defer_ledger' => !$ledgerLoaded,
             'ledger_page' => $ledgerPage,

@@ -232,7 +232,8 @@ if ($largeLedger) {
                                         <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
                                             <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
-                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action" aria-label="<?= esc(lang('ReceiptLink.correct'), 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                            <?php $label = lang(!empty($ledgerRow['can_void_settlement']) ? 'ReceiptLink.correct' : 'ReceiptLink.returnMoneyToPatient'); ?>
+                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action" aria-label="<?= esc($label, 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc($label) ?></a>
                                         <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
                                             <?php
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';

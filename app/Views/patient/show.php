@@ -235,7 +235,7 @@ $ledgerActions = new \App\Services\PatientLedgerActions(
     !empty($receipt_corrections_enabled),
     !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true),
     session('global_mode') || (session('is_impersonating') && !$studioImpersonating),
-    $replacement_actor ?? 0, $clinicDate, $replacement_manager ?? false, $invoice_corrections ?? false
+    $correction_actor ?? 0, $clinicDate, $correction_extended ?? false, $invoice_corrections ?? false, $v4Can('finance', 'create')
 );
 $openInvoiceId = array_key_first($eligibleInvoices);
 [$financialLedgerRows, $removedReceipts] = $deferLedger ? [[], []] : $ledgerActions->rows(

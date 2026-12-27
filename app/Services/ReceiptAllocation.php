@@ -1846,6 +1846,10 @@ final class ReceiptAllocation
             if ($this->ambiguousLegacyRefund($clinic, $receipt, true) !== null) {
                 throw new FinanceSettlementConflict('RECEIPT_AMBIGUOUS_REFUND', 409);
             }
+            if ($operation === 'void' && !$replacement && !ReceiptReplacement::permitted($receipt, $actor, $date,
+                ReceiptReplacement::mayCorrectOthers(new PermissionService($this->db), $actor))) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
             $destination = $replacement['patient_id'] ?? $patient;
             $patientSql = $this->db->table('patients')->where('clinic_id', $clinic)
                 ->whereIn('id', array_unique([$patient, $destination]))->orderBy('id')->getCompiledSelect();

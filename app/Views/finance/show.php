@@ -1058,9 +1058,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                             $canRefundSelected = ($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']));
                             ?>
                             <div class="rl-actions">
-                                <button type="button" class="button secondary" data-finance-void-payment="<?= $selectedReceiptId ?>">
-                                    <?= esc(lang('ReceiptLink.enteredByMistake')) ?>
-                                </button>
+                                <?php if (isset($voidable[$selectedReceiptId])): ?>
+                                    <button type="button" class="button secondary" data-finance-void-payment="<?= $selectedReceiptId ?>">
+                                        <?= esc(lang('ReceiptLink.enteredByMistake')) ?>
+                                    </button>
+                                <?php endif ?>
                                 <?php if ($canRefundSelected): ?>
                                     <button type="button" class="button secondary" data-finance-open="refundModal" data-preselect-receipt="<?= $selectedReceiptId ?>"
                                         <?php if ($priorRefund): ?>data-settlement-review="<?= esc($priorRefund['token'], 'attr') ?>"<?php endif ?>>
@@ -1069,12 +1071,12 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif ?>
                             </div>
                             <p class="rl-meta">
-                                <?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?>
+                                <?php if (isset($voidable[$selectedReceiptId])): ?><?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?><?php endif ?>
                                 <?php if ($canRefundSelected): ?>
                                     <?= esc(lang('ReceiptLink.returnMoneyToPatientHelp')) ?>
                                 <?php endif ?>
                             </p>
-                            <p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p>
+                            <?php if (isset($voidable[$selectedReceiptId])): ?><p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p><?php endif ?>
                         <?php elseif ($selectedVoid): ?>
                             <p><strong><?= esc(lang('ReceiptLink.reasonPriorVoidEvent')) ?></strong> <?= esc(lang('ReceiptLink.voidDuplicate')) ?></p>
                             <p><?= esc(lang('ReceiptLink.voidDetails')) ?></p>
@@ -1189,7 +1191,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                             <a class="button secondary receipt-copy" href="<?= esc(workflow_context_url('finance/' . (int) $finance['id'] . '?correct_receipt=' . $receiptId, $return_to ?? null) . '#receipt-' . $receiptId, 'attr') ?>">
                                                 <?= esc(lang('ReceiptLink.correct')) ?> <bdi dir="ltr">#<?= $receiptId ?></bdi>
                                             </a>
-                                        <?php else: ?>
+                                        <?php elseif (isset($voidable[$payment['id']])): ?>
                                             <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"><?= esc(lang('Finance.voidPayment')) ?></button>
                                         <?php endif ?>
                                     <?php elseif (!empty($reversal_issues[$payment['id']])): ?>

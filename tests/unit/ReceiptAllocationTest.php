@@ -283,6 +283,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $this->withSession(session()->get())->withHeaders([])->get("patient/{$this->patient}?tab=finances")->assertOK();
             $unclassified = $this->record(10, true, $this->shiftDay($today, -40));
             $this->reject(fn () => $allocation->execute($this->clinic, $admin, $unclassified, $edit));
+            self::assertSame('void', $allocation->execute($this->clinic, $admin, $unclassified, $this->linkRequest('void'))['operation']);
             $attested = $allocation->execute($this->clinic, $admin, $unclassified, ['classification'=>'patient_advance'] + $edit);
             self::assertSame('replace', $attested['replacement']['kind']);
             $review = $allocation->execute($this->clinic, $admin, $old, $edit);
@@ -600,8 +601,14 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
     public function testPatientStatementTracksExistingCashThroughAllocationReleaseAndVoid(): void
     {
         $this->ensureLinkSchema();
+        $access = new \App\Services\PermissionService($this->db);
+        foreach (['view','edit'] as $action) self::assertTrue($access->hasPermission($this->actor, 'finance', $action));
+        self::assertFalse(\App\Services\ReceiptReplacement::mayCorrectOthers($access, $this->actor));
         $invoice = $this->record(8600);
         $receipts = [800 => $this->record(800, true), 500 => $this->record(500, true), 390 => $this->record(390, true)];
+        self::assertSame(3, $this->db->table('finances')->whereIn('id', array_values($receipts))->where([
+            'clinic_id'=>$this->clinic, 'created_by'=>$this->actor, 'paid_date'=>$this->day(), 'transaction_date'=>$this->day(),
+        ])->countAllResults());
         $assertStatement = function (int $owed, int $outstanding, int $credit, int $retained): void {
             $response = $this->withSession()->get("/patient/{$this->patient}?tab=finances");
             $response->assertOK();
@@ -1726,6 +1733,23 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testPlainVoidNeedsOwnershipButNotCreate(): void
+    {
+        $this->ensureLinkSchema();
+        $create = $this->db->table('permissions')->where(['module'=>'finance','action'=>'create'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$create])->delete();
+        $access = new \App\Services\PermissionService($this->db);
+        self::assertFalse($access->hasPermission($this->actor, 'finance', 'create'));
+        self::assertFalse(\App\Services\ReceiptReplacement::mayCorrectOthers($access, $this->actor));
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $other = $this->record(40, true, null, ['created_by'=>$this->providers[0]]);
+        $this->rejectCode(fn() => $service->execute($this->clinic, $this->actor, $other, $this->linkRequest('void')), 'RECEIPT_RESTRICTED');
+        self::assertSame([], $service::history($this->db, $this->clinic, $other));
+        $this->previewAndConfirm($service, $this->record(40, true), $this->linkRequest('void'));
+        $this->grantReceiptExtension();
+        $this->previewAndConfirm($service, $other, $this->linkRequest('void'));
+    }
+
     public function testReleasedInvoiceNoLongerParticipatesInVoidAndRefundIsAtomic(): void
     {
         $this->ensureLinkSchema();
@@ -1763,12 +1787,21 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         // A mistaken historical entry is never attested as an advance.
         $old = $this->record(40, true, $this->shiftDay($this->day(), -1));
         $oldVoid = $this->linkRequest('void');
+        $this->rejectCode(fn() => $service->execute($clinic, $actor, $old, $oldVoid), 'RECEIPT_RESTRICTED');
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $old));
+        $grant = $this->grantReceiptExtension();
+        $proof = $service->execute($clinic, $actor, $old, $oldVoid)['current'];
+        $this->db->table('role_permissions')->where($grant)->delete();
+        $this->rejectCode(fn() => $service->execute($clinic, $actor, $old, $oldVoid, $proof), 'RECEIPT_RESTRICTED');
+        $this->grantReceiptExtension();
         $url = $this->submitLink($old, $oldVoid)->getRedirectUrl();
         self::assertStringContainsString('?review_link='.$oldVoid['key'], $url);
         $this->submitLink($old, ['confirm'=>'1', 'key'=>$oldVoid['key']])->assertRedirect();
         self::assertSame(['void'], array_column(\App\Services\ReceiptAllocation::history($this->db, $clinic, $old), 'operation'));
         self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$old, 'action'=>'receipt_classify'])->countAllResults());
 
+        $this->db->table('role_permissions')->where($grant)->delete();
+        self::assertTrue($service->execute($clinic, $actor, $old, $oldVoid, $proof)['replayed']);
         $real = $this->record(150, true);
         $this->previewAndConfirm($service, $real, $this->linkRequest('apply', ['target'=>$active, 'amount'=>'150']));
         $refund = $this->linkRequest('refund', ['from'=>$active, 'amount'=>'50', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash']);

@@ -596,6 +596,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $payment = $post('payment', '/payments', ['amount' => '0.30'] + $terms, 0.30);
         $refund = $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10', 'notes' => 'Money returned'] + $terms, 0.10);
         $preview = fn () => $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible'];
+        self::assertSame([], $preview());
+        $denied = $requests->issue($this->clinic, $this->actor, 'void', [$id]);
+        $this->postFinance("$url/payments/$payment/void", ['notes'=>'Old receipt']
+            + array_intersect_key($denied, array_flip(['request_key','settlement_revision'])))->assertJSONFragment(['success'=>false]);
+        self::assertSame(0, $this->db->table('finance_payments')->where(['finance_id'=>$id,'type'=>'void'])->countAllResults());
+        $this->grantReceiptExtension();
         self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03']], $preview());
         $today = static fn () => (new \DateTimeImmutable('now', new \DateTimeZone(settings()->get('timezone', 'Asia/Hebron'))))->format('Y-m-d');
         $day = $today();
@@ -926,6 +932,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $response->assertJSONFragment(['success'=>true]);
         $payment = json_decode($response->getJSON(),true)['settlement_result']['receipts']['finance'][0]['id'];
         self::assertSame(30000, $due());
+        $source = ['clinic_id'=>$this->clinic,'finance_id'=>$id,'id'=>$payment];
+        $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->providers[0]]);
+        self::assertSame([], $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible']);
+        self::assertArrayHasKey($payment, $requests->issue($this->clinic, $this->actor, 'refund', [$id])['reversible']);
+        $this->postFinance("$url/$payment/void", ['notes'=>'Other collector'] + $issue('void'))->assertJSONFragment(['success'=>false]);
+        self::assertSame(30000, $due());
+        $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->actor]);
         $void = ['notes'=>'Entered twice'] + $issue('void');
         $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['success'=>true]);
         $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['request_replayed'=>true]);

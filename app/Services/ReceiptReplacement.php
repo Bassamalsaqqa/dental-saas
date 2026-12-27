@@ -51,6 +51,25 @@ final class ReceiptReplacement
             && ($row['paid_date'] ?? '') === $today && ($row['transaction_date'] ?? '') === $today);
     }
 
+    /** A linked payment belongs to its collector, independently of the invoice creator and date. */
+    public static function ownsPaymentToday(array $payment, int $actor, string $today): bool
+    {
+        return $actor > 0 && (int) ($payment['created_by'] ?? 0) === $actor && ($payment['payment_date'] ?? null) === $today;
+    }
+
+    public static function voidablePayments(BaseConnection $db, int $clinic, int $actor, array $payments, array $reversible): array
+    {
+        if (!$reversible || self::mayCorrectOthers(new PermissionService($db), $actor)) return $reversible;
+        $today = ClinicWorkflowFormatter::forClinic($db, $clinic)->currentDate();
+        $allowed = [];
+        foreach ($payments as $payment) {
+            if (self::ownsPaymentToday($payment, $actor, $today)) {
+                $allowed[(int) $payment['id']] = true;
+            }
+        }
+        return array_intersect_key($reversible, $allowed);
+    }
+
     public static function review(BaseConnection $db, array $row, array $terms, array $person, int $actor, string $today): array
     {
         $access = new PermissionService($db);

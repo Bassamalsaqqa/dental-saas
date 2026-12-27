@@ -368,7 +368,9 @@ class FinanceSettlementRequestService  {
                         }
                     }
                 }
-                $result['reversible'] = $reversible;
+                $result['reversible'] = $operation === 'void'
+                    ? ReceiptReplacement::voidablePayments($this->db, $clinic, $actor, $snapshot['state'][0]['payments'], $reversible)
+                    : $reversible;
                 if ($operation === 'refund') {
                     $result['facts']['refundable']=number_format($refundable,2,'.','');
                 }

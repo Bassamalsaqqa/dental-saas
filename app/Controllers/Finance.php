@@ -2308,6 +2308,8 @@ class Finance extends BaseController
             'payments' => $payments,
             'refundable_cash' => $refundableCash,
             'reversible' => $reversible,
+            'voidable' => \App\Services\ReceiptReplacement::voidablePayments(
+                $this->db, (int) $clinicId, $this->resolveActorUserId(), $payments, $reversible),
             'fully_voided_receipts' => $receiptPreview['fully_voided'] ?? [],
             'reversal_issues' => $reversalIssues,
             'settlementNotice' => $notice,
@@ -4273,12 +4275,13 @@ class Finance extends BaseController
 
     private function prepareVoid(int $clinicId, array $finance, array $payments, string $reason, int $paymentId): array|string
     {
-        $payment = $this->financePaymentModel
-            ->where('clinic_id', $clinicId)
-            ->where('finance_id', (int) $finance['id'])
-            ->find($paymentId);
-
-        if (!$payment || ($payment['type'] ?? 'payment') !== 'payment') {
+        $this->initPermissionService();
+        $actor = $this->resolveActorUserId();
+        $today = $this->dbClinicToday($clinicId);
+        $payment = array_column($payments, null, 'id')[$paymentId] ?? null;
+        if (!$payment || ($payment['type'] ?? 'payment') !== 'payment'
+            || (!\App\Services\ReceiptReplacement::ownsPaymentToday($payment, $actor, $today)
+                && !\App\Services\ReceiptReplacement::mayCorrectOthers($this->permissionService, $actor))) {
             return 'Finance.settlementConflictHelp';
         }
 
@@ -4316,10 +4319,10 @@ class Finance extends BaseController
             'type' => 'void',
             'payment_method' => $payment['payment_method'],
             'liquidity_account' => $payment['liquidity_account'],
-            'payment_date' => $this->dbClinicToday((int) $clinicId),
+            'payment_date' => $today,
             'notes' => $reason,
             'related_payment_id' => (int) $paymentId,
-            'created_by' => $this->resolveActorUserId()
+            'created_by' => $actor
         ];
         if ($supportsFx) {
             $voidRate = self::settlementRate((float) $payment['exchange_rate']);
@@ -5715,10 +5718,11 @@ class Finance extends BaseController
             $service = new \App\Services\ReceiptAllocation($this->db);
             $info = $service->inspect($clinic, $record, $today, $history, $payments);
             $panel['void'] = !empty($info['funds']['void']);
-            $panel['can_replace'] = !$panel['void'] && $canEdit && $writesEnabled
-                && $this->hasActorPermission('patients', 'view') && $this->hasActorPermission('finance', 'create')
+            $canVoid = !$panel['void'] && $canEdit && $writesEnabled
                 && \App\Services\ReceiptReplacement::permitted($record, $actor, $today,
                     $panel['manager'] = \App\Services\ReceiptReplacement::mayCorrectOthers($this->permissionService, $actor));
+            $panel['can_replace'] = $canVoid && $this->hasActorPermission('patients', 'view')
+                && $this->hasActorPermission('finance', 'create');
             $panel['classification'] = [
                 'status' => $info['classification'],
                 'requires_classification' => $info['requires_classification'],
@@ -5814,7 +5818,7 @@ class Finance extends BaseController
                 $panel['evidence_needed'] = $info['evidence_needed'];
                 $panel['reviewer_role'] = $info['reviewer_role'];
             } else {
-                $panel['operations'] = $info['operations'];
+                $panel['operations'] = $canVoid ? $info['operations'] : array_diff($info['operations'], ['void']);
             }
             if ($review) {
                 if ($outcome !== null) return $panel;

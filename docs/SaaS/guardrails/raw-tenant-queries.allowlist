@@ -19,7 +19,7 @@ app/Controllers/FileController.php:439:        return $db->table('patients')
 app/Controllers/Finance.php:2203:                $this->db->table('inventory_usage iu')
 
 
-app/Controllers/Finance.php:4522:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:4525:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:675:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {

@@ -205,6 +205,19 @@ abstract class PhaseBFixture extends CIUnitTestCase
     {
         $this->db->table('clinic_users')->insert(['user_id'=>$user,'clinic_id'=>$clinic,'role_id'=>$role,'status'=>'active']);
     }
+    protected function grantReceiptExtension(): array
+    {
+        $key = ['module'=>'finance', 'action'=>'correct_receipts'];
+        $permission = $this->db->table('permissions')->where($key)->get()->getRow('id');
+        if (!$permission) {
+            $this->db->table('permissions')->insert($key + ['name'=>'Correct earlier and other staff receipts']);
+            $permission = $this->db->insertID();
+        }
+        $grant = ['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1];
+        self::assertTrue($this->db->table('role_permissions')->insert($grant));
+        return $grant;
+    }
+
     protected function setting(string $key,$value): void
     {
         $this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>$key])->delete();
