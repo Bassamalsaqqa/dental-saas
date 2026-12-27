@@ -566,6 +566,7 @@ test('correction errors retain the draft and focus the editable amount', async (
     button.dataset = {kind:'replace', amount:'200', method:'cash', correctPayment:'31'};
     button.textContent = 'Correct';
     find('linked-reasons').options = [{value:'Reason'}];
+    find('[role="status"].rl-live-feedback').id = 'invoice-correction-feedback';
     let error;
     vm.runInNewContext(asset('studio-invoice-correction'), {
         window:{StudioFinanceTask:{post:async () => ({response:{ok:false,status:409},result:{error,message:'Check amount'}})}},
@@ -584,7 +585,9 @@ test('correction errors retain the draft and focus the editable amount', async (
         assert.equal(form.elements.notes.value, 'Reason');
         assert.equal(find('[data-inputs]').disabled, false);
         assert.equal(amount['aria-invalid'], 'true');
+        assert.equal(amount['aria-describedby'], 'invoice-correction-feedback');
         amount.emit('input');
         assert.equal(amount['aria-invalid'], undefined);
+        assert.equal(amount['aria-describedby'], undefined);
     }
 });

@@ -141,11 +141,14 @@ class Finance extends BaseController
     {
         $message = match ($error->reason) {
             'SETTLEMENT_STALE' => 'Finance.staleBalance',
-            'RECEIPT_INVALID_AMOUNT', 'RECEIPT_DUE_EXCEEDED' => 'ReceiptLink.' . \App\Services\ReceiptAllocation::conflictMessageKey($error->reason),
+            'RECEIPT_NONCASH_SURPLUS' => 'ReceiptLink.noncashSurplus',
+            'RECEIPT_DUE_EXCEEDED' => $error->replacementMaximum !== null
+                ? 'ReceiptLink.replacementMaximum' : 'ReceiptLink.amountExceedsDue',
+            'RECEIPT_INVALID_AMOUNT' => 'ReceiptLink.' . \App\Services\ReceiptAllocation::conflictMessageKey($error->reason),
             default => 'Finance.settlementConflictHelp',
         };
         return $this->response->setHeader('Cache-Control','no-store, private')->setStatusCode($error->httpStatus)
-            ->setJSON(['success'=>false,'error'=>$error->reason,'message'=>lang($message),'csrf_token'=>csrf_hash()]);
+            ->setJSON(['success'=>false,'error'=>$error->reason,'message'=>lang($message, $error->replacementMaximum === null ? [] : [$error->replacementMaximum]),'csrf_token'=>csrf_hash()]);
     }
 
     public function settlementContext()

@@ -635,7 +635,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $result = $post($path, ['stage'=>'review','new_amount'=>(string)$amount] + $terms);
             self::assertFalse($result['success']);
             self::assertSame($code, $result['error']);
-            self::assertSame(lang('ReceiptLink.'.($code === 'RECEIPT_DUE_EXCEEDED' ? 'amountExceedsDue' : 'invalidAmount')), $result['message']);
+            self::assertSame($code === 'RECEIPT_DUE_EXCEEDED' ? lang('ReceiptLink.replacementMaximum', ['450.00 ILS']) : lang('ReceiptLink.invalidAmount'), $result['message']);
         }
         self::assertSame($before, $read());
         self::assertSame('250.00', $due());

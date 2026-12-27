@@ -148,13 +148,31 @@ final class EverydayAccountTest extends CIUnitTestCase
     public function testReplacementAtAndAboveTheRemainingCapacity(): void
     {
         $position = \App\Services\InvoiceCorrectionPosition::calculate(50000, 0, 25000, 0);
-        $review = static fn(int $amount) => \App\Services\InvoicePaymentCorrection::balances($position, 20000, $amount);
+        $review = static fn(int $amount) => \App\Services\InvoicePaymentCorrection::balances($position, 20000, $amount, unit:'ILS');
         self::assertSame('0.00', $review(45000)['due_after']);
         try {
             $review(45001);
             self::fail('Excess accepted');
         } catch (\App\Services\FinanceSettlementConflict $error) {
             self::assertSame('RECEIPT_DUE_EXCEEDED', $error->reason);
+            self::assertSame('450.00 ILS', $error->replacementMaximum);
+        }
+        foreach ([[30000, '400.00'], [30001, '399.99'], [51000, '200.00']] as [$cash, $limit]) {
+            $position = \App\Services\InvoiceCorrectionPosition::calculate(50000, 0, $cash, 0);
+            try {
+                \App\Services\InvoicePaymentCorrection::balances($position, 20000, 45001, unit:'USD');
+                self::fail('Excess accepted');
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame($limit.' USD', $error->replacementMaximum);
+            }
+        }
+        try {
+            $position = \App\Services\InvoiceCorrectionPosition::calculate(50000, 0, 20000, 50001);
+            \App\Services\InvoicePaymentCorrection::balances($position, 20000, 20001, unit:'ILS');
+            self::fail('Adjustment surplus accepted');
+        } catch (\App\Services\FinanceSettlementConflict $error) {
+            self::assertSame('RECEIPT_NONCASH_SURPLUS', $error->reason);
+            self::assertNull($error->replacementMaximum);
         }
     }
 

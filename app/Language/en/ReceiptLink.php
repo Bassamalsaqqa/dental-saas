@@ -217,6 +217,8 @@ return [
     'invalidAmount' => 'Enter a valid amount with up to two decimal places.',
     'amountExceedsFree' => 'Amount exceeds usable funds on this receipt.',
     'amountExceedsLinked' => 'Amount exceeds the amount linked to this invoice.',
+    'replacementMaximum' => 'Enter a replacement payment of {0} or less.',
+    'noncashSurplus' => 'Noncash adjustments exceed the invoice total. Review the adjustments before correcting this payment.',
     'amountExceedsDue' => 'Amount exceeds what is currently due on this invoice.',
     'splitExceedsDue' => 'Amount for the second invoice exceeds what is due on it.',
     'splitInvoiceRequired' => 'Choose the second invoice for the split amount.',

@@ -20,14 +20,19 @@ final class InvoicePaymentCorrection
             && Money::cents($payment['amount']) === Money::cents($reversible);
     }
 
-    public static function balances(array $position, int $original, int $applied, array $payouts = []): array
+    public static function balances(array $position, int $original, int $applied, array $payouts = [], ?string $unit = null): array
     {
         $after = InvoiceCorrectionPosition::calculate(
             $position['gross_cents'], $position['credits_cents'], $position['cash_net_cents'] - $original + $applied,
             $position['noncash_adjustments_cents'], $position['outgoing_allocations_cents'], $position['incoming_allocations_cents']
         );
-        if ($after['patient_credit_cents'] > $position['patient_credit_cents'] || $after['noncash_surplus_cents'] > 0) {
-            throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED');
+        if ($after['noncash_surplus_cents'] > 0) {
+            throw new FinanceSettlementConflict('RECEIPT_NONCASH_SURPLUS');
+        }
+        if ($after['patient_credit_cents'] > $position['patient_credit_cents']) {
+            $maximum = Money::decimal($original + $position['outstanding_cents']);
+            throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED', replacementMaximum:
+                $unit === null ? null : $maximum . ' ' . $unit);
         }
         $impact = [];
         foreach ($payouts as $row) {
@@ -77,7 +82,7 @@ final class InvoicePaymentCorrection
         $visible = $access->maySeeTeamEarnings($actor) && $access->maySeeTeamEarnings($actor, 'edit');
         $collectors = ReceiptReplacement::collectors($db, $clinic, [(int)$invoice['id']], true);
         $preview = self::balances($position, Money::cents($payment['amount']), $applied,
-            $payouts && (new ProviderEarnings($db))->enabled() ? $payouts : []) + [
+            $payouts && (new ProviderEarnings($db))->enabled() ? $payouts : [], $unit) + [
             'collection_operator'=>$collectors[$invoice['id']][$payment['id']] ?? (int)$payment['created_by'],
             'show_earnings'=>$visible,
             'source'=>[$person['patient_id'], $person['first_name'], $person['last_name']],

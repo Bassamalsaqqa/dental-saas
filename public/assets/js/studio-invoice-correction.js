@@ -24,7 +24,7 @@
         reviewed = null;
         inputs.hidden = inputs.disabled = review.hidden = false;
         preview.hidden = confirm.hidden = status.hidden = history.hidden = true;
-        form.elements.new_amount.removeAttribute('aria-invalid');
+        clearAmountError();
         find('h3').focus();
         panel.scrollIntoView({block:'nearest'});
     }
@@ -117,6 +117,7 @@
                 if (!uncertain && trigger.dataset.kind === 'replace'
                     && ['RECEIPT_INVALID_AMOUNT', 'RECEIPT_DUE_EXCEEDED'].includes(result?.error)) {
                     form.elements.new_amount.setAttribute('aria-invalid', 'true');
+                    form.elements.new_amount.setAttribute('aria-describedby', status.id);
                     form.elements.new_amount.focus();
                 }
                 return;
@@ -145,7 +146,11 @@
             back.disabled = uncertain;
         }
     }
-    form.elements.new_amount.addEventListener('input', event => event.target.removeAttribute('aria-invalid'));
+    function clearAmountError() {
+        form.elements.new_amount.removeAttribute('aria-invalid');
+        form.elements.new_amount.removeAttribute('aria-describedby');
+    }
+    form.elements.new_amount.addEventListener('input', clearAmountError);
     form.addEventListener('submit', event => { event.preventDefault(); submit(false); });
     confirm.addEventListener('click', () => submit(true));
 })();

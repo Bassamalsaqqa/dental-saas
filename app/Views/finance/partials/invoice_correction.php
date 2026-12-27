@@ -52,7 +52,7 @@ $label = static fn(string $key) => esc(lang('ReceiptLink.'.$key));
                 </div>
                 <p data-private-earnings hidden><?= esc(lang('Finance.linkedPrivateReview')) ?></p>
             </div>
-            <p class="rl-live-feedback" role="status" hidden></p>
+            <p id="invoice-correction-feedback" class="rl-live-feedback" role="status" hidden></p>
             <div class="rl-actions">
                 <button type="submit" class="button primary" data-review><?= $label('review') ?></button>
                 <button type="button" class="button primary" data-confirm data-transfer-label="<?= $label('confirm_transfer') ?>" hidden><?= $label('confirm_replace') ?></button>

@@ -60,7 +60,11 @@ namespace {
     function session($key=null) { return $key ? $GLOBALS['fixture']->get($key) : $GLOBALS['fixture']; }
     function redirect() { return session(); }
     function site_url($path) { return $path; }
-    function lang($key) { return $key; }
+    function lang($key, $params = []) {
+        if ($key !== 'ReceiptLink.replacementMaximum') return $key;
+        $labels = require dirname(__DIR__,2).'/app/Language/'.$GLOBALS['locale'].'/ReceiptLink.php';
+        return str_replace('{0}', $params[0], $labels['replacementMaximum']);
+    }
     function log_message($level, $message) {}
     function csrf_hash() { return 'synthetic'; }
 
@@ -110,6 +114,11 @@ namespace {
     [$status, , $body] = $conflict->invoke($controller, new App\Services\FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED'));
     if ($status !== 409 || $body['success'] !== false || $body['message'] !== 'ReceiptLink.amountExceedsDue') {
         throw new RuntimeException('Valid excess must explain the invoice limit');
+    }
+    foreach (['en','ar'] as $locale) {
+        [$status, , $body] = $conflict->invoke($controller, new App\Services\FinanceSettlementConflict(
+            'RECEIPT_DUE_EXCEEDED', replacementMaximum:'400.00 ILS'));
+        if ($status !== 409 || !str_contains($body['message'], '400.00 ILS')) throw new RuntimeException('Missing maximum');
     }
     $fixture->token = str_repeat('a',32);
     App\Libraries\FinanceCreateRetry::trackCredit($fixture, $fixture->token, time()-1);
