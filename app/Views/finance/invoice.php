@@ -5,7 +5,7 @@ $documentMoney = static fn($amount) => number_format((float) $amount, 2) . ' ' .
 [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
     = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $baseCurrency);
 $settlementRows = $finance['transaction_type'] === 'invoice'
-    ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $baseCurrency)
+    ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $baseCurrency)
     : [];
 $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
 $kind = $finance['transaction_type'];
@@ -164,6 +164,9 @@ if ($settlementRows) {
     $due = isset($currentInvoice) ? $currentInvoice['due']
         : ($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
     $summary['Finance.balanceDueLabel'] = $due === null ? lang('Finance.historicalBalanceUnavailable') : $documentMoney($due);
+}
+if (isset($currentInvoice['recordedDue'])) {
+    $sections[] = [lang('Finance.recordedInvoice'), ['Finance.balanceDueLabel'=>$currentInvoice['recordedDue']]];
 }
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
 

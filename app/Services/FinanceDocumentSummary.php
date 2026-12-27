@@ -105,7 +105,17 @@ final class FinanceDocumentSummary
     public static function invoicePosition(array $row, ?array $position, int $count, string $unit, string $baseCurrency, string $today): array
     {
         if (!self::verifiedPosition((int) $row['id'], $position, $count, $unit)) {
-            return ['due' => null, 'eligible' => false, 'status' => 'unknown'];
+            $unknown = ['due' => null, 'eligible' => false, 'status' => 'unknown'];
+            // A legacy paid flag cannot authorize collection or prove a cash receipt.
+            if (!$count && $position && (int)($position['id'] ?? 0) === (int)$row['id']
+                && (int)($position['all_payment_count'] ?? -1) === 0 && empty($row['correction_position'])
+                && ($row['payment_status'] ?? '') === 'paid' && is_numeric($row['balance_due'] ?? null)
+                && (float)$row['balance_due'] === 0.0 && (float)($row['total_amount'] ?? 0) > 0
+                && (float)($row['amount_paid'] ?? 0) === (float)$row['total_amount']
+                && ($position['currency'] ?? null) === $unit && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN') {
+                $unknown['recordedDue'] = ProviderCurrencySummary::native($row['balance_due'], $unit);
+            }
+            return $unknown;
         }
         $due = (float) $position['remaining'];
         $status = $row['payment_status'] ?? 'pending';
@@ -302,6 +312,26 @@ final class FinanceDocumentSummary
     }
 
     /** Settlement is distinct from dated cash. Never repair the source document here. */
+    /** Document rows are already scoped and loaded for display. Keep write-offs out of cash. */
+    private static function paymentTotals(array $payments, string $unit): ?array
+    {
+        $cash = $adjustments = 0;
+        if (ProviderCurrencySummary::currency($unit) === 'UNKNOWN') return null;
+        foreach ($payments as $payment) {
+            if (($payment['booked_unit'] ?? null) !== $unit || !is_numeric($payment['amount'] ?? null)
+                || $payment['amount'] < 0) return null;
+            $cents = (int)round($payment['amount'] * 100);
+            switch ($payment['type'] ?? null) {
+                case 'adjustment': $adjustments += $cents; break;
+                case 'payment': $cash += $cents; break;
+                case 'refund':
+                case 'void': $cash -= $cents; break;
+                default: return null;
+            }
+        }
+        return ['cash'=>max(0, $cash), 'settled'=>$cash + $adjustments];
+    }
+
     public static function expense(array $row, array $payments, float $total, string $unit): array
     {
         if (($row['source_entity_type'] ?? '') === 'inventory_usage') {
@@ -309,19 +339,8 @@ final class FinanceDocumentSummary
         }
         $gross = (int) round($total * 100);
         $unknown = ['paid'=>null, 'due'=>null, 'rows'=>['paidToDate'=>lang('Finance.unknown'), 'balanceDueLabel'=>lang('Finance.unknown')]];
-        $paid = 0;
-        foreach ($payments as $payment) {
-            $direction = match ($payment['type'] ?? '') {
-                'payment', 'adjustment' => 1,
-                'refund', 'void' => -1,
-                default => 0,
-            };
-            if (!$direction || !is_numeric($payment['amount'] ?? null) || $payment['amount'] < 0
-                || ($payment['booked_unit'] ?? null) !== $unit || ProviderCurrencySummary::currency($unit) === 'UNKNOWN') {
-                return $unknown;
-            }
-            $paid += $direction * (int) round($payment['amount'] * 100);
-        }
+        $paid = self::paymentTotals($payments, $unit)['settled'] ?? null;
+        if ($payments && $paid === null) return $unknown;
         if (!$payments) {
             $paid = (int) round(($row['amount_paid'] ?? 0) * 100);
             $due = (int) round(($row['balance_due'] ?? 0) * 100);
@@ -343,30 +362,24 @@ final class FinanceDocumentSummary
         return ['paid'=>$paid / 100, 'due'=>($gross - $paid) / 100, 'rows'=>$rows];
     }
 
-    public static function settlement(array $finance, array $payments, ?float $cash, ?float $settled, string $unit): array
+    public static function settlement(array $finance, array $payments, string $unit): array
     {
         $recorded = (float) ($finance['amount_paid'] ?? 0);
         $position = $finance['correction_position'] ?? null;
         // A projected paid status can come entirely from credits.
         $legacy = !$payments && ($recorded > 0 || (!$position && ($finance['payment_status'] ?? '') === 'paid'));
-        $unitsMatch = ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
-        $adjustments = [];
-        foreach ($payments as $payment) {
-            if (($payment['booked_unit'] ?? null) !== $unit) {
-                $unitsMatch = false;
-            }
-            if ($payment['type'] === 'adjustment') {
-                $adjustments[] = $payment;
-            }
-        }
-        $rows = ['netCashReceived' => $unitsMatch && !$legacy && $cash !== null
-            ? ProviderCurrencySummary::native($cash, $unit) : lang('Finance.unknown')];
+        $totals = self::paymentTotals($payments, $unit);
+        $adjustments = array_filter($payments, static fn($row)=>($row['type'] ?? '') === 'adjustment');
+        $rows = ['netCashReceived' => $totals && !$legacy
+            ? ProviderCurrencySummary::native($totals['cash'] / 100, $unit) : lang('Finance.unknown')];
         if ($adjustments) {
             $rows['noncashWriteOff'] = self::totals($adjustments, 'amount', 'booked_unit');
         }
         // The document cache is evidence only when there are no receipt rows to reconcile.
-        $totalSettled = $position['ledger_settled'] ?? ($payments ? $settled : $recorded);
-        $rows['totalSettled'] = $unitsMatch && $totalSettled !== null
+        $totalSettled = $position['ledger_settled'] ?? ($payments && $totals ? $totals['settled'] / 100 : $recorded);
+        // A correction ledger may preserve the recorded total even when its unit cannot be recovered.
+        $ledgerOnly = $position && isset($position['ledger_settled']) && ProviderCurrencySummary::currency($unit) === 'UNKNOWN';
+        $rows['totalSettled'] = ($totals || $ledgerOnly) && $totalSettled !== null
             ? ProviderCurrencySummary::native($totalSettled, $unit) : lang('Finance.unknown');
         if ($position) {
             foreach ([

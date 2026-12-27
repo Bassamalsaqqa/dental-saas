@@ -276,22 +276,32 @@ class MoneyTrailService
     public function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
     {
         if (!$financeIds) return [];
-        $payments = $this->payments($clinicId)->whereIn('fp.finance_id', $financeIds);
+        $payments = $this->payments($clinicId, $withCreator)->whereIn('fp.finance_id', $financeIds);
+        return $payments->get()->getResultArray();
+    }
+
+    /** Use only the stored payment fields and display metadata when matching historical evidence. */
+    public function documentPayments(int $clinicId, int $invoice): array
+    {
+        return $this->payments($clinicId, true, false)->where('fp.finance_id', $invoice)->get()->getResultArray();
+    }
+
+    private function payments(int $clinicId, bool $withCreator = false, bool $withDocument = true): \CodeIgniter\Database\BaseBuilder
+    {
+        $payments = $this->db->table('finance_payments fp')->select('fp.*')
+            ->select((new FinanceBookedCurrency($this->db))->receipt($clinicId, 'fp') . ' AS booked_unit', false)
+            ->where('fp.clinic_id', $clinicId)
+            ->orderBy('fp.payment_date', 'DESC')
+            ->orderBy('fp.id', 'DESC');
+        if ($withDocument) {
+            $payments->select('f.transaction_id, f.transaction_type')
+                ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id');
+        }
         if ($withCreator) {
             $payments->select('u.first_name AS creator_first_name, u.last_name AS creator_last_name')
                 ->join('users u', 'u.id = fp.created_by', 'left');
         }
-        return $payments->get()->getResultArray();
-    }
-
-    private function payments(int $clinicId): \CodeIgniter\Database\BaseBuilder
-    {
-        return $this->db->table('finance_payments fp')->select('fp.*, f.transaction_id, f.transaction_type')
-            ->select((new FinanceBookedCurrency($this->db))->receipt($clinicId, 'fp') . ' AS booked_unit', false)
-            ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
-            ->where('fp.clinic_id', $clinicId)
-            ->orderBy('fp.payment_date', 'DESC')
-            ->orderBy('fp.id', 'DESC');
+        return $payments;
     }
 
     private function providerPayoutRows(int $clinicId, array $where, array $financeIds = []): array

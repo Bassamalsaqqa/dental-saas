@@ -213,14 +213,14 @@ foreach (['en', 'ar'] as $locale) {
         && str_contains($mixed, $field('amount', '+60.00 USD')) && !str_contains($mixed, '60.00 ILS'),
         'a receipt in another booked unit cannot confirm cached settlement');
     $paid = ['payment_status'=>'paid', 'amount_paid'=>100] + $invoice;
-    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [], 0, 0, 'ILS');
+    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [], 'ILS');
     check($summary['totalSettled'] === '100.00 ILS' && $summary['netCashReceived'] === lang('Finance.unknown'),
         'a paid legacy invoice retains recorded settlement without claiming cash');
     $matched = ['booked_unit'=>'ILS'] + $receipt;
-    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [$matched], 60, 60, 'ILS');
+    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [$matched], 'ILS');
     check($summary['totalSettled'] === '60.00 ILS', 'verified receipts take precedence over the document cache');
     $unverified = ['booked_unit'=>null, 'amount'=>40] + $receipt;
-    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [$matched, $unverified], 100, 100, 'ILS');
+    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [$matched, $unverified], 'ILS');
     check($summary['totalSettled'] === lang('Finance.unknown'), 'one missing receipt unit prevents a combined total');
 
     $legacy = ['currency'=>'ILS', 'amount_original'=>'0.00', 'exchange_rate'=>'1.000000'] + $invoice;

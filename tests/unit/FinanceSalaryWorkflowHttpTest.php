@@ -1920,7 +1920,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                             'totalSettled'=>$id === $target ? 0 : 100,
                             ($suffix ? 'balanceDueLabel' : 'balanceDue')=>$id === $target ? 80-$applied : 0,
                         ];
-                        if ($id !== $legacy) {
+                        if ($id === $legacy) {
+                            self::assertStringContainsString(lang('Finance.recordedInvoice'), $text);
+                            self::assertDoesNotMatchRegularExpression('~<[^>]+data-finance-open="paymentModal"~', $html);
+                            if (!$suffix) self::assertStringContainsString(lang('Finance.currentBalanceUnavailable'), $text);
+                        } else {
                             $expected += ['invoiceCredits'=>$id === $source ? 40 : 0,
                                 'correctedCharge'=>$id === $source ? 60 : 80,
                                 'creditAppliedHere'=>$id === $target ? $applied : 0,
@@ -2337,7 +2341,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     $payments[] = ['id'=>count($payments)+1,'type'=>$type,'payment_date'=>'2026-12-01',
                         'payment_method'=>'cash','amount'=>$amount,'booked_unit'=>'ILS','notes'=>''];
                 }
-                $finance['amount_paid'] = $settled;
+                // A stale cache must not replace the posted receipt in the payment dialog.
+                $finance['amount_paid'] = $type === 'payment' ? 10 : $settled;
                 $finance['balance_due'] = $due;
                 $finance['payment_status'] = $due ? 'partial' : 'paid';
                 foreach (['show','invoice'] as $view) {
@@ -2351,6 +2356,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     $text = preg_replace('/\s+/u',' ',strip_tags($html));
                     $expected = ['netCashReceived'=>$cash === null ? lang('Finance.unknown') : "$cash.00 ILS",
                         'totalSettled'=>"$settled.00 ILS", ($view === 'show' ? 'balanceDue' : 'balanceDueLabel')=>"$due.00 ILS"];
+                    if ($view === 'show' && $type === 'payment') {
+                        self::assertStringContainsString('data-settlement-fact="paid">60.00 ILS<', $html);
+                    }
                     if (count($payments) >= 2) $expected['noncashWriteOff'] = '40.00 ILS';
                     foreach ($expected as $key=>$value) {
                         self::assertTrue((bool) preg_match('~'.preg_quote(lang('Finance.'.$key),'~').':?\s*'.preg_quote($value,'~').'~u',$text), "$locale $view $key $value");

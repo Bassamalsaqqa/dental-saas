@@ -559,11 +559,6 @@ class Finance extends BaseController
         ];
     }
 
-    private function normalizeInvoiceSettlementInput(array $finance, ?float $maxBaseAmount = null): array
-    {
-        return $this->normalizeFinanceSettlementInput($finance, $maxBaseAmount);
-    }
-
     private function buildExpensePaymentState(float $totalAmount, float $rate, array $before = [], ?float $settled = null, bool $quick = false): array
     {
         $today = $this->dbClinicToday((int) session('active_clinic_id'));
@@ -1878,7 +1873,7 @@ class Finance extends BaseController
             }
 
             if ($transactionType === 'invoice') {
-                if (!$this->syncInvoicePaymentStatus($financeId, session()->get('active_clinic_id'))) {
+                if (!$this->syncFinanceSettlementStatus($financeId, session()->get('active_clinic_id'))) {
                     throw new \RuntimeException('Unable to initialize invoice settlement status.');
                 }
             }
@@ -2044,17 +2039,31 @@ class Finance extends BaseController
         );
     }
 
-    private function documentPayments(int $clinicId, int $id): array
+    private function visibleDocument(int $clinicId, $id): array
     {
-        return $this->financePaymentModel
-            ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'finance_payments') . ' AS booked_unit', false)
-            ->join('users', 'users.id = finance_payments.created_by', 'left')
-            ->where('finance_payments.clinic_id', $clinicId)
-            ->where('finance_payments.finance_id', $id)
-            ->orderBy('payment_date', 'DESC')
-            ->orderBy('finance_payments.id', 'DESC')
-            ->findAll();
+        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
+            ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->join('users', 'users.id = finances.created_by', 'left')
+            ->where('finances.clinic_id', $clinicId)
+            ->where('finances.id', $id)
+            ->first();
+
+        if (!$finance) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
+        }
+        return $finance;
+    }
+
+    private function documentContext(int $clinicId, array $finance): array
+    {
+        $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], $clinicId)[0];
+        $patient = !empty($finance['patient_id'])
+            ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id'])
+            : null;
+        $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
+            ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
+            : null;
+        return [$finance, $patient, $examination];
     }
 
     private function documentAttachment(int $clinicId, array $finance, ?array $patient, string $purpose = 'check_scan'): ?array
@@ -2092,17 +2101,7 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
-            ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->join('users', 'users.id = finances.created_by', 'left')
-            ->where('finances.clinic_id', $clinicId)
-            ->where('finances.id', $id)
-            ->first();
-
-        if (!$finance) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
-        }
-
+        $finance = $this->visibleDocument((int)$clinicId, $id);
         $salaryTag = $this->request->getGet('salary_group');
         if ($salaryTag !== null && (!is_string($salaryTag)
             || ($finance['expense_category'] ?? '') !== 'salaries'
@@ -2112,22 +2111,12 @@ class Finance extends BaseController
         }
 
         $receiptSource = $finance;
-        $projectedRows = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId);
-        $finance = $projectedRows[0];
-
-        $patient = !empty($finance['patient_id'])
-            ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id'])
-            : null;
+        [$finance, $patient, $examination] = $this->documentContext((int)$clinicId, $finance);
         $supplier = !empty($finance['supplier_id'])
             ? $this->supplierModel->where('clinic_id', $clinicId)->find((int) $finance['supplier_id'])
             : null;
-        $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
-            ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
-            : null;
         $payments = [];
-        $paidTotal = 0;
         $bookedUnit = $this->editBaseCurrency((int) $clinicId, $finance);
-        $financeGrossAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
         $providerPayouts = $this->teamEarningsAllowed()
             ? $this->providerPayoutModel->getFinanceDetailRows((int)$clinicId, (int)$id) : [];
         $providerPayoutSummary = \App\Services\ProviderCurrencySummary::summarize($providerPayouts);
@@ -2149,11 +2138,9 @@ class Finance extends BaseController
         }
         unset($providerPayout);
 
-        if (in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
-            $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']);
-            $paidTotal = $this->financePaymentModel->getNetSettledAmount($clinicId, $finance['id']);
-        } elseif (($finance['transaction_type'] ?? '') === 'payment') { $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']); }
-
+        if (in_array($finance['transaction_type'] ?? '', ['invoice', 'expense', 'payment'], true)) {
+            $payments = (new \App\Services\MoneyTrailService($this->db))->documentPayments((int)$clinicId, (int)$finance['id']);
+        }
         $billedClinicalChargeLines = $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']);
         $billedTreatmentIds = [];
         foreach ($billedClinicalChargeLines as $line) {
@@ -2178,16 +2165,6 @@ class Finance extends BaseController
                 ->orderBy('iu.id', 'DESC')
                 ->get()
                 ->getResultArray();
-        }
-
-        $refundableCash = null;
-        if (($finance['transaction_type'] ?? '') === 'invoice') {
-            try {
-                $refundableCash = $this->refundableInvoiceCash((int) $clinicId, $finance, false);
-            } catch (\DomainException $e) {
-                // An unverified legacy capacity is unavailable, never inferred as cash or zero.
-                log_message('warning', 'Finance display: refundable capacity requires reconciliation.');
-            }
         }
 
         $notice = session()->getFlashdata('settlement_' . $clinicId . '_' . $finance['id']);
@@ -2232,12 +2209,19 @@ class Finance extends BaseController
             ? (\App\Services\ClinicSchedulingSettings::positiveInt($selectedReceiptParam, PHP_INT_MAX) ?? 0) : 0;
         $currentInvoice = $this->currentInvoice((int) $clinicId, $finance, $payments, $bookedUnit);
         $reversalIssues = $reversible = [];
-        if (($finance['transaction_type'] ?? '') === 'invoice') {
+        $refundableCash = null;
+        if ($payments && $finance['transaction_type'] === 'invoice') {
+            try {
+                $refundableCash = $this->refundableInvoiceCash((int) $clinicId, $finance, false);
+            } catch (\DomainException $e) {
+                // An unverified legacy capacity is unavailable, never inferred as cash or zero.
+                log_message('warning', 'Finance display: refundable capacity requires reconciliation.');
+            }
             $receiptPreview = FinancePaymentModel::receiptReversalPreview($payments, (float) $refundableCash);
             $reversible = $receiptPreview['reversible'];
-            $compatible = $payments ? (new \App\Services\FinanceBookedCurrency($this->db))->compatibleActions(
+            $compatible = (new \App\Services\FinanceBookedCurrency($this->db))->compatibleActions(
                 (int) $clinicId, [$finance], (string) settings()->get('currency', 'ILS'), [(int) $finance['id'] => $payments]
-            ) : [];
+            );
             $supportsFx = $this->supportsFinancePaymentExchangeFields();
             $allowedCurrencies = $this->getFinanceCurrencyOptions();
             foreach ($payments as $pRow) {
@@ -2275,9 +2259,6 @@ class Finance extends BaseController
                 : null,
             'examination' => $examination,
             'payments' => $payments,
-            'paid_total' => $paidTotal,
-            'net_cash' => $finance['transaction_type'] === 'invoice'
-                ? $this->financePaymentModel->getNetCashPaidTotal((int) $clinicId, (int) $finance['id']) : null,
             'refundable_cash' => $refundableCash,
             'reversible' => $reversible,
             'fully_voided_receipts' => $receiptPreview['fully_voided'] ?? [],
@@ -2325,17 +2306,7 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to edit transactions.');
         }
 
-        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
-            ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->join('users', 'users.id = finances.created_by', 'left')
-            ->where('finances.clinic_id', $clinicId)
-            ->where('finances.id', $id)
-            ->first();
-
-        if (!$finance) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
-        }
-
+        $finance = $this->visibleDocument((int)$clinicId, $id);
         // S4-02f: Enforce clinic ownership
         if ($finance['clinic_id'] != $clinicId) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found in current clinic');
@@ -4451,7 +4422,7 @@ class Finance extends BaseController
         if ($refundEvidenceIssue !== null) {
             return 'ReceiptLink.' . $refundEvidenceIssue;
         }
-        $settlement = $this->normalizeInvoiceSettlementInput($finance, (float) $eligible[$selected]['amount']);
+        $settlement = $this->normalizeFinanceSettlementInput($finance, (float) $eligible[$selected]['amount']);
         $amount = (float) $settlement['amount_base'];
 
         $today = $this->dbClinicToday($clinicId);
@@ -4639,7 +4610,7 @@ class Finance extends BaseController
             if (($written['type'] ?? null) !== 'adjustment') {
                 throw new \RuntimeException('The payment schema cannot record an adjustment.');
             }
-            if (!$this->syncInvoicePaymentStatus((int) $finance['id'], (int) $clinicId)) {
+            if (!$this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId)) {
                 $this->db->transRollback();
                 return $this->settlementRejected('Finance.errorClosingBalance');
             }
@@ -4752,11 +4723,6 @@ class Finance extends BaseController
             ->update($updateData);
     }
 
-    private function syncInvoicePaymentStatus($invoiceId, $clinicId): bool
-    {
-        return $this->syncFinanceSettlementStatus((int) $invoiceId, (int) $clinicId);
-    }
-
     public function generateInvoice($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -4764,30 +4730,13 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
-            ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->join('users', 'users.id = finances.created_by', 'left')
-            ->where('finances.clinic_id', $clinicId)
-            ->where('finances.id', $id)
-            ->first();
-
-        if (!$finance) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
-        }
-
-        $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId)[0];
-        $patient = !empty($finance['patient_id'])
-            ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
-        $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
+        $finance = $this->visibleDocument((int)$clinicId, $id);
+        [$finance, $patient, $examination] = $this->documentContext((int)$clinicId, $finance);
         $payments = [];
-        $paidTotal = 0;
         $bookedUnit = $this->editBaseCurrency((int) $clinicId, $finance);
         if ($finance['transaction_type'] === 'invoice'
             || ($finance['transaction_type'] === 'expense' && ($finance['source_entity_type'] ?? '') !== 'inventory_usage')) {
-            $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']);
-        }
-        if ($finance['transaction_type'] === 'invoice') {
-            $paidTotal = $this->financePaymentModel->getPaidTotalByInvoice($clinicId, $finance['id']);
+            $payments = (new \App\Services\MoneyTrailService($this->db))->documentPayments((int) $clinicId, (int) $finance['id']);
         }
 
         $receiptLinks = \App\Services\ReceiptAllocation::printHistory($this->db, (int)$clinicId, (int)$id);
@@ -4798,7 +4747,7 @@ class Finance extends BaseController
                     // Keep internal correction reasons/notes off patient-facing printouts.
                     $row['notes'] = null;
                     return $row;
-                }, $this->documentPayments((int)$clinicId, (int)$finance['id']));
+                }, (new \App\Services\MoneyTrailService($this->db))->documentPayments((int)$clinicId, (int)$finance['id']));
                 $standaloneReceipt = \App\Services\StandaloneReceiptProjection::withHistory(
                     (int) $clinicId, $finance + ['booked_currency' => $bookedUnit], $receiptLinks, $payments
                 )['standalone_receipt'];
@@ -4815,9 +4764,6 @@ class Finance extends BaseController
             'patient' => $patient,
             'examination' => $examination,
             'payments' => $payments,
-            'paid_total' => $paidTotal,
-            'net_cash' => $finance['transaction_type'] === 'invoice'
-                ? $this->financePaymentModel->getNetCashPaidTotal((int) $clinicId, (int) $finance['id']) : null,
             'clinic' => settings()->getClinicInfo(),
             'booked_unit' => $bookedUnit,
             'currentInvoice' => $this->currentInvoice((int) $clinicId, $finance, $payments, $bookedUnit),

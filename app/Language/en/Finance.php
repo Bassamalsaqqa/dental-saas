@@ -144,6 +144,7 @@ return [
     'recordBill' => 'Record bill',
     'recordPaymentLabel' => 'Record payment',
     'billPaymentDetailsRequired' => 'Enter the actual payment amount, date and method, or leave the bill unpaid. For a paid bill, enter the full total.',
+    'recordedInvoice' => 'Historical invoice only · no matching receipt',
     'historicalBalanceUnavailable' => 'Historical balance unavailable',
     'historicalBalanceEvidenceGap' => 'Some records lack the evidence needed to confirm their balance on this date. Amounts shown in the detail include only supported balances.',
     'recordedFunds' => 'Recorded funds',

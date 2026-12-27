@@ -17,7 +17,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
         = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $documentUnit);
     $settlementRows = $finance['transaction_type'] === 'invoice'
-        ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $documentUnit)
+        ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $documentUnit)
         : [];
     $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
     $isExpense = (($finance['transaction_type'] ?? '') === 'expense');
@@ -94,7 +94,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $balanceDue = floatval($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
     if (isset($currentInvoice)) {
         $balanceDue = $currentInvoice['due'];
-        if (!empty($payments) && isset($paid_total)) $paidSoFar = (float) $paid_total;
     }
     $expense = $isExpense ? \App\Services\FinanceDocumentSummary::expense($finance, $payments ?? [], $totalAmount, $documentUnit) : [];
     $expenseRows = $expense['rows'] ?? [];
@@ -464,8 +463,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <details>
             <summary><?= esc($settlementCardTitle) ?></summary>
             <dl class="fr-invoice-totals">
+                <?php if (isset($currentInvoice['recordedDue'])): ?>
+                    <div><dt><?= esc(lang('Finance.recordedInvoice').' · '.lang('Finance.balanceDue')) ?></dt><dd><bdi dir="ltr"><?= esc($currentInvoice['recordedDue']) ?></bdi></dd></div>
+                <?php endif ?>
                 <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
-                <?php foreach ($settlementRows as $label => $value): if ($label === 'remainingPatientCredit') continue; ?>
+                <?php foreach ($settlementRows as $label => $value): if ($label === 'remainingPatientCredit' && !empty($finance['correction_position']['patient_credit_cents'])) continue; ?>
                     <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
                 <?php endforeach ?>
             </dl>
