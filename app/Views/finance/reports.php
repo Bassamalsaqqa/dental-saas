@@ -102,21 +102,23 @@ if ($clinicOwes !== null) {
 <section id="analysis-cash" data-analysis-panel="cash" class="analysis-panel">
     <header class="analysis-question">
         <h2><?= esc(lang('Studio.analysisCashQuestion')) ?></h2>
-        <p><?= esc(lang('Finance.clinicCashSummaryHelp')) ?></p>
+        <p><?= esc(lang('Finance.billedThisPeriod')) ?> · <strong><bdi><?= esc($money($owner['billed'] ?? null)) ?></bdi></strong></p>
     </header>
     <section class="record-panel analysis-cash-breakdown">
         <h3><?= esc(lang('Finance.clinicCashSummaryTitle')) ?></h3>
         <dl>
-            <?php foreach (['gross_collections'=>'grossCollections', 'refunds_total'=>'refunds', 'expenses_paid'=>'expensesPaid',
+            <?php foreach (['gross_collections'=>'grossCollections', 'voided_receipts'=>'voidedReceipts', 'refunds_total'=>'refunds', 'expenses_paid'=>'expensesPaid',
                 'provider_paid_cash_total'=>'providerPaidCash', 'net_clinic_cash'=>'netClinicCash'] as $key=>$label): ?>
                 <?php
-                $value = $key === 'provider_paid_cash_total'
+                if ($key === 'voided_receipts' && $stats[$key] === 0.0) continue;
+                $value = $key === 'provider_paid_cash_total' && !empty($stats['provider_cash_summary']['currency_buckets'])
                     ? ProviderCurrencySummary::format($stats['provider_cash_summary'] ?? [], 'total_provider_paid_cash')
                     : $money($stats[$key] ?? null);
                 ?>
                 <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
             <?php endforeach ?>
         </dl>
+        <p class="money-context-note"><?= esc(lang('Finance.profitCostGap')) ?></p>
     </section>
     <section id="analysis-treasury" class="record-panel">
         <header class="analysis-section-heading">

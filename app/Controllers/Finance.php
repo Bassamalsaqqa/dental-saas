@@ -51,7 +51,6 @@ class Finance extends BaseController
     protected FinanceSettlementService $financeSettlementService;
     protected $planGuard;
     protected $db;
-    private ?\App\Services\FinanceCashReadService $reportCash = null;
     protected ClinicalChargeLineService $chargeLineService;
     protected WhatsAppWorkflowService $whatsAppWorkflowService;
     protected ?AppointmentModel $appointmentModel = null;
@@ -2955,7 +2954,9 @@ class Finance extends BaseController
 
         [$startDate, $endDate] = $this->financeOverviewPeriod();
 
-        $ledger = $this->buildFinancialLedger((int) $clinicId, $startDate, $endDate);
+        $overview = (new \App\Services\FinanceAnalysis($this->db))->read((int)$clinicId, $startDate, $endDate);
+        $ledger = $overview['ledger'];
+        $stats = $overview['stats'];
         $eventQuery = $this->cashEventQuery();
         $eventDirection = $this->cashEventDirection();
         $eventSize = (int) $this->request->getGet('event_size');
@@ -2963,21 +2964,16 @@ class Finance extends BaseController
         $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $eventQuery, $eventDirection);
         $eventCount = count($events);
         $eventPage = max(1, min((int) ceil($eventCount / $eventSize), (int) $this->request->getGet('event_page')));
-        $stats = $this->summarizeLedgerCashReport($ledger);
         $monthlyRevenue = \App\Services\FinanceCashReadService::monthlyCollections($ledger['rows'], $startDate, $endDate);
         $arPage = max(1, min(1000000, (int) $this->request->getGet('ar_page')));
         $apPage = max(1, min(1000000, (int) $this->request->getGet('ap_page')));
         $arAgingDetail = $this->financeModel->getAccountsReceivableAgingDetailByClinic((int) $clinicId, $endDate, 100, ($arPage - 1) * 100);
-        $arAgingSummary = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $endDate);
         $apAgingDetail = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100, ($apPage - 1) * 100);
-        $apAgingSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $providerPayoutStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $endDate);
         $treasuryMovement = $this->financeTreasuryService->summarizeMovement(
             $ledger['treasury_rows'], $ledger['summary']['undated_expense_accounts']
         );
 
         $treasuryMovement = \App\Services\ProviderCurrencySummary::guardBaseSummary($treasuryMovement, $ledger['treasury_rows']);
-        $overview = $this->buildOwnerOverview((int) $clinicId, $endDate, $ledger, $arAgingSummary, $apAgingSummary, $providerPayoutStats);
 
         $data = [
             'title' => 'Financial Reports',
@@ -3002,9 +2998,9 @@ class Finance extends BaseController
             'ledger_summary' => $ledger['summary'],
             'can_export_finance' => $this->planGuard->isFeatureEnabled((int) $clinicId, 'exports.enabled', false),
             'aging_pages' => ['ar' => $arPage, 'ap' => $apPage],
-            'ar_aging_summary' => $arAgingSummary,
+            'ar_aging_summary' => $overview['receivable'],
             'ar_aging_detail' => $arAgingDetail,
-            'ap_aging_summary' => $apAgingSummary,
+            'ap_aging_summary' => $overview['payable'],
             'ap_aging_detail' => $apAgingDetail,
             'owner_summary' => $overview['owner_summary'],
             'currency_position' => settings()->get('currency_position', 'before'),
@@ -3294,16 +3290,8 @@ class Finance extends BaseController
             && ($this->planGuard->reportGrants($clinicId)['finance'] ?? false) === true;
         if ($canViewDrawer) {
             try {
-                [$closingLedger, $dailyOwner] = (new \App\Services\FinanceCashReadService($this->db))
+                [$treasuryClosing, $dailyOwner, $reportingCurrency] = (new \App\Services\FinanceCashReadService($this->db))
                     ->drawerSnapshot($clinicId, $clinicToday);
-                $reportingCurrency = (string) ($closingLedger['reporting_currency'] ?? 'UNKNOWN');
-                $treasuryClosing = \App\Services\ProviderCurrencySummary::guardBaseSummary(
-                    $this->financeTreasuryService->summarizeClosingBalances(
-                        $closingLedger['treasury_rows'],
-                        $closingLedger['summary']['undated_expense_accounts']
-                    ),
-                    $closingLedger['treasury_rows']
-                );
                 $drawerDay = $dailyOwner['day'] ?? null;
                 $drawerDayLimit = !empty($dailyOwner['day_limit']);
             } catch (\Throwable $e) {
@@ -3462,8 +3450,7 @@ class Finance extends BaseController
 
     private function buildFinancialLedger(int $clinicId, ?string $startDate, string $endDate): array
     {
-        $this->reportCash ??= new \App\Services\FinanceCashReadService($this->db, $clinicId);
-        return $this->reportCash->ledger($clinicId, $startDate, $endDate);
+        return (new \App\Services\FinanceCashReadService($this->db, $clinicId))->ledger($clinicId, $startDate, $endDate);
     }
 
     private function clinicToday(): \DateTimeImmutable
@@ -3480,187 +3467,6 @@ class Finance extends BaseController
     }
 
     /** Reports and the landing endpoint must apply the same missing-date rule. */
-    private function summarizeLedgerCashReport(array $ledger): array
-    {
-        $stats = $this->summarizeCashReport($ledger['rows']);
-        if ($ledger['summary']['undated_expense_cash']) {
-            foreach (['expenses_paid', 'net_clinic_cash', 'safe_cash_in', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) {
-                $stats[$key] = null;
-            }
-            $stats['transaction_summary'] = [];
-        }
-        return $stats;
-    }
-
-    /** One owner position, shared by Finance and Reports without changing their access rules. */
-    private function buildOwnerOverview(int $clinicId, string $endDate, array $ledger, array $arAgingSummary, array $apAgingSummary, array $providerPayoutStats): array
-    {
-        $closingLedger = $this->buildFinancialLedger((int) $clinicId, null, $endDate);
-        $treasuryClosing = $this->financeTreasuryService->summarizeClosingBalances(
-            $closingLedger['treasury_rows'], $closingLedger['summary']['undated_expense_accounts']
-        );
-        $treasuryClosing = \App\Services\ProviderCurrencySummary::guardBaseSummary($treasuryClosing, $closingLedger['treasury_rows']);
-
-        $moneyIn = $ledger['summary']['net_received'];
-        $moneyOut = $ledger['summary']['net_paid'];
-        $baseCurrency = $ledger['reporting_currency'];
-        // Aging uses the settings service. Withhold combined figures if its unit differs from this ledger.
-        $sameUnit = $baseCurrency !== 'UNKNOWN'
-            && $baseCurrency === \App\Services\ProviderCurrencySummary::currency(settings()->get('currency', ''));
-        $customersOweUs = $sameUnit ? $arAgingSummary['total_balance_due'] : null;
-        $expensePayables = $sameUnit ? $apAgingSummary['total_balance_due'] : null;
-        $providerCompatible = $sameUnit && \App\Services\ProviderCurrencySummary::baseCompatible($providerPayoutStats, $baseCurrency);
-        $providerPayables = $providerCompatible ? $providerPayoutStats['total_provider_balance'] : null;
-        $weOweOthers = $providerPayables !== null && $expensePayables !== null ? $expensePayables + $providerPayables : null;
-        $clinicOwesByCurrency = null;
-        if ($expensePayables !== null && empty($providerPayoutStats['unknown_count'])) {
-            $clinicOwesByCurrency = [$baseCurrency => $expensePayables];
-            foreach ($providerPayoutStats['currency_buckets'] as $currency => $bucket) {
-                $clinicOwesByCurrency[$currency] = ($clinicOwesByCurrency[$currency] ?? 0)
-                    + $bucket['total_provider_balance'];
-            }
-        }
-        return [
-            'treasury_closing' => $treasuryClosing,
-            'owner_summary' => [
-                'money_in' => $moneyIn === null ? null : round($moneyIn, 2),
-                'money_out' => $moneyOut === null ? null : round($moneyOut, 2),
-                'customers_owe_us' => $customersOweUs,
-                'we_owe_others' => $weOweOthers !== null ? round($weOweOthers, 2) : null,
-                'clinic_owes_by_currency' => $clinicOwesByCurrency,
-                'expense_payables' => $expensePayables,
-                'provider_currency_summary' => $providerPayoutStats,
-                'provider_payables' => $providerPayables !== null ? round($providerPayables, 2) : null,
-                'as_of_date' => $endDate,
-            ],
-        ];
-    }
-
-    private function summarizeCashReport(array $rows): array
-    {
-        $stats = [
-            'gross_collections' => 0.0,
-            'refunds_total' => 0.0,
-            'expenses_paid' => 0.0,
-            'supplier_refunds' => 0.0,
-            'provider_paid_cash_total' => 0.0,
-            'net_clinic_cash' => 0.0,
-            'safe_cash_in' => 0.0,
-            'safe_cash_out' => 0.0,
-            'safe_cash_net' => 0.0,
-            'total_transactions' => 0,
-            'average_transaction' => 0.0,
-            'transaction_summary' => [],
-        ];
-
-        $summary = [];
-        $externalTransactionsCount = 0;
-        $absoluteExternalCash = 0.0;
-
-        foreach ($rows as $row) {
-            $type = (string) ($row['event_type'] ?? '');
-            $source = (string) ($row['event_source'] ?? '');
-            $amountBase = floatval($row['amount_base'] ?? 0);
-            $signedAmount = floatval($row['signed_amount_base'] ?? 0);
-            $liquidityAccount = (string) ($row['liquidity_account'] ?? '');
-            $paymentMethod = strtolower((string) ($row['payment_method'] ?? ''));
-
-            // Exclude nonexternal rows: transfers and noncash adjustments
-            if ($source === 'liquidity_transfer' || in_array($type, ['transfer_in', 'transfer_out', 'adjustment'], true)) {
-                continue;
-            }
-
-            $externalTransactionsCount++;
-            $absoluteExternalCash += abs($signedAmount);
-
-            if ($type === 'payment') {
-                $stats['gross_collections'] += $amountBase;
-            } elseif (in_array($type, ['refund', 'void'], true)) {
-                $stats['refunds_total'] += $amountBase;
-            } elseif ($type === 'expense') {
-                $stats['expenses_paid'] += $amountBase;
-            } elseif (in_array($type, ['vendor_refund', 'supplier_refund'], true)) {
-                $stats['expenses_paid'] -= $amountBase;
-                $stats['supplier_refunds'] += $amountBase;
-            } elseif ($source === 'provider_payout_payment') {
-                $stats['provider_paid_cash_total'] += $type === 'providerRepayment' ? -$amountBase : $amountBase;
-            }
-
-            // Preserve the legacy cash fallback only when no account was recorded.
-            $isSafeCash = false;
-            if ($liquidityAccount === 'safe_cash') {
-                $isSafeCash = true;
-            } elseif ($liquidityAccount === '' && $paymentMethod === 'cash') {
-                $isSafeCash = true;
-            }
-
-            if ($isSafeCash) {
-                if ($signedAmount > 0) {
-                    $stats['safe_cash_in'] += $signedAmount;
-                } elseif ($signedAmount < 0) {
-                    $stats['safe_cash_out'] += abs($signedAmount);
-                }
-            }
-
-            $summaryKey = $type;
-            if (!isset($summary[$summaryKey])) {
-                $summary[$summaryKey] = [
-                    'transaction_type' => $summaryKey,
-                    'count' => 0,
-                    'total_amount' => 0.0,
-                    'average_amount' => 0.0,
-                ];
-            }
-
-            $summary[$summaryKey]['count']++;
-            $summary[$summaryKey]['total_amount'] += abs($signedAmount);
-        }
-
-        foreach ($summary as &$row) {
-            $row['total_amount'] = round($row['total_amount'], 2);
-            $row['average_amount'] = $row['count'] > 0 ? round($row['total_amount'] / $row['count'], 2) : 0.0;
-        }
-        unset($row);
-
-        usort($summary, static fn(array $a, array $b): int => strcmp((string) $a['transaction_type'], (string) $b['transaction_type']));
-
-        $stats['total_transactions'] = $externalTransactionsCount;
-        $stats['gross_collections'] = round($stats['gross_collections'], 2);
-        $stats['refunds_total'] = round($stats['refunds_total'], 2);
-        $stats['expenses_paid'] = round($stats['expenses_paid'], 2);
-        $stats['supplier_refunds'] = round($stats['supplier_refunds'], 2);
-        $stats['provider_paid_cash_total'] = round($stats['provider_paid_cash_total'], 2);
-        $stats['safe_cash_in'] = round($stats['safe_cash_in'], 2);
-        $stats['safe_cash_out'] = round($stats['safe_cash_out'], 2);
-        $stats['safe_cash_net'] = round($stats['safe_cash_in'] - $stats['safe_cash_out'], 2);
-        $stats['net_clinic_cash'] = round(
-            $stats['gross_collections'] - $stats['refunds_total'] - $stats['expenses_paid'] - $stats['provider_paid_cash_total'],
-            2
-        );
-        $stats['average_transaction'] = $stats['total_transactions'] > 0
-            ? round($absoluteExternalCash / $stats['total_transactions'], 2)
-            : 0.0;
-        $stats['transaction_summary'] = $summary;
-
-        [$nativeCash, $unconverted] = \App\Services\ProviderCurrencySummary::cash($rows);
-        $stats['provider_cash_summary'] = $nativeCash;
-        $stats['provider_currency_unavailable'] = (bool) $unconverted;
-        if ($unconverted) { foreach (['provider_paid_cash_total', 'net_clinic_cash', 'safe_cash_in', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) { $stats[$key] = null; } $stats['transaction_summary'] = []; }
-        foreach ($rows as $row) {
-            if ($row['amount_base'] !== null || $row['event_source'] === 'provider_payout_payment'
-                || $row['event_source'] === 'liquidity_transfer' || $row['event_type'] === 'adjustment') {
-                continue;
-            }
-            foreach (['gross_collections', 'refunds_total', 'expenses_paid', 'supplier_refunds',
-                'net_clinic_cash', 'safe_cash_in', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) {
-                $stats[$key] = null;
-            }
-            $stats['transaction_summary'] = [];
-            break;
-        }
-        return $stats;
-    }
-
     public function getFinanceStats()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -3670,12 +3476,9 @@ class Finance extends BaseController
 
         [$startDate, $endDate] = $this->financeOverviewPeriod();
 
-        $ledger = $this->buildFinancialLedger((int) $clinicId, $startDate, $endDate);
-        $stats = $this->summarizeLedgerCashReport($ledger);
-        $arSummary = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $apSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $providerPayoutStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $endDate);
-        $overview = $this->buildOwnerOverview((int) $clinicId, $endDate, $ledger, $arSummary, $apSummary, $providerPayoutStats);
+        $overview = (new \App\Services\FinanceAnalysis($this->db))->read((int)$clinicId, $startDate, $endDate);
+        $ledger = $overview['ledger'];
+        $stats = $overview['stats'];
         $owner = $overview['owner_summary'];
         $openInvoicesBalance = $owner['customers_owe_us'];
         $openPayablesBalance = $owner['expense_payables'];
@@ -3690,6 +3493,7 @@ class Finance extends BaseController
         $response = [
             'start_date' => $startDate,
             'end_date' => $endDate,
+            'billed' => $owner['billed'],
             'money_received' => $owner['money_in'],
             'money_received_formatted' => $money($owner['money_in']),
             'money_paid' => $owner['money_out'],
@@ -3710,10 +3514,10 @@ class Finance extends BaseController
             'expenses_paid_formatted' => ($stats['expenses_paid'] === null ? lang('Finance.providerCurrencyUnavailable') : $money($stats['expenses_paid'])),
             'net_clinic_cash' => $stats['net_clinic_cash'],
             'net_clinic_cash_formatted' => ($stats['net_clinic_cash'] === null ? lang('Finance.providerCurrencyUnavailable') : $money($stats['net_clinic_cash'])),
-            'outstanding_invoices' => $arSummary['invoice_count'],
+            'outstanding_invoices' => $overview['receivable']['invoice_count'],
             'outstanding_invoices_balance' => $openInvoicesBalance,
             'outstanding_invoices_balance_formatted' => $money($openInvoicesBalance),
-            'outstanding_payables' => $apSummary['expense_count'],
+            'outstanding_payables' => $overview['payable']['expense_count'],
             'outstanding_payables_balance' => $openPayablesBalance,
             'outstanding_payables_balance_formatted' => $money($openPayablesBalance),
             'total_transactions' => $stats['total_transactions'],

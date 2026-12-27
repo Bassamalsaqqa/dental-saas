@@ -500,7 +500,7 @@ final class FinanceCashReadService
     {
         return $this->consistentRead(function () use ($clinic, $date) {
             $reader = new self($this->db, $clinic);
-            return [$reader->ledger($clinic, null, $date), $reader->ownerDay($clinic, $date, 0)];
+            return [$reader->closingBalances($clinic, $date), $reader->ownerDay($clinic, $date, 0), $reader->ledgerUnit($clinic)];
         });
     }
 
@@ -640,15 +640,38 @@ final class FinanceCashReadService
         return $this->readLedger($clinicId, $startDate, $endDate, $account, $keys);
     }
 
-    /** A busy day must never produce a partial total. Leave the complete gross report available. */
-    private function readLedger(int $clinicId, ?string $startDate, string $endDate, ?array $account,
-        ?array $keys, ?string $dayUnit = null): ?array
+    /** Closing needs only three totals. Consume the same postings without retaining or sorting the ledger. */
+    public function closingBalances(int $clinic, string $end): array
     {
-        $baseCurrency = $dayUnit ?? $this->ledgerUnit($clinicId);
+        $unit = $this->ledgerUnit($clinic);
+        return (new FinanceTreasuryService())->summarizeClosingBalances(
+            $this->events($clinic, null, $end, null, null, null),
+            $this->undatedExpenseAccounts($clinic, null, ''), $unit
+        );
+    }
+
+    private static function records($builder, ?int $limit): iterable
+    {
+        // Bounded day reads count each source before returning any figures.
+        if ($limit !== null) return $builder->get()->getResultArray();
+        return self::stream($builder);
+    }
+
+    private static function stream($builder): \Generator
+    {
+        $result = $builder->get();
+        try {
+            while ($row = $result->getUnbufferedRow('array')) yield $row;
+        } finally {
+            $result->freeResult();
+        }
+    }
+
+    private function events(int $clinicId, ?string $startDate, string $endDate, ?array $account,
+        ?array $keys, ?int $limit): \Generator
+    {
         $transferCurrency = (new FinanceBookedCurrency($this->db))->transfer($clinicId, 'ft');
-        $rows = [];
         $sources = $this->sources($clinicId, $startDate, $endDate, $account);
-        $limit = $dayUnit === null ? null : FinanceDaySummary::SOURCE_LIMIT;
         if ($limit !== null) {
             $sources[0]->select('f.created_by');
             $sources[1]->select('fp.created_by, f.created_by AS direct_operator');
@@ -667,7 +690,7 @@ final class FinanceCashReadService
         foreach ($keys ?? [] as $key) {
             $ids[$key['source_rank']][] = (int) $key['id'];
         }
-        $read = static function (int $rank, string $column, string $date) use ($sources, $ids, $keys, $limit): array {
+        $read = static function (int $rank, string $column, string $date) use ($sources, $ids, $keys, $limit): iterable {
             $builder = $sources[$rank];
             if (!$builder || ($keys !== null && empty($ids[$rank]))) {
                 return [];
@@ -678,13 +701,13 @@ final class FinanceCashReadService
             if ($limit !== null) {
                 $builder->limit($limit + 1);
             }
-            return $builder->orderBy($date, 'DESC', false)->orderBy($column, 'DESC')->get()->getResultArray();
+            return self::records($builder->orderBy($date, 'DESC', false)->orderBy($column, 'DESC'), $limit);
         };
         $financeRows = $read(0, 'f.id', 'report_date');
         $invoicePaymentRows = $read(1, 'fp.id', 'fp.payment_date');
         $payoutPaymentRows = $read(2, 'ppp.id', 'ppp.paid_date');
         if ($limit !== null && max(count($financeRows), count($invoicePaymentRows), count($payoutPaymentRows)) > $limit) {
-            return null;
+            return false;
         }
 
         foreach ($financeRows as $row) {
@@ -705,7 +728,7 @@ final class FinanceCashReadService
             $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
             $reportDate = (string) $row['report_date'];
 
-            $rows[] = [
+            yield [
                 'finance_id' => (int) ($row['id'] ?? 0),
                 'provider_payout_id' => null,
                 'id' => (int) $row['id'],
@@ -746,7 +769,7 @@ final class FinanceCashReadService
                 $event['event_type'] = 'void';
                 $event += array_intersect_key($row, array_flip(['original_id', 'original_date', 'original_method', 'original_account']));
             }
-            $rows[] = $event;
+            yield $event;
         }
 
         foreach ($payoutPaymentRows as $row) {
@@ -761,7 +784,7 @@ final class FinanceCashReadService
             $bookedCurrency = ProviderCurrencySummary::currency($row['booked_currency']);
             $amountBase = $nativeCurrency !== 'UNKNOWN' && $nativeCurrency === $bookedCurrency ? $nativeAmount : null;
 
-            $rows[] = [
+            yield [
                 'finance_id' => (int) ($row['finance_id'] ?? 0),
                 'provider_payout_id' => (int) ($row['provider_payout_id'] ?? 0),
                 'id' => (int) $row['id'],
@@ -800,15 +823,13 @@ final class FinanceCashReadService
         if ($limit !== null) {
             $transferRowsBuilder->limit($limit + 1);
         }
-        $transferRows = $account !== null || $keys !== null ? [] : $transferRowsBuilder
+        $transferRows = $account !== null || $keys !== null ? [] : self::records($transferRowsBuilder
             ->where('ft.transfer_date <=', $endDate)
             ->orderBy('ft.transfer_date', 'DESC')
-            ->orderBy('ft.id', 'DESC')
-            ->get()
-            ->getResultArray();
+            ->orderBy('ft.id', 'DESC'), $limit);
 
         if ($limit !== null && count($transferRows) > $limit) {
-            return null;
+            return false;
         }
         foreach ($transferRows as $row) {
             $amountBase = floatval($row['amount'] ?? 0);
@@ -817,7 +838,7 @@ final class FinanceCashReadService
             $routeReference = strtoupper((string) ($row['from_account'] ?? '')) . ' -> ' . strtoupper((string) ($row['to_account'] ?? ''));
             $label = ucfirst(str_replace('_', ' ', (string) ($row['transfer_type'] ?? 'internal_transfer')));
 
-            $rows[] = [
+            yield [
                 'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
                 'provider_payout_id' => null,
                 ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
@@ -844,7 +865,7 @@ final class FinanceCashReadService
                 'signed_amount_base' => -$amountBase,
             ];
 
-            $rows[] = [
+            yield [
                 'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
                 'provider_payout_id' => null,
                 ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
@@ -871,7 +892,17 @@ final class FinanceCashReadService
                 'signed_amount_base' => $amountBase,
             ];
         }
+    }
 
+    /** A busy day must never produce a partial total. Leave the complete gross report available. */
+    private function readLedger(int $clinicId, ?string $startDate, string $endDate, ?array $account,
+        ?array $keys, ?string $dayUnit = null): ?array
+    {
+        $baseCurrency = $dayUnit ?? $this->ledgerUnit($clinicId);
+        $events = $this->events($clinicId, $startDate, $endDate, $account, $keys,
+            $dayUnit === null ? null : FinanceDaySummary::SOURCE_LIMIT);
+        $rows = iterator_to_array($events, false);
+        if ($events->getReturn() === false) return null;
         usort($rows, static function (array $a, array $b): int {
             return strcmp((string) ($b['event_at'] ?? ''), (string) ($a['event_at'] ?? ''));
         });

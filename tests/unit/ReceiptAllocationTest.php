@@ -2666,6 +2666,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 foreach (['corrected_charge','outstanding','patient_credit'] as $key) self::assertSame($saved[$key], $projection[$key]);
                 $stats = (new \App\Models\FinanceModel($this->db))->getFinanceStatsByClinic($this->clinic);
                 self::assertSame($to, number_format($stats['net_invoice_total'],2,'.',''));
+                $report = (new \App\Services\FinanceObligationReadService($this->db))
+                    ->summary($this->clinic, $this->day(), true, $this->day());
+                self::assertSame((float)$to, $report['billed']);
                 return $saved;
             };
             $raised = $change('1000.00','1200.00',true);

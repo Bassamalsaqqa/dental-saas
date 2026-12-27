@@ -364,8 +364,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
     private function summarizeCash(array $rows): array
     {
-        $controller = (new \ReflectionClass(Finance::class))->newInstanceWithoutConstructor();
-        return (new \ReflectionMethod(Finance::class, 'summarizeCashReport'))->invoke($controller, $rows);
+        return \App\Services\FinanceAnalysis::summarize($rows);
     }
 
     private function cashRow(string $type, string $source, float $amount, int $sign): array
@@ -376,6 +375,15 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
             'amount_original' => $amount, 'currency' => 'ILS',
             'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
         ];
+    }
+
+    public function testActiveCashClosingWithholdsUnknownAccountAndCurrency(): void
+    {
+        $treasury = new \App\Services\FinanceTreasuryService();
+        $cash = $this->cashRow('payment', 'finance_payment', 50, 1) + ['base_currency'=>'ILS'];
+        foreach ([['liquidity_account'=>'retired'], ['base_currency'=>'USD'], ['signed_amount_base'=>null]] as $invalid) {
+            self::assertSame([null,null,null,null], array_values($treasury->summarizeClosingBalances([$cash, $invalid + $cash], [], 'ILS')));
+        }
     }
 
     public function testActiveCashSummarySeparatesExpensePayoutAndRefundOnce(): void

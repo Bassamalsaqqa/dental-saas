@@ -8129,6 +8129,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $landingStats = $this->withSession(session()->get())->get('/finance/stats' . $period);
         $landingStats->assertOK();
         $known = json_decode($landingStats->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        $breakdown = \App\Services\FinanceAnalysis::summarize($finance['rows']);
+        self::assertSame([160.0,10.0,10.0], [$breakdown['gross_collections'],$breakdown['voided_receipts'],$breakdown['refunds_total']]);
         self::assertSame(150.0, (float) $known['money_received']);
         self::assertSame(140.0, (float) $known['money_paid']);
         self::assertSame(10.0, (float) $known['net_clinic_cash']);
@@ -8162,6 +8164,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $closing = $treasury->summarizeClosingBalances($incomplete['treasury_rows'], $incomplete['summary']['undated_expense_accounts']);
         self::assertNull($closing['total_liquid_funds']);
         self::assertNull($closing['safe_cash']);
+        self::assertSame($closing, (new \App\Services\FinanceCashReadService($db))->closingBalances($this->clinic, $window[2]));
         $landingStats = $this->withSession(session()->get())->get('/finance/stats' . $period);
         $landingStats->assertOK();
         $unknown = json_decode($landingStats->getJSON(), true, 512, JSON_THROW_ON_ERROR);
@@ -8174,8 +8177,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $reportsPage = $this->withSession(session()->get())->get('/finance/reports' . $period);
         $reportsPage->assertOK();
         self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), (string) $reportsPage->getBody());
-        $summaryController = (new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
-        $financeStats = (new \ReflectionMethod($summaryController, 'summarizeLedgerCashReport'))->invoke($summaryController, $incomplete);
+        $financeStats = \App\Services\FinanceAnalysis::summarize($incomplete['rows'], $incomplete['summary']['undated_expense_cash']);
         self::assertSame($unknown['expenses_paid'], $financeStats['expenses_paid']);
         self::assertSame($unknown['net_clinic_cash'], $financeStats['net_clinic_cash']);
 

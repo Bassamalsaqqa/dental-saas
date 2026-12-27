@@ -98,6 +98,23 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         self::assertSame((int) $cash['id'], (int) $refund['related_payment_id']);
         $this->settle($invoice, '2026-11-05', '7.00', 'card', 'bank');
 
+        $reader = new FinanceCashReadService($this->db, $this->clinic);
+        foreach (['2026-10-31', '2026-11-02', '2026-11-04'] as $cutoff) {
+            $ledger = $reader->ledger($this->clinic, null, $cutoff);
+            $expected = (new \App\Services\FinanceTreasuryService())->summarizeClosingBalances(
+                $ledger['treasury_rows'], $ledger['summary']['undated_expense_accounts']);
+            self::assertSame($expected, $reader->closingBalances($this->clinic, $cutoff));
+        }
+        $this->login();
+        $october = $this->get('/finance/stats?start_date=2026-10-01&end_date=2026-10-31');
+        $stats = json_decode($october->getJSON(),true,512,JSON_THROW_ON_ERROR);
+        self::assertSame([240,100,140], [$stats['billed'],$stats['money_received'],$stats['patients_owe']]);
+        $november = $this->get('/finance/reports?start_date=2026-11-01&end_date=2026-11-04');
+        $november->assertSee(lang('Finance.profitCostGap'));
+        $november->assertSee(lang('Finance.billedThisPeriod'));
+        $novemberStats = $this->get('/finance/stats?start_date=2026-11-01&end_date=2026-11-04');
+        self::assertSame(0, json_decode($novemberStats->getJSON(),true,512,JSON_THROW_ON_ERROR)['billed']);
+
         // October cash carries forward. The Nov 5 payment changes today's balance only after these cutoffs.
         // Owner figures are received, paid, funds, patients owe, clinic owes. Account rows are closing, in, out, net.
         $this->assertReport('2026-11-01', '2026-11-01', [50, 0, 150, 90, 80], [

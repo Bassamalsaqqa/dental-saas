@@ -148,25 +148,26 @@ class FinanceTreasuryService
         return $summary;
     }
 
-    public function summarizeClosingBalances(array $rows, array $undatedExpenseAccounts = []): array
+    public function summarizeClosingBalances(iterable $rows, array $undatedExpenseAccounts = [], ?string $unit = null): array
     {
         $balances = [
-            'safe_cash' => 0.0,
-            'bank' => 0.0,
-            'undeposited_checks' => 0.0,
+            'safe_cash' => 0,
+            'bank' => 0,
+            'undeposited_checks' => 0,
         ];
 
         foreach ($rows as $row) {
             $account = (string) ($row['liquidity_account'] ?? '');
-            if (!$this->isValidLiquidityAccount($account)) {
-                continue;
+            if ($account === '' || ($row['event_type'] ?? '') === 'adjustment') continue;
+            if ($unit !== null && (!$this->isValidLiquidityAccount($account) || $unit === 'UNKNOWN' || ($row['base_currency'] ?? null) !== $unit || !isset($row['signed_amount_base']))) {
+                return array_fill_keys([...self::ACCOUNTS, 'total_liquid_funds'], null);
             }
-
-            $balances[$account] += (float) ($row['signed_amount_base'] ?? 0);
+            if (!isset($balances[$account])) continue;
+            $balances[$account] += (int) round((float) ($row['signed_amount_base'] ?? 0) * 100);
         }
 
         foreach (self::ACCOUNTS as $account) {
-            $balances[$account] = round($balances[$account], 2);
+            $balances[$account] /= 100.0;
         }
         $balances['total_liquid_funds'] = round($balances['safe_cash'] + $balances['bank'] + $balances['undeposited_checks'], 2);
         if ($undatedExpenseAccounts) {

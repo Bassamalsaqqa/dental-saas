@@ -344,7 +344,7 @@ final class FinanceObligationReadService
         return $unknown;
     }
 
-    public function summary(int $clinic, string $asOf, bool $receivable): array
+    public function summary(int $clinic, string $asOf, bool $receivable, ?string $billedFrom = null): array
     {
         $sql = $this->projection($clinic, $asOf, $receivable);
         $base = $this->db->escape(ProviderCurrencySummary::currency(settings()->get('currency', 'ILS')));
@@ -357,10 +357,23 @@ final class FinanceObligationReadService
             "COALESCE(SUM(CASE WHEN {$open} AND days>0 THEN remaining ELSE 0 END),0) overdue_balance",
             "COALESCE(SUM(CASE WHEN {$open} THEN remaining ELSE 0 END),0) total_balance_due",
         ];
+        // Count invoices issued in this period at their price on the closing date, even if fully paid.
+        if ($receivable && $billedFrom !== null) {
+            if (!ClinicSchedulingSettings::validDate($billedFrom) || $billedFrom > $asOf) {
+                throw new \InvalidArgumentException('Invalid invoice period.');
+            }
+            $issued = 'COALESCE(transaction_date, DATE(created_at)) >= ' . $this->db->escape($billedFrom);
+            $columns[] = "COALESCE(SUM(CASE WHEN {$issued} AND payment_status<>'cancelled' THEN gross-credits ELSE 0 END),0) billed";
+            $columns[] = "COALESCE(SUM({$issued} AND (payment_status IS NULL OR history_unknown OR (payment_status<>'cancelled' AND NOT (booked_currency <=> {$base})))),0) billing_gaps";
+        }
         foreach (self::BUCKETS as $name => $condition) {
             $columns[] = "COALESCE(SUM(CASE WHEN {$open} AND {$condition} THEN remaining ELSE 0 END),0) {$name}";
         }
         $row = $this->db->query('SELECT ' . implode(', ', $columns) . " FROM ({$sql}) balances")->getRowArray();
+        if (isset($row['billing_gaps'])) {
+            $row['billed'] = $row['billing_gaps'] ? null : (float)$row['billed'];
+            unset($row['billing_gaps']);
+        }
         $row['as_of_date'] = $asOf;
         $row['unknown_count'] = (int) $row['unknown_count']
             + ($receivable ? 0 : $this->missingPayableHistory($clinic, $asOf));
