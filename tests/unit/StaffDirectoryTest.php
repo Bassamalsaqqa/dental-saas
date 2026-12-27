@@ -31,6 +31,8 @@ final class StaffDirectoryTest extends \Tests\Support\PhaseBFixture
     {
         $service = new \App\Services\ClinicAdminLifecycleService();
         $staff = new UserModel($this->db);
+        // The shared fixture gives every user the surname Doctor. Isolate role-only search matches.
+        $this->db->table('users')->whereIn('id', [$this->actor, ...$this->providers])->update(['last_name'=>'Roster']);
         $this->membership($this->actor, $this->otherClinic, $this->role);
         $language = service('language');
         $locale = $language->getLocale();
