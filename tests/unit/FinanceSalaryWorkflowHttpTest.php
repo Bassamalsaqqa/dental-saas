@@ -117,6 +117,69 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testCrossVisitCheckoutPreservesBothSourcesAndOnlyOnePayment(bool $collect): void
+    {
+        $config = config('FinanceCheckout');
+        $previous = $config->enabled;
+        $config->enabled = true;
+        try {
+            $ids = $exams = [];
+            foreach ([1,0] as $days) {
+                $date = date('Y-m-d', strtotime("-$days day"));
+                $this->db->table('examinations')->insert([
+                    'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'created_by'=>$this->actor,
+                    'examination_id'=>'EX-'.bin2hex(random_bytes(4)),'examination_date'=>$date,
+                    'examination_type'=>'follow_up','chief_complaint'=>'Visit '.$days,'status'=>'completed',
+                ]);
+                $exams[] = $exam = (int)$this->db->insertID();
+                $treatment = $this->legacyTreatment();
+                $this->db->table('treatments')->where('id',$treatment)->update([
+                    'status'=>'completed','examination_id'=>$exam,'start_date'=>$date,'end_date'=>$date,
+                ]);
+                $this->db->table('clinical_charge_lines')->insert([
+                    'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'examination_id'=>$exam,
+                    'treatment_id'=>$treatment,'source_entity_type'=>'treatment','source_entity_id'=>$treatment,
+                    'procedure_name'=>'Visit '.$days,'currency'=>'ILS','unit_price'=>100,'gross_amount'=>100,
+                    'net_production_amount'=>100,'charge_date'=>$date,'status'=>'completed',
+                ]);
+                $ids[] = (int)$this->db->insertID();
+            }
+            $terms = [
+                'patient_id'=>$this->patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
+                'examination_id'=>$exam,'clinical_charge_line_ids'=>$ids,'service_type'=>'treatment',
+                'payment_method'=>'cash','transaction_date'=>date('Y-m-d'),'initial_receipt'=>'1',
+                'initial_payment_amount'=>'75.00','checkout_request_key'=>bin2hex(random_bytes(24)),
+                'liquidity_account'=>'safe_cash',
+            ];
+            $rows = fn($table) => $this->db->table($table)->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+            $key = $collect ? 'checkout_request_key' : 'request_key';
+            if (!$collect) {
+                unset($terms['initial_receipt'], $terms['initial_payment_amount'], $terms['checkout_request_key']);
+                $terms += ['creation_identity'=>'1','request_key'=>bin2hex(random_bytes(24))];
+            }
+            foreach ([$terms, $terms, [$key=>bin2hex(random_bytes(24))]+$terms] as $attempt=>$input) {
+                $result = $this->postFinance('/finance/store', $input);
+                $result->assertRedirect();
+                if ($attempt === 1) {
+                    self::assertSame(lang($collect ? 'Finance.checkoutAlreadyRecorded' : 'Finance.settlementReplay'),session()->getFlashdata('success'));
+                }
+                $invoices = $rows('finances');
+                self::assertCount(1,$invoices);
+                self::assertNull($invoices[0]['examination_id']);
+                self::assertSame($collect ? '125.00' : '200.00',$invoices[0]['balance_due']);
+                self::assertSame($collect ? ['75.00'] : [],array_column($rows('finance_payments'),'amount'));
+                $lines = $rows('clinical_charge_lines');
+                self::assertSame($exams,array_map('intval',array_column($lines,'examination_id')));
+                self::assertSame([$invoices[0]['id'],$invoices[0]['id']],array_column($lines,'finance_id'));
+            }
+        } finally {
+            $config->enabled = $previous;
+            $this->db->table('finance_checkout_requests')->where('clinic_id',$this->clinic)->delete();
+        }
+    }
+
     private function salary(string $name,string $status,string $paid): array
     {
         $response=$this->postFinance('/finance/expenses/store',['counterparty_name'=>$name,'expense_category'=>'salaries','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','payment_status'=>$status,'amount_paid'=>$paid,'transaction_date'=>'2026-11-01','paid_date'=>'2026-11-02','due_date'=>date('Y-m-d', strtotime('+1 day'))]);

@@ -1807,8 +1807,8 @@ class Finance extends BaseController
 
         $financeData = [
             'patient_id' => $this->request->getPost('patient_id'),
-            'examination_id' => $usingClinicalChargeLines && !empty($clinicalChargeSelection['examination_id'])
-                ? (int) $clinicalChargeSelection['examination_id']
+            'examination_id' => $usingClinicalChargeLines
+                ? $clinicalChargeSelection['examination_id']
                 : $this->request->getPost('examination_id'),
             'transaction_type' => $transactionType,
             'amount' => $amount,
@@ -1947,7 +1947,8 @@ class Finance extends BaseController
 
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }
             if ($creationClaim) {
-                $this->settlementRequests()->completeCreation($creationClaim, (int) $financeId);
+                $this->settlementRequests()->completeCreation($creationClaim, (int) $financeId,
+                    billedExam: $usingClinicalChargeLines ? (int)$financeData['examination_id'] : null);
             }
 
             if ($this->db->transStatus() === false) {

@@ -450,7 +450,10 @@ class FinanceSettlementRequestService  {
             'patient_id' => $parent['patient_id'], 'transaction_type' => $parent['transaction_type'],
         ])->getCompiledSelect();
         $row = $this->db->query($query . ' FOR UPDATE NOWAIT')->getRowArray();
-        if (!$row || ($parent['examination_id'] && (int) $row['examination_id'] !== $parent['examination_id'])) {
+        // The request identifies the visit the operator started from. The result
+        // identifies the billed visit, including zero for a combined invoice.
+        $exam = $prior['result']['billed_exam'] ?? ($parent['examination_id'] ?: null);
+        if (!$row || ($exam !== null && (int)$row['examination_id'] !== $exam)) {
             throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
         }
         // A create permission authorizes the original acknowledgement only. Never return later edits.
@@ -476,13 +479,14 @@ class FinanceSettlementRequestService  {
         return hash('sha256', $this->json($this->canonical($row, false)));
     }
 
-    public function completeCreation(array $claim, int $financeId, ?int $auditId = null, ?array $apiResponse = null): void
+    public function completeCreation(array $claim, int $financeId, ?int $auditId = null, ?array $apiResponse = null, ?int $billedExam = null): void
     {
         $this->owned();
         if ($claim['replayed'] || $claim['operation'] !== 'finance_create' || $financeId <= 0) {
             throw new \LogicException('Invalid finance creation result.');
         }
         $result = ['finance_id' => $financeId];
+        if ($billedExam !== null) $result['billed_exam'] = $billedExam;
         if ($apiResponse !== null) {
             if (!$auditId || (int) ($apiResponse['id'] ?? 0) !== $financeId) {
                 throw new \LogicException('Missing finance creation evidence.');

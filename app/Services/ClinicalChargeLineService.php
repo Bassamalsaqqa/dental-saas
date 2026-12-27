@@ -190,9 +190,7 @@ class ClinicalChargeLineService
 
             $label = (string) ($row['procedure_name'] ?? 'Clinical charge');
             $details[] = $label . ' - ' . number_format($amount, 2) . ' ' . $currency;
-            if (!empty($row['examination_id'])) {
-                $examinationIds[] = (int) $row['examination_id'];
-            }
+            $examinationIds[] = (int) ($row['examination_id'] ?? 0);
         }
 
         $examinationIds = array_values(array_unique($examinationIds));
@@ -203,7 +201,7 @@ class ClinicalChargeLineService
             'total' => $quote['total'],
             'currency' => $currency,
             'service_details' => implode("\n", $details),
-            'examination_id' => count($examinationIds) === 1 ? $examinationIds[0] : null,
+            'examination_id' => count($examinationIds) === 1 && $examinationIds[0] ? $examinationIds[0] : null,
         ];
     }
 

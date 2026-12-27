@@ -49,6 +49,16 @@ final class FinanceCheckoutRequestService
         $result = $this->db->query('SELECT * FROM ' . $this->table('finance_checkout_requests') . ' WHERE clinic_id = ? AND request_key = ? FOR UPDATE', [$clinicId, $key]);
         if ($result === false) { throw new \RuntimeException('Unable to lock checkout request.'); }
         $row = $result->getRowArray();
+        // The form can originate at one visit and bill several. The request hash
+        // retains that context. Only the selected charges decide the invoice parent.
+        // Preserve an earlier checkout's explicit parent for exact retries.
+        if ($examinationId && empty($row['examination_id'])
+            && ClinicalChargeLineService::selectionIds($canonicalPayload['clinical_charge_line_ids'] ?? null)) {
+            if (ClinicSchedulingSettings::positiveInt($canonicalPayload['examination_id'] ?? null) !== $examinationId) {
+                throw new \DomainException('Checkout visit changed.');
+            }
+            $examinationId = null;
+        }
         if ($row) {
             if ((int) $row['created_by'] !== $actorId || !hash_equals((string) $row['request_hash'], $hash) || (int) $row['patient_id'] !== $patientId || (int) ($row['examination_id'] ?? 0) !== (int) $examinationId) {
                 throw new \DomainException('Checkout request identity was already used for different terms.');
