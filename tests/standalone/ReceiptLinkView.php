@@ -1069,7 +1069,7 @@ $checks++;
 // 19. Explicit classify / reclassify progressive disclosure and preview in EN & AR (never pre-checked, hidden once history exists)
 foreach (['en', 'ar'] as $locale) {
     $GLOBALS['rl_locale'] = $locale;
-    $unclassChoicesHtml = renderReceiptLink([
+    $unclassifiedPanel = [
         'funds' => ['free' => 20000, 'recorded_free' => 20000, 'linked' => [], 'refunded' => 0, 'void' => false],
         'total' => 20000,
         'unit' => 'ILS',
@@ -1082,7 +1082,19 @@ foreach (['en', 'ar'] as $locale) {
         'choices' => $choices,
         'history' => [],
         'clinic_today' => '2026-12-22',
-    ], $baseRecord);
+    ];
+    $unclassChoicesHtml = renderReceiptLink($unclassifiedPanel, $baseRecord);
+    unset($unclassifiedPanel['choices']);
+    $initial = renderReceiptLink($unclassifiedPanel, $baseRecord);
+    assertOk(str_contains($initial, lang('ReceiptLink.classifyWarning')) && str_contains($initial, lang('ReceiptLink.classify')),
+        "Explains the missing classification on first view ($locale)");
+    foreach ([$initial, $unclassChoicesHtml] as $page) {
+        assertOk(substr_count($page, 'data-rl-form="classify"') === 1, "One classification form ($locale)");
+    }
+    foreach (['can_edit'=>false, 'writes_enabled'=>false, 'history'=>$history] as $key=>$value) {
+        $denied = renderReceiptLink([$key=>$value] + $unclassifiedPanel, $baseRecord);
+        assertOk(!str_contains($denied, 'data-rl-form="classify"'), "Classification blocked by $key ($locale)");
+    }
     $classifyForm = explode('</form>', explode('data-rl-form="classify"', $unclassChoicesHtml)[1] ?? '')[0];
     assertOk($classifyForm !== '', "Renders explicit classify form for unclassified historical receipt ($locale)");
     assertOk(str_contains($classifyForm, 'value="patient_advance"') && str_contains($classifyForm, 'value="separate_income"'), "Offers both classification choices ($locale)");

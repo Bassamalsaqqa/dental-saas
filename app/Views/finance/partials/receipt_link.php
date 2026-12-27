@@ -541,6 +541,12 @@ $jsConfig = [
         <?php if ($canRefundNow && $hasMultipleRefundSources && $hasRefundableWithRelease && $refundableWithReleaseCents > $refundableCents): ?>
             <p class="rl-meta"><?= $t('refundMultiSourceHint') ?></p>
         <?php endif ?>
+        <?php if ($requiresClassification && $classStatus === 'unclassified_historical'): ?>
+            <p class="rl-notice rl-notice--warning"><?= $t('classifyWarning') ?></p>
+            <?php if ($canShowClassify && !$choices): ?>
+                <?php $renderClassifyForm(['patient_advance', 'separate_income'], 'classify'); ?>
+            <?php endif ?>
+        <?php endif ?>
         <?php if ($classStatus === 'classified_advance' || (!$writesEnabled && in_array($classStatus, ['classified_income', 'unclassified_historical'], true))): ?>
             <p class="rl-meta"><strong><?= $t('class_' . $classStatus) ?></strong></p>
         <?php endif ?>
@@ -581,7 +587,7 @@ $jsConfig = [
                 <?php endif ?>
             </div>
         <?php elseif (!$writesEnabled || !$canEdit || !$allowedOps): ?>
-            <?php if ($writesEnabled && $canEdit && !$allowedOps && !$choices): ?>
+            <?php if ($writesEnabled && $canEdit && !$allowedOps && !$choices && !$canShowClassify): ?>
                 <p class="rl-meta"><?= $t('noEligibleActions') ?></p>
             <?php endif ?>
         <?php elseif (!$choices): ?>
