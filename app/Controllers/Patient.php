@@ -909,7 +909,7 @@ class Patient extends BaseController
             $input = $this->request->getPost();
             $key = $input['key'] ?? null;
             $held = is_string($key) && preg_match('/^[a-f0-9]{32}$/D', $key) ? session()->getTempdata($scope.$key) : null;
-            if (!$held) return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            if (($held['expires'] ?? 0) <= time()) return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
             $return = $held['return'];
             $page = $held['page'];
             $draft = array_intersect_key($input, $held['draft']);
@@ -936,12 +936,13 @@ class Patient extends BaseController
                     if (in_array($error->reason, ['CREDIT_PERIOD_CLOSED', 'CREDIT_REVIEW_REQUIRED', 'CREDIT_ROLLED_BACK'], true)) {
                         unset($held['revision'], $held['retry']);
                         $held['display']['review'] = null;
-                        session()->setTempdata($scope.$key, $held, 600);
+                        session()->set($scope.$key, $held);
                         return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
                     }
                 } catch (\Throwable $error) {
                     // Uncertain commit. Keep the same key and allow only an exact retry.
-                    session()->setTempdata($scope.$key, ['retry'=>true] + $held, 600);
+                    // Update only the value so CI retains the original tempdata deadline.
+                    session()->set($scope.$key, ['retry'=>true] + $held);
                     return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
                         + ['message'=>'creditUncertain', 'retry'=>true]);
                 }
@@ -1012,7 +1013,7 @@ class Patient extends BaseController
         $title = lang('ReceiptLink.applyCredit');
         $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages');
         if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
-            + ['revision'=>$review['current'] ?? null], 600);
+            + ['revision'=>$review['current'] ?? null, 'expires'=>time() + 600], 600);
         return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
     }
 

@@ -1775,6 +1775,40 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testLinkedVoidRechecksClosedDayAndRevokedEditAfterReview(): void
+    {
+        $this->ensureLinkSchema();
+        if (!$this->db->tableExists('finance_periods')) self::markTestSkipped('Requires optional finance periods schema.');
+        $this->grantReceiptExtension();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $past = $this->shiftDay($this->day(), -1);
+        $receipt = $this->record(40, true, $past);
+        $invoice = $this->record(100);
+        $class = [$this->clinic, $this->actor, $receipt, 'patient_advance', 'Verified advance', bin2hex(random_bytes(16))];
+        $class[] = $service->classify(...$class)['current'];
+        $service->classify(...$class);
+        $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'40']));
+        $void = $this->linkRequest('void');
+        $execute = fn($revision = null) => $service->execute($this->clinic, $this->actor, $receipt, $void, $revision);
+        $revision = $execute()['current'];
+        $history = fn() => $service::history($this->db, $this->clinic, $invoice);
+        $before = $history();
+        $this->db->table('finance_periods')->insert(['clinic_id'=>$this->clinic, 'through_day'=>$past]);
+        $period = $this->db->insertID();
+        try {
+            $execute($revision);
+            self::fail('Voided a linked receipt after closing its original day.');
+        } catch (\DomainException $error) {
+            self::assertSame(lang('Finance.periodClosed'), $error->getMessage());
+        } finally {
+            $this->db->table('finance_periods')->where(['clinic_id'=>$this->clinic,'id'=>$period])->delete();
+        }
+        $permission = $this->db->table('permissions')->where(['module'=>'finance','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$permission])->delete();
+        $this->rejectCode(fn() => $execute($revision), 'RECEIPT_UNAUTHORIZED');
+        self::assertSame($before, $history());
+    }
+
     public function testReleasedInvoiceNoLongerParticipatesInVoidAndRefundIsAtomic(): void
     {
         $this->ensureLinkSchema();
@@ -2704,6 +2738,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $fields = ['invoice'=>(string)$invoice, 'amounts'=>[$receipt=>'50.00'], 'reason'=>lang('ReceiptLink.creditReason'),
             'note'=>'', 'confirm'=>'1', 'key'=>$matches[1]];
         $this->postFinance($path, $fields)->assertRedirect();
+        $scope = "credit_{$this->clinic}_{$this->actor}_{$this->patient}_" . \App\Libraries\StudioContext::marker() . '_';
+        $slot = $scope.$fields['key'];
+        $deadline = time() + 90;
+        session()->set($slot, ['expires'=>$deadline] + session()->getTempdata($slot));
         // Lose the acknowledgement and interrupt the first attempt to look up the prior result.
         $interrupt = static function ($query) use ($fields) {
             if (str_contains((string)$query, $fields['key']) && str_contains((string)$query, 'FOR UPDATE')) {
@@ -2712,7 +2750,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         };
         \CodeIgniter\Events\Events::on('DBQuery', $interrupt);
         try {
-            $retry = $this->postFinance($path, $fields)->getBody();
+            for ($attempt = 0; $attempt < 2; ++$attempt) {
+                $retry = $this->postFinance($path, $fields)->getBody();
+                self::assertSame($deadline, session()->getTempdata($slot)['expires']);
+            }
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery', $interrupt);
         }
@@ -2722,6 +2763,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('value="50.00" readonly', $denied);
         self::assertStringContainsString('name="key" value="'.$fields['key'].'"', $denied);
         $this->postFinance($path, $fields)->assertRedirect();
+        self::assertSame('creditReplayed', session()->getFlashdata($scope.'message'));
+        session()->set($slot, ['expires'=>time(), 'retry'=>true] + session()->getTempdata($slot));
+        $this->postFinance($path, $fields)->assertRedirect();
+        self::assertSame('staleReview', session()->getFlashdata($scope.'message'));
         self::assertCount(1, \App\Services\ReceiptAllocation::history($this->db, $this->clinic, $invoice));
     }
 

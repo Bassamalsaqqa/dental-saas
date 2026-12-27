@@ -67,6 +67,9 @@ final class FinancePeriod
                 || (!$closing && !$access->hasExplicitGrant($actor, 'finance', 'reopen_period'))) {
                 throw new FinanceSettlementConflict('PERIOD_UNAUTHORIZED', 403);
             }
+            if (!$this->db->tableExists('finance_periods')) {
+                throw new FinanceSettlementConflict('PERIOD_UNAVAILABLE', 503);
+            }
             $rows = $this->periods($clinic, true, 2);
             $latest = $rows[0] ?? null;
             if ((string)$this->lastClose($clinic, true) !== ($input['last_close'] ?? null)

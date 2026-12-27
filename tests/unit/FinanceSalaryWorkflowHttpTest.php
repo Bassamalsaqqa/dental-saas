@@ -7016,7 +7016,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testFinancialPeriodClosesBackdatedWritesAndReopensOnlyWithAuthority(): void
     {
         $db = $this->db;
-        if (!$db->tableExists('finance_periods')) self::markTestSkipped('Requires optional finance periods schema.');
+        $installed = $db->tableExists('finance_periods');
         $day = \App\Services\ClinicWorkflowFormatter::forClinic($db, $this->clinic)->currentDate();
         $past = static fn($days) => (new \DateTimeImmutable($day))->modify("-$days days")->format('Y-m-d');
         $period = new \App\Services\FinancePeriod($db);
@@ -7032,6 +7032,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $grants = [];
         try {
             $grant = $this->financeManager($grants);
+            if (!$installed) {
+                $change($close)->assertStatus(503);
+                self::assertSame(0, $db->transDepth);
+                return;
+            }
             $state = fn() => $period->controls($this->clinic, $this->actor);
             $this->postFinance('/finance/expenses/store', [
                 'expense_category'=>'salaries', 'counterparty_name'=>'Prior expense', 'currency'=>'ILS',
@@ -7110,7 +7115,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame('Correct recorded date', json_decode($logs[2]['metadata'],true)['reason']);
         } finally {
             if ($grants) $db->table('role_permissions')->whereIn('id',$grants)->delete();
-            $db->table('finance_periods')->where('clinic_id',$this->clinic)->delete();
+            if ($installed) $db->table('finance_periods')->where('clinic_id',$this->clinic)->delete();
         }
     }
 
