@@ -528,7 +528,8 @@ final class ReceiptAllocation
     }
 
     /** Only finance viewers with edit authority reach these collection controls. */
-    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null, ?array $annotated = null, ?array $positions = null): ?array
+    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null, ?array $annotated = null, ?array $positions = null,
+        ?array &$allocationTargets = null): ?array
     {
         if (!$invoiceIds || $patient <= 0 || !self::correctionsAvailable($this->db)
             || !$this->db->tableExists('finance_payments')) return null;
@@ -544,7 +545,9 @@ final class ReceiptAllocation
         }
         $sources = $ledger ? self::creditSources($ledger[0], $ledger[1], $unit)
             : $this->availableSources($clinic, $patient, $unit, $today);
-        if (!$sources) return null;
+        // A fully allocated receipt can still move. Reuse the same batched checks for the ledger.
+        if (!$sources && ($allocationTargets === null || !array_filter($ledger[0] ?? [],
+            static fn($row) => !empty($row['standalone_receipt']['allocated_invoices'])))) return null;
         // Only reuse server-annotated choices from this patient's statement snapshot.
         $targets = [];
         $eligible = $annotated === null ? null : array_column($annotated, 'eligible', 'id');
@@ -559,7 +562,8 @@ final class ReceiptAllocation
                 if (($flags[$id] ?? false) === true) $targets[] = (int)$id;
             }
         }
-        if (!$targets) return null;
+        if ($allocationTargets !== null) $allocationTargets = array_fill_keys($targets, true);
+        if (!$sources || !$targets) return null;
         $available = array_sum(array_column($sources, 'free'));
         return compact('patient', 'targets', 'unit') + [
             'available'=>$available <= Money::MAX_CENTS ? Money::decimal($available) : null,

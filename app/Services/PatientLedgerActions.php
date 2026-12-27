@@ -105,7 +105,7 @@ final class PatientLedgerActions
                 continue;
             }
             $rows[] = $row + $this->document($document, $status, $projection, $restrictions[$id] ?? null,
-                $account['receipt_credits'][$id] ?? null, $eligible);
+                $account['receipt_credits'][$id] ?? null, $direct ? ($account['allocation_targets'] ?? []) : $eligible);
             foreach ($entries as $payment) {
                 $kind = $payment['type'];
                 $paymentId = (int)$payment['id'];
@@ -174,7 +174,7 @@ final class PatientLedgerActions
             'can_correct' => true,
             'operations' => array_keys(array_filter([
                 'apply' => $free > 0 && $invoices,
-                'move' => $allocated,
+                'move' => $allocated && StandaloneReceiptProjection::canMove($receipt['allocated_invoices'] ?? [], $invoices),
                 'release' => $allocated,
                 'refund' => $free > 0 || $allocated,
                 'replace' => $replace,

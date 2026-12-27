@@ -95,6 +95,8 @@ namespace {
     $db->links[] = ['id'=>4,'operation'=>'move','amount_base'=>'-20.01'] + $leg;
     $db->links[] = ['id'=>5,'operation'=>'move','amount_base'=>'20.01','invoice_id'=>9] + $leg;
     check($project()[0]['standalone_receipt'] === $balance, 'Move conserved funds');
+    $ledger = StandaloneReceiptProjection::position($receipt, $db->links, true);
+    check($ledger['allocated_invoices'] === [8,9], 'Ledger uses both funded sources without exposing them in API');
     $db->links[] = ['id'=>6,'operation'=>'release','amount_base'=>'-20.01'] + $leg;
     check($project()[0]['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
         'refund_base'=>'0.00','net_base'=>'200.00','allocated_base'=>'100.00','available_base'=>'100.00',

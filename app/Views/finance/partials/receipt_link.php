@@ -633,7 +633,7 @@ $jsConfig = [
             // Strictly driven by server-supplied $allowedOps plus eligible destination choices.
             $tasks = [];
             if ($supportsOp('apply') && $eligibleChoiceRows && $freeCents > 0) $tasks[] = 'apply';
-            if ($supportsOp('move') && $linkedMap && array_diff($eligibleChoiceIds, [$onlySource])) $tasks[] = 'move';
+            if ($supportsOp('move') && \App\Services\StandaloneReceiptProjection::canMove(array_keys($linkedMap), array_flip($eligibleChoiceIds))) $tasks[] = 'move';
             if ($supportsOp('release') && $linkedMap) $tasks[] = 'release';
             if ($refundTask) $tasks[] = 'refund';
             if ($supportsOp('void') && !$isVoid) {

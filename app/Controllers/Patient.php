@@ -1290,14 +1290,17 @@ class Patient extends BaseController
             $odontogram = [];
         }
         $whatsAppIdentity = $this->patientWhatsAppModel->findByPatient((int) $clinicId, (int) $id);
-        if ($canViewFinance && $access['edit'] && !empty($patientAccount['eligible']) && !$financeRetry) {
+        if ($canViewFinance && $access['edit'] && !empty($patientAccount['eligible']) && (!$financeRetry || $ledgerLoaded)) {
             $receipts ??= new \App\Services\ReceiptAllocation($historyDb);
             $ledger = $ledgerLoaded ? [$finances, $receiptCredits] : null;
             if (isset($moneyTrail['receipt_children'])) {
                 $ledger = ['documents'=>$finances, 'children'=>$moneyTrail['receipt_children']];
             }
-            $patientAccount['credit_offer'] = $receipts->creditOffer((int)$clinicId, (int)$id,
-                array_keys($patientAccount['eligible']), $ledger, positions: $positions);
+            $targets = $ledgerLoaded ? [] : null;
+            $offer = $receipts->creditOffer((int)$clinicId, (int)$id,
+                array_keys($patientAccount['eligible']), $ledger, positions: $positions, allocationTargets: $targets);
+            if (!$financeRetry) $patientAccount['credit_offer'] = $offer;
+            if ($ledgerLoaded) $patientAccount['allocation_targets'] = $targets;
         }
         unset($moneyTrail['receipt_children']);
         $data = [

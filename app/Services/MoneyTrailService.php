@@ -371,7 +371,7 @@ class MoneyTrailService
         )->orderBy('iu.usage_date', 'DESC')->orderBy('iu.id', 'DESC')->get()->getResultArray();
     }
 
-    private function projectDocuments(array $financeRows, array $paymentRows): array
+    private function projectDocuments(array $financeRows, array $paymentRows, bool $ledger = false): array
     {
         if ($financeRows !== []) {
             $clinicId = (int) ($financeRows[0]['clinic_id'] ?? 0);
@@ -382,7 +382,7 @@ class MoneyTrailService
                 foreach ($paymentRows as $payment) {
                     $children[$payment['finance_id']][] = $payment;
                 }
-                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId, $children);
+                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId, $children, $ledger);
             }
         }
         return $financeRows;
@@ -424,7 +424,7 @@ class MoneyTrailService
 
         // Display current receivables and credits without altering original charge
         // values, payment history, or provider obligations.
-        $financeRows = $this->projectDocuments($financeRows, $paymentRows);
+        $financeRows = $this->projectDocuments($financeRows, $paymentRows, $context === 'patient');
         $summary['credited'] = 0.0;
         $summary['patient_credit'] = 0.0;
         $summary['credit_applied_in'] = 0.0;

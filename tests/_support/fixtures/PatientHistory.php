@@ -135,12 +135,13 @@ if (in_array($argv[3] ?? '', ['receipt-editor', 'receipt-viewer'], true)) {
         'total_amount'=>'20.00', 'booked_currency'=>'ILS', 'payment_method'=>'cash'];
     $data['finances'] = [
         ['id'=>21, 'transaction_id'=>'ACTIVE', 'standalone_receipt'=>['currency'=>'ILS',
-            'net_base'=>'20.00', 'allocated_base'=>'20.00', 'available_base'=>'0.00']] + $payment,
+            'net_base'=>'20.00', 'allocated_base'=>'20.00', 'allocated_invoices'=>[19], 'available_base'=>'0.00']] + $payment,
         ['id'=>22, 'transaction_id'=>'VOIDED', 'standalone_receipt'=>['currency'=>'ILS',
             'net_base'=>'0.00', 'void_base'=>'20.00']] + $payment,
     ];
     $data['finance_settlements'] = [['finance_id'=>22, 'id'=>32, 'type'=>'void', 'amount'=>'20.00', 'booked_unit'=>'ILS']];
     $data['patient_account']['receipt_credits'] = [21=>0];
+    $data['patient_account']['allocation_targets'] = [20=>true];
     $data['money_trail'] = ['has_records'=>true, 'finance_rows'=>$data['finances'],
         'summary'=>['provider_currency_summary'=>App\Services\ProviderCurrencySummary::summarize([])]];
 }

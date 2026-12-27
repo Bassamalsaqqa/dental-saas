@@ -38,7 +38,7 @@ final class StandaloneReceiptProjection
     }
 
     /** Only pass complete clinic-scoped child history, never the day's cash events. */
-    public function withBalances(array $rows, int $clinic, ?array $paymentsByFinance = null): array
+    public function withBalances(array $rows, int $clinic, ?array $paymentsByFinance = null, bool $ledger = false): array
     {
         $ids = self::receiptIds($rows, $clinic);
         if (!$ids) {
@@ -63,7 +63,7 @@ final class StandaloneReceiptProjection
             if ((int) ($row['clinic_id'] ?? $clinic) !== $clinic || ($row['transaction_type'] ?? '') !== 'payment') {
                 continue;
             }
-            $rows[$key] = self::withHistory($clinic, $row, $history[$rid] ?? [], $paymentsByFinance[$rid] ?? []);
+            $rows[$key] = self::withHistory($clinic, $row, $history[$rid] ?? [], $paymentsByFinance[$rid] ?? [], $ledger);
         }
         return $rows;
     }
@@ -72,12 +72,12 @@ final class StandaloneReceiptProjection
         'net_base'=>null, 'allocated_base'=>null, 'available_base'=>null, 'refundable_base'=>null];
 
     /** Require the exact child events before deriving balances from a receipt's links. */
-    public static function withHistory(int $clinic, array $row, array $links, array $payments): array
+    public static function withHistory(int $clinic, array $row, array $links, array $payments, bool $ledger = false): array
     {
         unset($row['standalone_receipt'], $row['standalone_receipt_ambiguous']);
         if ($links) {
             if (ReceiptAllocation::verifyReceiptPayments($clinic, (int) $row['id'], (string) ($row['currency'] ?? ''), $payments, $links)) {
-                $row['standalone_receipt'] = self::position($row, $links);
+                $row['standalone_receipt'] = self::position($row, $links, $ledger);
             } else {
                 $row['standalone_receipt'] = self::UNKNOWN;
                 $row['standalone_receipt_ambiguous'] = true;
@@ -88,8 +88,15 @@ final class StandaloneReceiptProjection
         return $row;
     }
 
+    /** At least one verified destination must differ from a currently funded source. */
+    public static function canMove(array $sources, array $targetsById): bool
+    {
+        return $sources && $targetsById && (count($sources) > 1 || count($targetsById) > 1
+            || (int)reset($sources) !== (int)array_key_first($targetsById));
+    }
+
     /** Unlinked historical receipts have no established allocation policy. */
-    public static function position(array $row, array $links): ?array
+    public static function position(array $row, array $links, bool $ledger = false): ?array
     {
         if (!$links) return null;
         try {
@@ -118,7 +125,7 @@ final class StandaloneReceiptProjection
                 'allocated_base' => Money::decimal($net - $state['free']),
                 'available_base' => Money::decimal($state['free']),
                 'refundable_base' => Money::decimal($state['refundable']),
-            ];
+            ] + ($ledger ? ['allocated_invoices'=>array_keys(array_filter($state['linked']))] : []);
         } catch (\DomainException) {
             return self::UNKNOWN;
         }
