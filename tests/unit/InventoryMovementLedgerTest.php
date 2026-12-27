@@ -711,7 +711,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         try {
             foreach (['04:59:59'=>['2030-01-07','2030-01-07'], '05:00:00'=>['2030-01-08','2030-01-06']] as $utc=>[$today,$date]) {
                 \CodeIgniter\I18n\Time::setTestNow('2030-01-08 '.$utc, 'UTC');
-                $this->get('/inventory/usage')->assertSee('id="usage_date" min="1000-01-01" value="'.$today.'"', false);
+                self::assertStringContainsString('id="usage_date" min="1000-01-01" value="'.$today.'"', (string)$this->get('/inventory/usage')->response()->getBody());
                 $options = ['request_key'=>$service->requestKey($this->clinic)];
                 $payload = ['usage_date'=>$date, 'items'=>[['item_id'=>$id, 'quantity'=>1]]];
                 $saved = $service->record($this->clinic, $payload, $this->actor, $options);
