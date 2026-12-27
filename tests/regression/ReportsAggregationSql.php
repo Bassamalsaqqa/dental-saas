@@ -1,6 +1,20 @@
 <?php
 declare(strict_types=1);
-$bootstrap=getopt('',['bootstrap:'])['bootstrap']??'';if(PHP_SAPI!=='cli'||!is_file($bootstrap))exit(2);require $bootstrap;
+$bootstrap=getopt('',['bootstrap:'])['bootstrap']??'';if(PHP_SAPI!=='cli'||!is_file($bootstrap))exit(2);
+try {
+    require $bootstrap;
+} catch (Throwable $error) {
+    failReport($error);
+}
+// The framework's test exception handler may render an error and exit successfully.
+set_exception_handler('failReport');
+function failReport(Throwable $error): never
+{
+    fwrite(STDERR, sprintf("ReportsAggregationSql failed at %s:%d (%s)\n",
+        basename($error->getFile()), $error->getLine(),
+        get_class($error) === RuntimeException::class ? $error->getMessage() : get_class($error)));
+    exit(1);
+}
 $i=$db->query('SELECT DATABASE() db,@@port port,@@datadir datadir,CURRENT_USER() actor')->getRowArray();
 if($db->hostname!=='127.0.0.1'||$i['db']!=='m2c_report_scale_20261022'||(int)$i['port']!==3307||!str_contains(str_replace('\\','/',$i['datadir']),'denta-m2c-20261021/disposable-mariadb/data')||!str_starts_with($i['actor'],'m2c_test@'))throw new RuntimeException('Owned synthetic report schema required');
 $prefix='rpt_'.bin2hex(random_bytes(4)).'_';$cfg=config('Database')->default;$cfg['DBPrefix']=$prefix;$testdb=Config\Database::connect($cfg,false);$testdb->initialize();
@@ -17,9 +31,29 @@ $request = new class {
 };
 (new ReflectionProperty($report, 'request'))->setValue($report, $request);
 session()->set('active_clinic_id',1);$n=0;function ck(bool$v,string$m):void{global$n;if(!$v)throw new RuntimeException($m);$n++;}
-$active=false;$queries=0;CodeIgniter\Events\Events::on('DBQuery',static function()use(&$active,&$queries){if($active)$queries++;});
-function runMethod($report,string$name,array$args):array{global$active,$queries;$queries=0;$active=true;try{$value=(new ReflectionMethod($report,$name))->invokeArgs($report,$args);}finally{$active=false;}return[$value,$queries];}
+$active = false;
+$queries = 0;
+$schemaQueries = 0;
+CodeIgniter\Events\Events::on('DBQuery', static function ($query) use (&$active, &$queries, &$schemaQueries) {
+    if ($active) {
+        ++$queries;
+        if (str_starts_with($query->getQuery(), 'SHOW TABLES')) {
+            ++$schemaQueries;
+        }
+    }
+});
+function runMethod($report,string$name,array$args):array{global$active,$queries,$schemaQueries;$queries=$schemaQueries=0;$active=true;try{$value=(new ReflectionMethod($report,$name))->invokeArgs($report,$args);}finally{$active=false;}return[$value,$queries];}
 [$result,$queries]=runMethod($report,'getMonthlyPatientsData',['2026-01-15','2026-03-03']);$expected=[];foreach(['2026-01','2026-02','2026-03']as$month){$count=0;foreach($fixtures as$f)if($f['clinic_id']===1&&str_starts_with($f['created_at'],$month))$count++;$expected[]=['month_key'=>$month,'month'=>date('M Y',strtotime($month.'-01')),'count'=>$count];}ck($result===$expected,'Whole-month expansion, timestamps, zero buckets and tenant parity');ck($queries===1,'Monthly patients single SQL');
+// Exercise the real cold report before profiling individual charts. The report
+// resolves staged schedule storage once, before the three grouped reads.
+$window = ['2026-01-15', '2026-03-03', ['patient_id'=>7, 'appointment_type'=>'routine', 'appointment_status'=>'completed']];
+[$appointments, $coldQueries] = runMethod($report, 'getAppointmentReports', $window);
+ck($coldQueries === 4 && $schemaQueries === 1, 'Cold appointment report requires one schema lookup and three aggregates');
+ck(array_column($appointments['monthly_appointments'], 'count') === [2, 0, 1]
+    && (int) $appointments['appointment_types'][0]['count'] === 1
+    && (int) $appointments['status_distribution'][0]['count'] === 1, 'Appointment report month and exact date ranges');
+[$repeat, $repeatQueries] = runMethod($report, 'getAppointmentReports', $window);
+ck($repeat === $appointments && $repeatQueries === 3, 'Repeat appointment report executes only three aggregates');
 foreach(['getMonthlyExaminationsData'=>['patient_id'=>7,'examination_type'=>'routine'],'getMonthlyAppointmentsData'=>['patient_id'=>7,'appointment_type'=>'routine','appointment_status'=>'completed'],'getMonthlyTreatmentsData'=>['patient_id'=>7,'treatment_type'=>'routine','treatment_status'=>'completed']]as$method=>$filters){[$v,$q]=runMethod($report,$method,['2026-01-15','2026-03-03',$filters]);ck(array_column($v,'count')===[2,0,1],$method.' filter/tenant/window parity');ck($q===1,$method.' single query');$filters['patient_id']=99;[$v,$q]=runMethod($report,$method,['2026-01-15','2026-03-03',$filters]);ck(array_column($v,'count')===[0,0,0],$method.' patient filter');}
 $request->locale = 'ar';
 [$arabic, $queries] = runMethod($report, 'getMonthlyExaminationsData', ['2026-01-15', '2026-03-03']);
@@ -41,6 +75,9 @@ $deletedId = (int) $testdb->insertID();
 ck($deletedId > 0, 'Deleted patient ID');
 ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>$deletedId]), 'Exam on deleted file');
 ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>7, 'deleted_at'=>'2026-02-01']), 'Deleted exam on visible file');
-$examModel=new App\Models\ExaminationModel($testdb);$queries=0;$active=true;try{$counts=$examModel->countByPatientIdsForClinic(1,[7,99,$deletedId]);}finally{$active=false;}ck($counts===[7=>4,99=>0,$deletedId=>0],'Actual patient-page aggregate count and tenant isolation');ck($queries===1,'Actual patient-page count single SQL');
+ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>8]), 'Exam referencing another clinic’s patient');
+$examModel=new App\Models\ExaminationModel($testdb);$queries=0;$active=true;try{$counts=$examModel->countByPatientIdsForClinic(1,[7,8,99,$deletedId]);}finally{$active=false;}ck($counts===[7=>4,8=>0,99=>0,$deletedId=>0],'Actual patient-page aggregate count and tenant isolation');ck($queries===1,'Actual patient-page count single SQL');
 session()->remove('active_clinic_id');[$v,$q]=runMethod($report,'getMonthlyPatientsData',['2026-01-01','2026-03-01']);ck($v===[]&&$q===0,'Missing tenant yields empty data without query');
+[$missing, $q] = runMethod($report, 'getAppointmentReports', $window);
+ck($missing['monthly_appointments'] === [] && $q === 0, 'Missing appointment tenant performs no query');
 echo json_encode(['status'=>'PASS','checks'=>$n,'actual_mariadb'=>true,'fixture_prefix'=>$prefix,'fixtures_retained'=>true,'patients'=>count($fixtures),'distinct_clinic_dob'=>$distinct,'monthly_queries_before_per_chart'=>3,'monthly_queries_after_per_chart'=>1,'dob_bound'=>'Distinct DOBs, not constant bucket-only SQL; existing PHP age semantics retained','monthly_before'=>$before,'monthly_after'=>$after,'production_capacity_claim'=>false],JSON_PRETTY_PRINT),PHP_EOL;

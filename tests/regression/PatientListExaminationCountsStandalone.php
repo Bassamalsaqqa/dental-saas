@@ -15,7 +15,7 @@ final class CountDatabase {
 final class CountBuilder extends CodeIgniter\Database\BaseBuilder {
     private int $clinic=0;private array $ids=[];
     public function __construct(private CountDatabase$db){}
-    public function select(string$columns,bool$escape):self {if($columns!=='examinations.patient_id, COUNT(*) AS examination_count'||$escape!==false)throw new RuntimeException('Aggregate contract');return$this;}
+    public function select(string$columns,bool$escape):self {if($columns!=='examinations.patient_id, COUNT(*) AS examination_count'||$escape!==true)throw new RuntimeException('Aggregate contract');return$this;}
     private array $scope = [];
     public function join(string $table, string $on): self {
         if ($table !== 'patients' || $on !== 'patients.id = examinations.patient_id AND patients.clinic_id = examinations.clinic_id') {

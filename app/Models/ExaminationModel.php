@@ -34,7 +34,7 @@ class ExaminationModel extends TenantAwareModel
         // Bound IN lists while preserving existing caller pagination/all-record semantics.
         foreach (array_chunk($ids, 500) as $chunk) {
             $rows = self::scopeVisible($this->db->table('examinations'), $clinicId)
-                ->select('examinations.patient_id, COUNT(*) AS examination_count', false)
+                ->select('examinations.patient_id, COUNT(*) AS examination_count', true)
                 ->whereIn('examinations.patient_id', $chunk)->groupBy('examinations.patient_id')->get()->getResultArray();
             foreach ($rows as $row) { $counts[(int) $row['patient_id']] = (int) $row['examination_count']; }
         }
