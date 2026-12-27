@@ -869,10 +869,20 @@ supplier?.addEventListener('submit',async event=>{
     }
 });
 if (!window.StudioHeaders?.['X-Studio-Context']) return retire(true);
-document.querySelector('[data-money-print]')?.addEventListener('click',async ()=>{
-    if(!rows || c.permissions?.export !== true)return;
-    if(preparePrint && !await preparePrint())return;
-    if(rows && c.permissions?.export === true)print();
+document.querySelector('[data-money-print]')?.addEventListener('click',async event=>{
+    const button=event.currentTarget;
+    if(button.disabled || !rows || c.permissions?.export !== true)return;
+    const focused=document.activeElement===button;
+    button.disabled=true;
+    try{
+        if(preparePrint && !await preparePrint())return;
+        if(rows && c.permissions?.export === true)print();
+    }finally{
+        if(rows && c.permissions?.export === true){
+            button.disabled=false;
+            if(focused && document.activeElement===document.body)button.focus();
+        }
+    }
 });
 document.querySelector('[data-money-export]')?.addEventListener('click',()=>{
     if(!rows || c.permissions?.export !== true)return;

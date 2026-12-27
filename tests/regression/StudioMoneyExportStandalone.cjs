@@ -38,7 +38,7 @@ function exercise(c, name, allowed, retired = false) {
         },
         setTimeout(fn) { fn(); },
     });
-    handlers['[data-money-print]']();
+    handlers['[data-money-print]']({currentTarget: {}});
     handlers['[data-money-export]']();
     assert.equal(prints, Number(allowed));
     if (!allowed) {

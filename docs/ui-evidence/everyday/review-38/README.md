@@ -2,6 +2,18 @@
 
 These checks used synthetic records at the revisions shown.
 
+### Mobile visit and receipt correction
+
+December 27, `af241334` plus the Print change. T3 Chromium 159 at 390 × 844 CSS pixels, EN then AR RTL on separate synthetic patients. Browser actions used rendered forms and a manager account with a separate assigned dentist. No physical touch or operator trial.
+
+1. Book a named room, mark arrival, start the visit and save an unsigned exam draft. Start adult prophylaxis, accept the 150.00 ILS charge and finish treatment.
+2. Invoice the captured line, record 90.00 ILS and check 60.00 due. Review and confirm a replacement of 80.00. Reload history and complete the visit acknowledging the balance and follow-up.
+3. SQL checks found two completed appointments, two pending exams and two completed treatments. Each invoice remained partial at 150.00 charged, 80.00 paid and 70.00 due. Each retained the 90.00 receipt, linked 90.00 void and 80.00 replacement. Finance audits recorded two creates, four payments and two voids. Daily net was 160.00 and the overview showed 140.00 receivable.
+
+The regression test reproduced two print calls before the fix. In both routed locales, hold the overview response and activate Print twice. Print stayed disabled until HTTP 503, then re-enabled with focus on Retry and zero print calls. Retry with real figures and repeat while pending. One call followed success. A later deliberate activation produced a second. The browser probe counted calls with a print stub. Earlier PDF evidence below covers layout. Independent review found no issue.
+
+The isolated MariaDB 12.3.4 fixture checked linked schedule amendments, salary payees and receipt links on, combined checkout and invoice corrections off. PHP was 8.4.29 versus installed 8.3.38. This subset cannot establish compatibility with all 75 tables or historical customer data. An obsolete test observer assumed a payment existed before first collection. Removing that observer from the private harness let the real form load. SQL verification remained separate.
+
 ### Failed overview and retry
 
 December 27 acceptance round from `bafa4dfd`. Release remains on hold.
@@ -27,6 +39,8 @@ Local PHP 8.4.29, MariaDB 12.3.4, single PHP worker, synthetic manager, receipt 
 All measured results matched the expected ranges, single search match and Daily receipts of 325.00 or 2,465.00 ILS. Large overview and Reports agreed on 113,485.00 received, 12,430.00 paid, 1,117,985.00 recorded funds, 160,350.00 receivable and 21,370.00 payable.
 
 Automatic reveal waited about 260 ms before the 1.43 s stats read. Focus during search still loaded totals after the filter. Navigating from the page 80 ms after the match prevented a stats request in one controlled trace. Reports after Daily still took 3.38–4.02 s versus 1.93–1.99 s following Reports in the retained samples. Work already started can queue on the single worker. Large rows and Daily remain slower than the installed baseline. No production speed claim. An experimental grid wrapper showed no clear gain and was removed.
+
+Follow-up review of large synthetic plans found about 25 ms for row eligibility, 15 ms for Daily positions and 12 ms for the directory query. The issued-correction lookup estimates 16,021 rows because the indexed entity identifies the source and the replacement ID is in JSON. Filtering by source could miss orphan evidence. Reusing projected invoice currency would recover only part of the directory query and needs fallback for missing or conflicting positions. No query change or new timing claim in the Print follow-up.
 
 Recheck with `node tests/js/StudioMoneyStatusTest.cjs`, `node tests/regression/StudioMoneyExportStandalone.cjs`, `node tests/regression/provider-directory/recovery.cjs`, `node --test tests/js/ReceiptLinkControlsTest.cjs tests/js/FinanceCorrectionReasonTest.cjs`, `php tests/standalone/InvoiceCorrectionDocument.php`, `php tests/standalone/FinanceReadBounds.php` and `bash scripts/ci/saas_guardrails.sh`. The private fixture harness and sanitized observations are retained separately. Local preflight and owner, port, socket and database identity checks preceded each build. Disposable synthetic databases and exported trees were removed after clean shutdown.
 
