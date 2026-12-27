@@ -211,6 +211,65 @@
             secondary.add(panel);
         }
     }
+    const invoicePanels = locked => [
+        ['details', arLabel('Description · Optional details','الوصف · تفاصيل اختيارية'), [
+            'textarea#entry-description[name=description]', 'input[type=search][data-exam-search]:not([name])',
+            'button[type=button][data-exam-find]', 'select#examinationSelect[name=examination_id]',
+            'button[type=button][data-exam-prev]', 'button[type=button][data-exam-next]',
+            'textarea#entry-service_details[name=service_details]', 'textarea#entry-notes[name=notes]']],
+        ['amount', arLabel('Discount and tax','الخصم والضريبة'), [
+            ...(locked ? ['input#discountAmount[type=number][name=discount_amount]'] : [
+                'select[name=discount_mode]', 'input#discountAmount[type=text][name=discount_amount]']), 'input#taxPercentage[type=number][name=tax_percentage]']],
+    ];
+    if (['/finance/create', '/finance/income/create'].includes(location.pathname)) {
+        const forms = all('main .finance-entry-workspace form.finance-entry-form[data-finance-calc][data-studio-finance-entry]');
+        const form = forms[0];
+        const action = location.origin + '/finance/store' + (location.pathname === '/finance/income/create' ? '?origin=income' : '');
+        const valid = forms.length === 1 && form.method === 'post' && form.action === action && !form.matches(unsafeAction);
+        check(valid, 'finance creation form');
+        if (valid) {
+            const field = selector => form.querySelector(selector);
+            const routine = selector => {
+                const node = field(selector);
+                return direct(node) && node.form === form && !node.matches(unsafeAction);
+            };
+            const type = field('#entry-type')?.value;
+            const invoice = type === 'invoice';
+            const receipt = field('[data-initial-receipt]');
+            const collecting = invoice && receipt?.checked;
+            const patient = field('select#patientSelect[name=patient_id]:enabled');
+            const cancel = field(':scope > footer > a[data-form-cancel][href]');
+            check(patient?.form === form && !patient.closest('details') && (direct(patient)
+                || routine('.patient-picker-native > #patientSelect-search[role=combobox]')), 'direct patient picker');
+            check(['select#entry-type[name=transaction_type]', 'select#entry-service[name=service_type]',
+                'input#amountOriginal[name=amount_original]', 'select#currencySelect[name=currency]',
+                'input#entry-transaction_date[name=transaction_date]', 'select#paymentMethod[name=payment_method]',
+                'input#totalAmountLive[data-finance-total][readonly]', ':scope > footer > button[type=submit][data-entry-submit]',
+                ...(invoice ? ['input#entry-due_date[name=due_date]'] : []),
+                ...(invoice && receipt ? ['input[type=checkbox][name=initial_receipt]'] : []),
+                ...(collecting ? ['input#initialPaymentAmount[name=initial_payment_amount]'] : []),
+                ...(collecting || ['payment','adjustment'].includes(type) ? ['input#entry-paid_date[name=paid_date]'] : []),
+            ].every(routine) && direct(cancel) && cancel.origin === location.origin && cancel.textContent.trim()
+                && !cancel.matches(unsafeAction), 'direct transaction fields and actions');
+            for (const [section, label, selectors] of invoicePanels(false)) {
+                const panels = all('.finance-entry-section--' + section + ' > details.finance-entry-details', form);
+                const panel = panels[0];
+                const fields = panel ? all(interactive + ',[required],[aria-required=true]', panel)
+                    .filter(node => !node.matches('p[data-discount-error][role=alert]')) : [];
+                const matches = panels.length === 1 && namedPanel(panel, label)
+                    && (!form.hasAttribute('data-recovered') || panel.open)
+                    && fields.length === selectors.length && fields.every((node, i) => {
+                        if (node.form !== form || !node.matches(selectors[i] + ':not([required],[aria-required=true],[role],[tabindex],[readonly])')) return false;
+                        if (node.name === 'discount_mode' && !invoice) return node.hidden && node.disabled;
+                        if (node.matches('[data-exam-prev],[data-exam-next]') && node.hidden) return true;
+                        return node.tabIndex >= 0 && !node.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
+                            && (!panel.open || usable(node));
+                    });
+                check(matches, 'optional transaction ' + section);
+                if (matches) secondary.add(panel);
+            }
+        }
+    }
     if (lockedPath) {
         const locks = all('main form.finance-entry-form > fieldset.finance-entry-locked[disabled]');
         const lock = locks[0];
@@ -223,16 +282,7 @@
                 && direct(note) && direct(save) && note.form === form && save.form === form
                 && !save.matches(unsafeAction) && save.textContent.trim() === arLabel('Save internal note','حفظ الملاحظة الداخلية');
             check(valid, 'direct internal note and save');
-            const expected = [
-                ['details', arLabel('Description · Optional details','الوصف · تفاصيل اختيارية'), [
-                    'textarea#entry-description[name=description]', 'input[type=search][data-exam-search]:not([name])',
-                    'button[type=button][data-exam-find]', 'select#examinationSelect[name=examination_id]',
-                    'button[type=button][data-exam-prev]', 'button[type=button][data-exam-next]',
-                    'textarea#entry-service_details[name=service_details]', 'textarea#entry-notes[name=notes]']],
-                ['amount', arLabel('Discount and tax','الخصم والضريبة'), [
-                    'input#discountAmount[type=number][name=discount_amount]', 'input#taxPercentage[type=number][name=tax_percentage]']],
-            ];
-            for (const [section, label, selectors] of expected) {
+            for (const [section, label, selectors] of invoicePanels(true)) {
                 const panels = lock ? all('.finance-entry-section--' + section + ' > details.finance-entry-details', lock) : [];
                 const panel = panels[0];
                 const fields = panel ? all(interactive + ',[required]', panel) : [];
