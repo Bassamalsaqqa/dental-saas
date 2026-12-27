@@ -48,6 +48,11 @@ foreach (['en','ar'] as $locale) {
     $labels = require __DIR__."/../../app/Language/$locale/UserRole.php";
     $summary = MembershipReview::labels($combined);
     check(!isset($summary['team.view']) && $summary['finance.view'] === $labels['ledgerDuty'], 'ordinary cashier ledger');
+    $viewOnly = MembershipReview::labels($combined, grants(['view'])['finance']);
+    check(isset($viewOnly['team.view']) && !isset($viewOnly['team.edit']) && !isset($viewOnly['team.create']), 'no supplemental payroll writes');
+    $reports = grants(['reports']);
+    check(MembershipReview::labels($reports, PermissionService::teamFinance(true, $reports['finance']))
+        === ['finance.reports'=>$labels['earningsDuty']], 'report only doctor');
     $primary = MembershipReview::labels($combined, $cashier['finance']);
     check(isset($primary['team.edit'], $primary['team.view'], $primary['team.create']), 'primary compensation actions');
     $aliases = MembershipReview::labels(['inventory'=>grants(['read','update'])['finance']]);

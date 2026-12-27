@@ -107,11 +107,13 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $needsReconciliation = $isExpense && $expenseRows && empty($payments)
         && ($finance['payment_status'] ?? '') !== 'cancelled' && $balanceDue !== 0 && $balanceDue !== 0.0
         && !\App\Services\FinanceSettlementService::openWithoutReceipts($finance);
-    $showFinanceForms = $v4Can('finance', 'edit') && $showSettlementSummary && $balanceDue !== null
+    $canEditEntry = $v4Can('finance', 'edit')
+        && (!$isExpense || strtolower(trim($expenseCategoryKey)) !== 'salaries' || !empty($canEditTeamFinance));
+    $showFinanceForms = $canEditEntry && $showSettlementSummary && $balanceDue !== null
         && (!$isExpense || (!empty($expense_payable) && !$needsReconciliation && $balanceDue > 0 && ($finance['payment_status'] ?? '') !== 'cancelled'));
     $canRecordPayment = $showFinanceForms && ($finance['payment_status'] ?? '') !== 'cancelled'
         && ($currentInvoice['eligible'] ?? ($balanceDue > 0));
-    $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
+    $showProviderPayoutForms = !empty($canEditTeamFinance) && $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
     [$serviceNotes] = \App\Services\FinanceDocumentSummary::clinicalDetails($finance, $billedClinicalChargeLines);
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
@@ -814,7 +816,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         <?php endif; ?>
                                     </div>
 
-                                    <?php if (($providerPayout['status'] ?? '') !== 'void' && floatval($providerPayout['provider_balance_due'] ?? 0) > 0 && $v4Can('finance', 'edit')): ?>
+                                    <?php if (($providerPayout['status'] ?? '') !== 'void' && floatval($providerPayout['provider_balance_due'] ?? 0) > 0 && $showProviderPayoutForms): ?>
                                         <?php $providerPayoutModalId = 'providerPayoutModal' . (int) $providerPayout['id']; ?>
                                         <div class="fr-provider-cta">
                                             <div >
@@ -880,7 +882,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
-<?php $canEditDocument = $v4Can('finance', 'edit') && ($edit_mode ?? null) !== 'locked'
+<?php $canEditDocument = $canEditEntry && ($edit_mode ?? null) !== 'locked'
     && ($isInvoice || empty($receipt_panel['history'])); ?>
 <?php if (in_array($finance['transaction_type'], ['refund', 'adjustment'], true)): ?>
     <p class="form-notice"><?= esc(lang($canEditDocument ? 'ReceiptLink.directHistoryLocked' : 'ReceiptLink.directHistoryHandoff')) ?></p>

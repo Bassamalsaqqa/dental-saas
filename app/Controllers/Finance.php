@@ -2316,6 +2316,8 @@ class Finance extends BaseController
                 : [],
             'billed_clinical_charge_lines' => $billedClinicalChargeLines,
             'billed_inventory_usage_rows' => $billedInventoryUsageRows,
+            'canEditTeamFinance' => ($providerPayouts || strtolower(trim((string)($finance['expense_category'] ?? ''))) === 'salaries')
+                && $this->teamEarningsAllowed('edit'),
             'provider_payouts' => $providerPayouts,
             'provider_payout_summary' => $providerPayoutSummary,
             'provider_payout_payment_history' => $paymentsByPayout,
@@ -2982,7 +2984,7 @@ class Finance extends BaseController
 
     public function reports()
     {
-        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
+        if (!$this->teamEarningsAllowed('reports')) return $this->response->setStatusCode(403);
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');

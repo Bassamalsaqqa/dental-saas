@@ -83,7 +83,7 @@ return [
     'ledgerDuty' => 'Clinic ledger',
     'entryDuty' => 'Record payments',
     'editDuty' => 'Edit finances',
-    'earningsDuty' => 'Financial reports and team earnings',
+    'earningsDuty' => 'Financial reports',
     'exportDuty' => 'Financial exports',
     'reportsDuty' => 'General reports',
     'doctorFinanceHelp' => 'For dentists, View alone shows patient balances. Add Create, Edit or Reports to extend View to the clinic ledger. Reports also gives access to team earnings.',

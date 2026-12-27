@@ -3488,6 +3488,83 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertFalse($extension());
     }
 
+    public function testReportOnlyDoctorKeepsReportsWithoutReceivingLedgerOrPayrollWrites(): void
+    {
+        $db = $this->db;
+        $db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true}}']);
+        $db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);
+        $ids = array_column($db->table('permissions')->where('module','finance')->whereIn('action',['view','create','edit'])->get()->getResultArray(),'id');
+        $db->table('role_permissions')->where('role_id',$this->role)->whereIn('permission_id',$ids)->delete();
+        $this->login();
+        $check = function () use ($db) {
+            $permissions = new \App\Services\PermissionService($db);
+            self::assertTrue($permissions->hasPermission($this->actor,'finance','reports'));
+            foreach (['view','create','edit'] as $action) {
+                self::assertFalse($permissions->hasPermission($this->actor,'finance',$action));
+            }
+            $this->withSession()->get('/finance/reports')->assertOK();
+        };
+        $check();
+        require_once APPPATH.'Database/Migrations/2026-12-27-070000_AddClinicMembershipRoles.php';
+        (new \App\Database\Migrations\AddClinicMembershipRoles(\Config\Database::forge($db)))->up();
+        $db->resetDataCache();
+        $check();
+    }
+
+    public function testSupplementalCashierCannotSettleTeamBalancesOrLinkPayroll(): void
+    {
+        [$invoice] = $this->siblingPayouts();
+        $salary = $this->salary('Protected Payroll', 'pending', '0.00');
+        $doctor = $this->providers[0];
+        $db = $this->db;
+        foreach (['view','edit'] as $action) {
+            $permission = $db->table('permissions')->where(['module'=>'users','action'=>$action])->get()->getRow('id');
+            $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        }
+        require_once APPPATH.'Database/Migrations/2026-12-27-070000_AddClinicMembershipRoles.php';
+        (new \App\Database\Migrations\AddClinicMembershipRoles(\Config\Database::forge($db)))->up();
+        $db->resetDataCache();
+        $get = function ($url) {
+            $page = $this->withSession(session()->get())->withHeaders([])->get($url);
+            $page->assertOK();
+            return $page->getBody();
+        };
+        $this->login();
+        $profile = '/users/'.$doctor.'?tab=finance';
+        self::assertStringContainsString('record-provider-payment-', $get('/finance/'.$invoice['id']));
+        self::assertStringContainsString('data-staff-payout-form', $get($profile));
+        $membership = $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->get()->getRow('id');
+        $db->table('roles')->insert(['clinic_id'=>$this->clinic,'slug'=>$this->prefix.'-cashier',
+            'name'=>'Cashier','is_active'=>1,'is_system'=>0,'created_by'=>$this->actor]);
+        $cashier = $this->visitRoles[] = (int)$db->insertID();
+        $permissions = array_column($db->table('permissions')->where('module','finance')->get()->getResultArray(), 'id', 'action');
+        foreach (['view','create','edit'] as $action) {
+            $db->table('role_permissions')->insert(['role_id'=>$cashier,'permission_id'=>$permissions[$action],'granted'=>1]);
+        }
+        $db->table('role_permissions')->where('role_id',$this->role)->whereIn('permission_id',
+            [$permissions['create'],$permissions['edit'],$permissions['reports']])->delete();
+        $link = ['membership_id'=>$membership,'role_id'=>$cashier];
+        $db->table('clinic_membership_roles')->insert($link);
+        try {
+            $page = $get('/finance/'.$invoice['id']);
+            self::assertStringContainsString('Synthetic outside provider',$page);
+            self::assertStringNotContainsString('record-provider-payment-', $page);
+            self::assertStringNotContainsString('providerPayoutModal', $page);
+            $staff = $get($profile);
+            self::assertStringNotContainsString('data-staff-payout', $staff);
+            self::assertStringNotContainsString('name="create_employee"', $staff);
+            self::assertFalse((new \App\Services\DoctorWorkspace($db))->linkEmployee($this->clinic,$doctor,null,$this->actor));
+            self::assertStringNotContainsString('/finance/'.$salary['id'].'/edit', $get('/finance/'.$salary['id']));
+            $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permissions['edit'],'granted'=>1]);
+            self::assertTrue((new \App\Services\DoctorWorkspace($db))->linkEmployee($this->clinic,$doctor,null,$this->actor));
+            self::assertStringNotContainsString('category=salaries', $get($profile));
+            $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permissions['create'],'granted'=>1]);
+            self::assertStringContainsString('category=salaries', $get($profile));
+        } finally {
+            $db->table('clinic_membership_roles')->where($link)->delete();
+        }
+    }
+
     public function testDentistCashierCanReadInvoicesWithoutPayrollOrEarlierTeamExports(): void
     {
         [$invoice] = $this->siblingPayouts();

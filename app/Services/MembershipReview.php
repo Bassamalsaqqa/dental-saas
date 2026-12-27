@@ -69,7 +69,7 @@ final class MembershipReview
                 if (PermissionService::blockedDuringArchive($action)) continue;
                 $duty = $module === 'finance' ? match ($action) {
                     'view', 'read'=>'ledgerDuty', 'create'=>'entryDuty', 'edit', 'update'=>'editDuty',
-                    'patient_balance'=>'balanceDuty', default=>null,
+                    'patient_balance'=>'balanceDuty', 'reports'=>'earningsDuty', default=>null,
                 } : null;
                 $labels[$module.'.'.$action] = $duty ? lang('UserRole.'.$duty)
                     : ($modules[$module] ?? $module).' · '.($actions[$action] ?? $action);
@@ -123,6 +123,9 @@ final class MembershipReview
             'editDuty'=>['edit','update'], 'earningsDuty'=>['reports'], 'exportDuty'=>['export'],
         ] as $label=>$actions) {
             if (array_intersect_key($finance, array_flip($actions))) $labels[] = lang('UserRole.'.$label);
+        }
+        foreach (self::labels(['finance'=>$finance], PermissionService::teamFinance(true, $finance)) as $key=>$label) {
+            if (str_starts_with($key, 'team.')) $labels[] = $label;
         }
         if (isset($grants['reports']['view']) || isset($grants['reports']['read'])) $labels[] = lang('UserRole.reportsDuty');
         if (!empty($grants['inventory'])) $labels[] = lang('UserRole.inventoryDuty');
