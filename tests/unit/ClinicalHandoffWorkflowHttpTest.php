@@ -455,9 +455,17 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'diagnosis' => 'Irreversible pulpitis.',
             'return_to' => 'dashboard',
         ];
-        foreach (['a         ', "س\u{00A0}\t       ن", ['invalid'], str_repeat('أ', 501)] as $invalid) {
-            $this->postWithCsrf('examination/store', ['chief_complaint'=>$invalid, 'after_save'=>'treatment'] + $examInput)
-                ->assertStatus(302);
+        foreach (['a         ', 'س'.str_repeat("\u{200B}", 9), 'a'.str_repeat("\u{FEFF}", 9),
+            str_repeat("\u{200F}", 10), "س\u{00A0}\t       ن", ['invalid'], str_repeat('أ', 501)] as $invalid) {
+            $rejected = $this->postWithCsrf('examination/store', ['chief_complaint'=>$invalid, 'after_save'=>'treatment'] + $examInput);
+            $rejected->assertStatus(302);
+            $retryUrl = $rejected->response()->getHeaderLine('Location');
+            self::assertStringStartsWith(base_url('examination/create') . '?retry=', $retryUrl);
+            if (is_string($invalid)) {
+                $retryPage = $this->withSession(session()->get())->get('examination/create?' . parse_url($retryUrl, PHP_URL_QUERY));
+                $retryPage->assertStatus(200);
+                self::assertStringContainsString('>' . $invalid . '</textarea>', (string) $retryPage->response()->getBody());
+            }
             self::assertSame($examsBefore, $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults());
         }
         $this->postTransition($aptId, [
