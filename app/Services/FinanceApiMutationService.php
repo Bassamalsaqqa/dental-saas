@@ -228,6 +228,11 @@ class FinanceApiMutationService
                 $payload = ReceiptAllocation::preserveServiceType($payload);
             }
 
+            if (array_intersect_key($payload, array_flip(ReceiptAllocation::EDITABLE_DETAILS))
+                && (new MoneyTrailService($this->db))->documentNeedsReview($existing, true)) {
+                $payload = MoneyTrailService::preserveConcealedDetails($payload, $existing);
+            }
+
             // Preserve explicit FX inputs before removing identical roundtrip fields.
             $fxInput = array_intersect_key($payload, array_flip(['amount', 'currency', 'amount_original', 'exchange_rate']));
 

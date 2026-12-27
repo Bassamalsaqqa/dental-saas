@@ -2570,7 +2570,10 @@ class Finance extends BaseController
         ];
 
         // Retry identity and note-only writes always use the original document.
-        if ($finance['transaction_type'] === 'invoice' && (new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance)) {
+        if ((new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance)) {
+            if ($finance['transaction_type'] !== 'invoice') {
+                return redirect()->to(base_url('finance/'.(int)$id))->with('error', lang('Finance.sourceReviewRequired'));
+            }
             $data['finance'] = \App\Services\MoneyTrailService::concealDocument($finance);
             $data['examinations'] = [];
         }
@@ -2790,6 +2793,10 @@ class Finance extends BaseController
             if (!$before || $version !== FinanceSettlementRequestService::parentVersion($before)
                 || $this->request->getPost('parent_version') !== $version) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+
+            if ((new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($before, true)) {
+                throw new \DomainException(lang('Finance.sourceReviewRequired'));
             }
 
             // No financial reconstruction fallback. Only descriptive fields can reach the model.
@@ -4835,7 +4842,7 @@ class Finance extends BaseController
     /** Legacy free text can contain copied chart labels. Redact the display copy only. */
     private function reviewInvoiceSource(array &$finance, ?array &$examination, array $lines): bool
     {
-        if ($finance['transaction_type'] !== 'invoice' || (!array_filter(array_column($lines, 'entered_in_error'))
+        if ((!array_filter(array_column($lines, 'entered_in_error'))
             && !(new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance))) {
             return false;
         }

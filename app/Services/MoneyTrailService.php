@@ -189,16 +189,16 @@ class MoneyTrailService
         );
     }
 
-    private function chargeError(): string
+    private function chargeError(bool $lock = false): string
     {
         $treatments = $this->db->escapeIdentifiers($this->db->prefixTable('treatments'));
         return ExaminationError::predicate($this->db, 'ccl.clinic_id',
             "ccl.examination_id,t.examination_id,CASE WHEN ccl.source_entity_type='examination' THEN ccl.source_entity_id END,
              (SELECT src.examination_id FROM $treatments src WHERE ccl.source_entity_type='treatment'
-                AND src.id=ccl.source_entity_id AND src.clinic_id=ccl.clinic_id AND src.patient_id=ccl.patient_id)");
+                AND src.id=ccl.source_entity_id AND src.clinic_id=ccl.clinic_id AND src.patient_id=ccl.patient_id" . ($lock ? ' FOR UPDATE' : '') . ')', $lock);
     }
 
-    private function documentSources(bool $onlyAffected = false): \CodeIgniter\Database\BaseBuilder
+    private function documentSources(bool $onlyAffected = false, bool $lock = false): \CodeIgniter\Database\BaseBuilder
     {
         $lineError = '';
         // A trace can contain only a subset of the invoice's lines.
@@ -206,8 +206,8 @@ class MoneyTrailService
             $lines = $this->db->table('clinical_charge_lines ccl')->select('1', false)
                 ->join('treatments t', 't.id=ccl.treatment_id AND t.clinic_id=ccl.clinic_id AND t.patient_id=ccl.patient_id', 'left')
                 ->where('ccl.clinic_id=f.clinic_id AND ccl.finance_id=f.id', null, false)
-                ->where($this->chargeError(), null, false);
-            $lineError = ' OR EXISTS (' . $lines->getCompiledSelect() . ')';
+                ->where($this->chargeError($lock), null, false);
+            $lineError = ' OR EXISTS (' . $lines->getCompiledSelect() . ($lock ? ' FOR UPDATE' : '') . ')';
         }
         $builder = $this->db->table('finances f');
         $exams = 'f.examination_id';
@@ -217,7 +217,7 @@ class MoneyTrailService
                 . ' AND ft.clinic_id = f.clinic_id AND ft.patient_id = f.patient_id', 'left');
             $exams .= ", CASE WHEN f.source_entity_type = 'examination' THEN f.source_entity_id END, ft.examination_id";
         }
-        $error = ExaminationError::predicate($this->db, 'f.clinic_id', $exams);
+        $error = ExaminationError::predicate($this->db, 'f.clinic_id', $exams, $lock);
         $error = "($error$lineError)";
         return $onlyAffected ? $builder->select('f.id')->where($error . ' = 1', null, false)
             : $builder->select($error . ' AS entered_in_error', false);
@@ -246,10 +246,28 @@ class MoneyTrailService
         return $row;
     }
 
-    public function documentNeedsReview(array $invoice): bool
+    public function documentNeedsReview(array $invoice, bool $lock = false): bool
     {
-        return (bool)$this->documentSources()->where(['f.clinic_id'=>$invoice['clinic_id'], 'f.id'=>$invoice['id']])
-            ->get()->getRow('entered_in_error');
+        if ($lock && !$this->db->transDepth) throw new \LogicException('A locked document requires a transaction.');
+        $query = $this->documentSources(lock: $lock)->where(['f.clinic_id'=>$invoice['clinic_id'], 'f.id'=>$invoice['id']]);
+        $row = $this->db->query($query->getCompiledSelect() . ($lock ? ' FOR UPDATE' : ''))->getRowArray();
+        if (!$row) throw new \DomainException('Document unavailable.');
+        return (bool)$row['entered_in_error'];
+    }
+
+    /** An API client may send the display copy back. It never replaces the stored evidence. */
+    public static function preserveConcealedDetails(array $payload, array $original): array
+    {
+        $visible = self::concealDocument($original);
+        foreach (ReceiptAllocation::EDITABLE_DETAILS as $field) {
+            if (!array_key_exists($field, $payload)) continue;
+            if (!InvoiceLifecyclePolicy::sameValue($field, $payload[$field], $visible[$field])
+                && !InvoiceLifecyclePolicy::sameValue($field, $payload[$field], $original[$field] ?? null)) {
+                throw new \DomainException(lang('Finance.sourceReviewRequired'));
+            }
+            unset($payload[$field]);
+        }
+        return $payload;
     }
 
     private function financeRows(int $clinicId, array $where): array

@@ -117,13 +117,6 @@ class Finance extends ResourceController
         return $this->respond($this->displayFinance((int)$clinicId, $detail));
     }
 
-    /** Preserve the exact response fields and compute write preconditions from the original. */
-    private function displayFinance(int $clinic, array $row): array
-    {
-        $visible = (new \App\Services\MoneyTrailService($this->model->db))->displayDocuments($clinic, [$row])[0];
-        return array_intersect_key($visible, $row);
-    }
-
     private function detail(array $row): array
     {
         $fields = ['id', 'patient_id', 'examination_id', 'transaction_id', 'transaction_type', 'amount',
@@ -184,6 +177,9 @@ class Finance extends ResourceController
         }
         if ($row['transaction_type'] === 'expense') {
             $history['payee'] = (new \App\Services\FinanceEmployeePayees($db))->bill($clinic, $id)['employee_id'] ?? null;
+        }
+        if ((new \App\Services\MoneyTrailService($db))->documentNeedsReview($row, $lock)) {
+            $history['source_review'] = true;
         }
         return ApiEntityTag::of('finance', $row, $detail, $history);
     }
@@ -558,5 +554,11 @@ class Finance extends ResourceController
             log_message('error', 'API_RECEIPT_REFUND_FAILED');
             return $this->failServerError(lang('ReceiptLink.refundServerError', [], $locale));
         }
+    }
+    /** Preserve the exact response fields and compute write preconditions from the original. */
+    private function displayFinance(int $clinic, array $row): array
+    {
+        $visible = (new \App\Services\MoneyTrailService($this->model->db))->displayDocuments($clinic, [$row])[0];
+        return array_intersect_key($visible, $row);
     }
 }

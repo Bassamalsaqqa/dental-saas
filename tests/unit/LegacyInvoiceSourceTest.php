@@ -8,6 +8,17 @@ use CodeIgniter\Test\CIUnitTestCase;
 
 final class LegacyInvoiceSourceTest extends CIUnitTestCase
 {
+    public function testConcealedPaymentRoundTripCannotReplaceEvidence(): void
+    {
+        $original = ['description'=>'Private', 'notes'=>'Evidence', 'service_type'=>'treatment', 'service_details'=>'Source'];
+        $copy = MoneyTrailService::concealDocument($original);
+        self::assertSame(['id'=>1], MoneyTrailService::preserveConcealedDetails($copy + ['id'=>1], $original));
+        self::assertSame([], MoneyTrailService::preserveConcealedDetails($original, $original));
+        self::assertSame('Evidence', $original['notes']);
+        $this->expectException(\DomainException::class);
+        MoneyTrailService::preserveConcealedDetails(['notes'=>'Replacement'], $original);
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith([''])]
     #[\PHPUnit\Framework\Attributes\TestWith(['qa_'])]
     public function testLegacyInvoiceAndCorrectionLinks(string $prefix): void
