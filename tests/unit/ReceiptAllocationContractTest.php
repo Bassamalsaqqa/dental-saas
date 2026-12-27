@@ -775,6 +775,18 @@ SQL;
         }
     }
 
+    public function testOneToOneReceiptRatePreservesVerifiedCurrencyAndCannotProveMissingUnits(): void
+    {
+        $history = [['clinic_id'=>7,'receipt_id'=>8,'void_payment_id'=>9,'operation'=>'void',
+            'currency'=>'USD','amount_base'=>'50.00','business_date'=>'2026-12-25']];
+        $payment = ['clinic_id'=>7,'finance_id'=>8,'id'=>9,'type'=>'void','currency'=>'USD',
+            'amount'=>'50.00','amount_original'=>'50.00','exchange_rate'=>'1.000000','payment_date'=>'2026-12-25'];
+        foreach (['USD'=>true, 'ILS'=>false, ''=>false] as $booked=>$valid) {
+            self::assertSame($valid, ReceiptAllocation::verifyReceiptPayments(7,8,'USD',
+                [['booked_unit'=>$booked] + $payment], $history));
+        }
+    }
+
     public function testDisplayHistoryScopesMultiLegNotesAndPrintHistoryNeverExposesNotes(): void
     {
         $linkRows = [

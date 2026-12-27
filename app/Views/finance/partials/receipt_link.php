@@ -102,6 +102,7 @@ $numbers = array_column($history, 'invoice_number', 'invoice_id');
 
 $liquidityOptions = $panel['liquidity_account_options'] ?? ($liquidity_account_options ?? []);
 $accountLabel = static function (string $key) use ($liquidityOptions): string {
+    if (trim($key) === '') return lang('Finance.unknown');
     if (trim((string)($liquidityOptions[$key] ?? '')) !== '') return $liquidityOptions[$key];
     if (!in_array($key, FinanceTreasuryService::ACCOUNTS, true)) return $key;
     $label = lang('Finance.liquidityAccount.' . $key);
