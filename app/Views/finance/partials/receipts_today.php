@@ -6,8 +6,10 @@ use App\Services\ProviderCurrencySummary;
 $dates = ['start_date' => $day, 'end_date' => $day];
 $report = static fn(bool $incoming): string => site_url('finance/reports') . '?'
     . http_build_query($dates + ($incoming ? ['event_direction' => 'in'] : [])) . '#analysis-events';
+$mine = !empty($receipts['day']['drawer']);
+$dayFilters = ($period ?? []) + ($mine ? ['drawer'=>'mine'] : []);
 $pageUrl = static fn(int $page): string => site_url('finance') . '?'
-    . http_build_query(['day_page' => $page] + ($period ?? [])) . '#finance-day-rows';
+    . http_build_query(['day_page' => $page] + $dayFilters) . '#finance-day-rows';
 $amounts = ['receivedTodayAll' => $receipts['total'] ?? null, 'receivedTodayCash' => $receipts['cash'] ?? null]
     + ($receipts['methods'] ?? []);
 $summary = $receipts['day'] ?? null;
@@ -66,7 +68,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                         }
                     }
                     $dayPage = (int) ($summary['page'] ?? 1);
-                    $dayReturnTo = 'finance?' . http_build_query(($period ?? []) + ($dayPage > 1 ? ['day_page' => $dayPage] : []));
+                    $dayReturnTo = 'finance?' . http_build_query($dayFilters + ($dayPage > 1 ? ['day_page' => $dayPage] : []));
                     foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
@@ -160,7 +162,10 @@ $figures = static function (array $values) use ($label, $money): void { ?>
             </section>
         <?php endif ?>
         <section id="cash-count">
-            <h3><?= $label('count') ?></h3>
+            <?php $toggle = http_build_query(($period ?? []) + ($mine ? [] : ['drawer'=>'mine'])); ?>
+            <h3><?= $label('count') ?> · <?= $label($mine ? 'mine' : 'shared') ?></h3>
+            <a class="button secondary" href="<?= esc(site_url('finance') . ($toggle ? '?' . $toggle : '') . '#cash-count', 'attr') ?>"><?= $label($mine ? 'useShared' : 'useMine') ?></a>
+            <?php if ($mine): ?><p><?= $label('personalScope') ?></p><?php endif ?>
             <?php if (!empty($drawerMessage)): ?>
                 <p role="status"><?= $label($drawerMessage) ?></p>
             <?php endif ?>
@@ -183,6 +188,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                     <form action="<?= esc(site_url('finance/cash-count'), 'attr') ?>" method="post" id="save-cash-count">
                         <?= csrf_field() ?><?= view('components/studio_context') ?>
                         <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
+                        <?php if ($mine): ?><input type="hidden" name="drawer" value="mine"><?php endif ?>
                         <input type="hidden" name="revision" value="<?= \App\Services\CashCount::revision($day, $receipts, $last) ?>">
                     </form>
                 <?php endif ?>

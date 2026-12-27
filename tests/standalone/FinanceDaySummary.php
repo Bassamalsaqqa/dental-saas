@@ -18,9 +18,9 @@ function same($expected, $actual): void
     }
 }
 $day = '2026-12-22';
-$project = static fn(array $rows, array $undated = [], int $page = 0, string $currency = 'ILS'): array =>
+$project = static fn(array $rows, array $undated = [], int $page = 0, string $currency = 'ILS', int $drawer = 0): array =>
     FinanceDaySummary::project(['reporting_currency' => $currency, 'rows' => $rows,
-        'summary' => ['undated_expense_accounts' => $undated]], $day, $page);
+        'summary' => ['undated_expense_accounts' => $undated]], $day, $page, $drawer);
 $event = static function (int $id, string $type, string $value, string $kind = 'invoice') use ($day): array {
     $row = FinanceCashReadService::settlementEvent([
         'id'=>$id, 'finance_transaction_type'=>$kind, 'finance_id'=>99, 'patient_id'=>5,
@@ -77,6 +77,14 @@ $out = ['event_type'=>'transfer_out', 'signed_amount_base'=>-200.00] + $transfer
 $in = ['event_type'=>'transfer_in', 'liquidity_account'=>'bank'] + $transfer;
 $other = ['event_source'=>'direct_transaction', 'patient_id'=>0] + $payment;
 $summary = $project([$payment, $expense, $other, $out, $in, $refund]);
+$byOperator = [['operator'=>1] + $payment, ['operator'=>2] + $expense, ['operator'=>1] + $other,
+    ['operator'=>1] + $out, ['operator'=>1] + $in, ['operator'=>2] + $refund];
+$personal = $project($byOperator, drawer: 1);
+same($summary['totals'], $personal['totals']);
+same(20000, array_sum($personal['cash']));
+same(-6035, array_sum($project($byOperator, drawer: 2)['cash']));
+same(null, $project([$payment], drawer: 1)['cash']);
+same(0, array_sum($project([$card], drawer: 1)['cash']));
 same(20000, $summary['totals']['other']);
 same(14975, $summary['totals']['net']);
 same(20000, $summary['totals']['transfersIn']);

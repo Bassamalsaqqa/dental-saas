@@ -977,7 +977,7 @@ class Finance extends BaseController
 
     public function cashCount()
     {
-        $back = redirect()->to(base_url('finance').'#cash-count');
+        $back = redirect()->to(base_url('finance').($this->request->getPost('drawer') === 'mine' ? '?drawer=mine' : '').'#cash-count');
         try {
             $message = (new \App\Services\CashCount($this->db))->record((int)session('active_clinic_id'),
                 $this->resolveActorUserId(), $this->request->getPost());
@@ -1003,7 +1003,10 @@ class Finance extends BaseController
         if ($reports && $this->hasActorPermission('finance', 'reports')) {
             try {
                 $receiptDay = $this->dbClinicToday((int) $clinicId);
-                $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'), withCount: true);
+                $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts(
+                    (int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'), withCount: true,
+                    drawer: $this->request->getGet('drawer') === 'mine' ? $this->resolveActorUserId() : 0
+                );
                 if (!empty($receipts['day']['rows']) && !session('global_mode')
                     && $this->hasActorPermission('finance', 'edit')) {
                     $receipts['day']['invoice_receipts'] = (new \App\Services\FinanceObligationReadService($this->db))

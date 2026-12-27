@@ -16,20 +16,30 @@ final class CashCount
             'entity_id'=>(int)str_replace('-', '', $day)];
     }
 
-    public function latest(int $clinic, string $day): array
+    public function latest(int $clinic, string $day, int $drawer = 0): array
     {
-        $row = $this->db->table('activity_logs')->select('activity_logs.id,activity_logs.user_id,metadata,u.first_name,u.last_name')
+        $query = $this->db->table('activity_logs')->select('activity_logs.id,activity_logs.user_id,metadata,u.first_name,u.last_name')
             ->join('users u','u.id=activity_logs.user_id','left')
             ->where('activity_logs.clinic_id', $clinic)->where('entity_type','cash_drawer')->where('action','count')
-            ->where('entity_id',(int)str_replace('-', '', $day))->orderBy('activity_logs.id', 'DESC')->get(1)->getRowArray();
-        if (!$row) return [];
-        return $row + json_decode($row['metadata'], true, flags: JSON_THROW_ON_ERROR);
+            ->where('entity_id',(int)str_replace('-', '', $day));
+        if ($drawer) $query->where('activity_logs.user_id', $drawer);
+        // The shared drawer predates the drawer field. Never coerce malformed metadata to a shared count.
+        $rows = $query->orderBy('activity_logs.id', 'DESC')->get();
+        while ($row = $rows->getUnbufferedRow('array')) {
+            $data = json_decode($row['metadata'], true, flags: JSON_THROW_ON_ERROR);
+            if (!is_array($data) || (array_key_exists('drawer', $data)
+                && ($data['drawer'] !== (int)$row['user_id'] || $data['drawer'] < 1))) {
+                throw new \UnexpectedValueException('Invalid drawer history.');
+            }
+            if (($data['drawer'] ?? 0) === $drawer) return $row + $data;
+        }
+        return [];
     }
 
     public static function revision(string $day, array $receipts, array $last): string
     {
         return hash('sha256', json_encode([$day, $receipts['currency'], $receipts['day']['cash'],
-            $last['id'] ?? null], JSON_THROW_ON_ERROR));
+            $last['id'] ?? null, $receipts['day']['drawer'] ?? 0], JSON_THROW_ON_ERROR));
     }
 
     public function record(int $clinic, int $actor, array $input): string
@@ -53,21 +63,23 @@ final class CashCount
             }
             $local = $guard->lockedNow($clinic);
             $day = $local->format('Y-m-d');
+            $drawer = ($input['drawer'] ?? '') === 'mine' ? $actor : 0;
             $terms = ['key'=>$input['key'], 'revision'=>$input['revision'] ?? null,
                 'opening'=>Money::decimal($opening), 'counted'=>Money::decimal($counted)];
+            if ($drawer) $terms['drawer'] = $drawer;
             // The clinic lock serializes identities, including retries after another count or midnight.
             $previous = $this->db->table('activity_logs')->select('user_id,metadata')
                 ->where(['clinic_id'=>$clinic, 'entity_type'=>'cash_drawer', 'action'=>'count'])
                 ->where("JSON_VALUE(metadata, '$.key') =", $terms['key'])->get(1)->getRowArray();
             if ($previous) {
                 $prior = json_decode($previous['metadata'], true, flags: JSON_THROW_ON_ERROR);
-                if ((int)$previous['user_id'] !== $actor || array_replace($prior, $terms) !== $prior) {
+                if ((int)$previous['user_id'] !== $actor || ($prior['drawer'] ?? 0) !== $drawer || array_replace($prior, $terms) !== $prior) {
                     throw new \UnexpectedValueException('Conflicting count.');
                 }
                 return 'alreadySaved';
             }
-            $last = $this->latest($clinic, $day);
-            $receipts = (new FinanceCashReadService($this->db))->cashForCount($clinic, $day);
+            $last = $this->latest($clinic, $day, $drawer);
+            $receipts = (new FinanceCashReadService($this->db))->cashForCount($clinic, $day, $drawer);
             $cash = $receipts['day']['cash'] ?? null;
             if ($cash === null || self::revision($day, $receipts, $last) !== $terms['revision']) {
                 throw new \UnexpectedValueException('Drawer changed.');

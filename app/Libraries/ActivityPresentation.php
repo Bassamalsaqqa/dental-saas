@@ -372,6 +372,8 @@ final class ActivityPresentation
             return;
         }
         if ($type === 'cash_drawer' && $action === 'count') {
+            $details[lang('FinanceDay.count')] = !array_key_exists('drawer', $meta) ? lang('FinanceDay.shared')
+                : (is_int($meta['drawer']) && $meta['drawer'] > 0 ? lang('FinanceDay.individual') : lang('Finance.unknown'));
             foreach (['opening','expected','counted','difference'] as $key) {
                 if (is_numeric($meta[$key] ?? null) && preg_match('/^[A-Z]{3}$/D', $meta['currency'] ?? '')) {
                     $details[lang('FinanceDay.'.$key)] = \App\Services\FinanceWebMoney::amount($meta[$key]).' '.$meta['currency'];

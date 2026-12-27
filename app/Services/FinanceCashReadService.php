@@ -478,16 +478,16 @@ final class FinanceCashReadService
     }
 
     /** Finance home only. Keep the existing gross contract for reports and messaging. */
-    public function dailyOwnerReceipts(int $clinic, string $date, int $page = 0, bool $withCount = false): ?array
+    public function dailyOwnerReceipts(int $clinic, string $date, int $page = 0, bool $withCount = false, int $drawer = 0): ?array
     {
         if ($this->reportClinic !== null && $clinic !== $this->reportClinic) {
             throw new \LogicException('Report clinic changed.');
         }
-        return $this->consistentRead(function () use ($clinic, $date, $page, $withCount) {
-            $receipts = $this->ownerDay($clinic, $date, $page);
+        return $this->consistentRead(function () use ($clinic, $date, $page, $withCount, $drawer) {
+            $receipts = $this->ownerDay($clinic, $date, $page, $drawer);
             if ($withCount && isset($receipts['day'])) {
                 try {
-                    $receipts['last_count'] = (new CashCount($this->db))->latest($clinic, $date);
+                    $receipts['last_count'] = (new CashCount($this->db))->latest($clinic, $date, $drawer);
                 } catch (\Throwable) {
                     log_message('warning', 'Cash count history unavailable.');
                 }
@@ -505,19 +505,19 @@ final class FinanceCashReadService
     }
 
     /** Re-read after the clinic lock, using the writer's transaction. */
-    public function cashForCount(int $clinic, string $date): ?array
+    public function cashForCount(int $clinic, string $date, int $drawer = 0): ?array
     {
         if ($this->db->transDepth !== 1) throw new \LogicException('Cash count requires its own transaction.');
-        return $this->ownerDay($clinic, $date, 0);
+        return $this->ownerDay($clinic, $date, 0, $drawer);
     }
 
-    private function ownerDay(int $clinic, string $date, int $page): ?array
+    private function ownerDay(int $clinic, string $date, int $page, int $drawer = 0): ?array
     {
         $gross = $this->dailyReceipts($clinic, $date);
         if ($gross !== null) {
             $ledger = $this->readLedger($clinic, $date, $date, null, null, $gross['currency']);
             if ($ledger !== null) {
-                $gross['day'] = FinanceDaySummary::project($ledger, $date, $page);
+                $gross['day'] = FinanceDaySummary::project($ledger, $date, $page, $drawer);
             } else {
                 $gross['day_limit'] = true;
             }
@@ -649,9 +649,14 @@ final class FinanceCashReadService
         $rows = [];
         $sources = $this->sources($clinicId, $startDate, $endDate, $account);
         $limit = $dayUnit === null ? null : FinanceDaySummary::SOURCE_LIMIT;
+        if ($limit !== null) {
+            $sources[0]->select('f.created_by');
+            $sources[1]->select('fp.created_by, f.created_by AS direct_operator');
+            $sources[2]->select('ppp.created_by');
+        }
         if ($limit !== null && $this->db->fieldExists('related_payment_id', 'finance_payments')) {
             // Only the linked payment on this exact document can establish a void's original day.
-            $sources[1]->select('original.id AS original_id, original.payment_date AS original_date,
+            $sources[1]->select('original.id AS original_id, original.payment_date AS original_date, original.created_by AS original_operator,
                     original.payment_method AS original_method, original.liquidity_account AS original_account')
                 ->join('finance_payments original', new \CodeIgniter\Database\RawSql(
                     "original.clinic_id = fp.clinic_id AND original.finance_id = fp.finance_id
@@ -705,6 +710,7 @@ final class FinanceCashReadService
                 'provider_payout_id' => null,
                 'id' => (int) $row['id'],
                 'patient_id' => (int) ($row['patient_id'] ?? 0),
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'direct_transaction',
                 'source_label' => 'Direct transaction',
                 'event_type' => $type,
@@ -732,7 +738,10 @@ final class FinanceCashReadService
 
         foreach ($invoicePaymentRows as $row) {
             $event = self::settlementEvent($row);
+            if ($limit !== null) $event['operator'] = (int)($row['created_by'] ?? 0);
             if ($limit !== null && $row['type'] === 'void') {
+                // A void removes the original entry. Only actual refunds use the returning operator.
+                $event['operator'] = (int)($row[$event['event_source'] === 'direct_transaction' ? 'direct_operator' : 'original_operator'] ?? 0);
                 // The gross ledger groups supplier voids with incoming supplier refunds.
                 $event['event_type'] = 'void';
                 $event += array_intersect_key($row, array_flip(['original_id', 'original_date', 'original_method', 'original_account']));
@@ -757,6 +766,7 @@ final class FinanceCashReadService
                 'provider_payout_id' => (int) ($row['provider_payout_id'] ?? 0),
                 'id' => (int) $row['id'],
                 'patient_id' => (int) ($row['patient_id'] ?? 0),
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'provider_payout_payment',
                 'source_label' => $returned ? 'Provider repayment' : 'Provider payout',
                 'event_type' => $returned ? 'providerRepayment' : 'provider_payout_payment',
@@ -810,6 +820,7 @@ final class FinanceCashReadService
             $rows[] = [
                 'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
                 'provider_payout_id' => null,
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'liquidity_transfer',
                 'source_label' => 'Liquidity transfer',
                 'event_type' => 'transfer_out',
@@ -836,6 +847,7 @@ final class FinanceCashReadService
             $rows[] = [
                 'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
                 'provider_payout_id' => null,
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'liquidity_transfer',
                 'source_label' => 'Liquidity transfer',
                 'event_type' => 'transfer_in',

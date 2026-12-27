@@ -809,8 +809,8 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $dates = ['paid_date'=>$day,'transaction_date'=>$day];
         $this->insertFinance($dates + ['transaction_id'=>'CASH']);
         $this->insertFinance($dates + ['transaction_id'=>'BANK','payment_method'=>'card','liquidity_account'=>'bank']);
-        $form = function (): array {
-            $page = $this->withSession()->get('finance');
+        $form = function (bool $mine = false): array {
+            $page = $this->withSession()->get($mine ? 'finance?drawer=mine' : 'finance');
             $page->assertOK();
             $doc = new \DOMDocument();
             @$doc->loadHTML($page->getBody());
@@ -819,7 +819,8 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $values[$field->getAttribute('name')] = $field->getAttribute('value');
             }
             self::assertArrayHasKey('revision', $values);
-            return ['revision'=>$values['revision'], 'key'=>$values['key'], 'opening'=>'25.00',
+            self::assertSame($mine ? 'mine' : null, $values['drawer'] ?? null);
+            return array_intersect_key($values, ['drawer'=>1]) + ['revision'=>$values['revision'], 'key'=>$values['key'], 'opening'=>'25.00',
                 'counted'=>'120.50', 'confirmed'=>'1'];
         };
         $submit = fn ($terms) => $this->webPost('finance/cash-count', $terms)->assertRedirect();
@@ -849,10 +850,52 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('changed', session('drawer_message'));
         self::assertCount(2, $history());
         self::assertSame('0.00', json_decode($history()[0]['metadata'], true)['difference']);
+        $other = $this->insertFinance($dates + ['transaction_id'=>'OTHER', 'created_by'=>$this->actor+100]);
+        $terms = ['key'=>bin2hex(random_bytes(16)), 'operation'=>'void', 'reason'=>'Wrong cash receipt',
+            'rendered_clinic_id'=>(string)$this->clinic];
+        $this->webPost("finance/$other/receipt-link", $terms);
+        $this->webPost("finance/$other/receipt-link", ['confirm'=>'1'] + $terms);
+        self::assertSame(1, $this->db->table('finance_receipt_links')->where([
+            'clinic_id'=>$this->clinic, 'receipt_id'=>$other, 'operation'=>'void',
+        ])->countAllResults());
+        [$invoice, $receipt] = $this->paidInvoice('OTHER-INVOICE');
+        $this->db->table('finance_payments')->where('id', $receipt)->update(['created_by'=>$this->actor+100]);
+        $this->db->table('finance_payments')->insert([
+            'clinic_id'=>$this->clinic, 'finance_id'=>$invoice, 'related_payment_id'=>$receipt,
+            'type'=>'void', 'currency'=>'ILS', 'amount'=>'100.00', 'amount_original'=>'100.00', 'exchange_rate'=>'1.000000',
+            'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$day,
+            'created_by'=>$this->actor, 'created_at'=>$day.' 11:00:00', 'updated_at'=>$day.' 11:00:00',
+        ]);
+        $this->insertFinance($dates + ['transaction_id'=>'SECOND OPERATOR', 'created_by'=>$this->actor+100]);
+        $cashReader = new \App\Services\FinanceCashReadService($this->db);
+        $cash = fn(int $drawer) => $cashReader->dailyOwnerReceipts($this->clinic, $day, drawer: $drawer)['day']['cash'];
+        self::assertSame(30000, array_sum($cash(0)));
+        self::assertSame(-20000, $cash($this->actor+100)['cashCorrections']);
+        self::assertSame(0, $cash($this->actor)['cashCorrections']);
         $pending = $form();
+        $mine = ['counted'=>'225.00'] + $form(true);
+        $submit(['drawer'=>'mine'] + $pending);
+        self::assertSame('changed', session('drawer_message'));
+        $submit($mine);
+        $submit($mine);
+        self::assertSame('alreadySaved', session('drawer_message'));
+        $counts = new \App\Services\CashCount($this->db);
+        self::assertSame('225.00', $counts->latest($this->clinic, $day, $this->actor)['expected']);
+        self::assertSame([], $counts->latest($this->clinic, $day, $this->actor+100));
+        self::assertSame($second['key'], $counts->latest($this->clinic, $day)['key']);
+        self::assertSame($pending['revision'], $form()['revision']);
         $plan->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":false},"reports":false}']);
         $submit($pending);
-        self::assertCount(2, $history());
+        self::assertCount(3, $history());
+        [$personal, $shared] = $history();
+        foreach (['individual'=>$personal, 'shared'=>$shared] as $kind=>$record) {
+            $activity = \App\Libraries\ActivityPresentation::present($record, false, true);
+            self::assertSame(lang('FinanceDay.'.$kind), $activity['details'][lang('FinanceDay.count')]);
+        }
+        $this->db->table('activity_logs')->where('id', $personal['id'])->update(['metadata'=>'{"drawer":"mine"}']);
+        foreach ([0, $this->actor] as $id) {
+            self::assertArrayNotHasKey('last_count', $cashReader->dailyOwnerReceipts($this->clinic, $day, withCount:true, drawer:$id));
+        }
     }
 
     public function testMixedLedgerReadsStayBatchedAndIncludeRefundsOutsideTheDay(): void
