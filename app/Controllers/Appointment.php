@@ -265,6 +265,16 @@ class Appointment extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to schedule an appointment.');
         }
 
+        if ($this->request->getGet('lookup') === 'booking-intake') {
+            $this->response->setHeader('Cache-Control', 'private, no-store');
+            $draft = \App\Libraries\BookingPatient::fromSession($this->request->getHeaderLine('X-Booking-Intake'));
+            if (!$this->request->isAJAX() || !$draft || !$this->hasPermission('patients', 'create')
+                || !$this->hasPermission('patients', 'view') || (int)($draft->fields['created_by'] ?? 0) !== (int)$this->ionAuth->getUserId()) {
+                return $this->response->setStatusCode(404)->setJSON(['error'=>lang('Studio.bookingReviewPatient')]);
+            }
+            return $this->response->setJSON(['fields'=>$draft->intakeFields()]);
+        }
+
         // Retry and setup links identify one submission. Never merge either with URL prefills.
         $retry = FormRetry::take(session(), 'appointment/create', $this->request->getGet('retry'));
         $resume = $retry === null ? $this->request->getGet('resume_booking') : $retry['resume'];
@@ -326,7 +336,10 @@ class Appointment extends BaseController
         if ($pending && (!$this->hasPermission('patients', 'create') || !$this->hasPermission('patients', 'view'))) {
             $pending = null;
         }
-        if ($pending) {
+        $reviewIntake = $pending && ($retry['message'] ?? '') === 'Studio.bookingReviewPatient';
+        if ($reviewIntake) {
+            $retry['message'] = 'Studio.bookingReopenPatient';
+        } elseif ($pending) {
             $selectedPatient = ['id'=>$pending->reference] + $pending->fields;
         }
         if (!empty($fields['patient_id']) && (!$selectedPatient || ($retry && ($selectedPatient['status'] ?? 'active') !== 'active'))) {
@@ -385,7 +398,8 @@ class Appointment extends BaseController
             'patients' => [], // S4-02e-FIX: Do not preload patient list server-side. Autocomplete will handle it.
             'validation' => \Config\Services::validation(),
             'selected_patient' => $selectedPatient,
-            'pending_patient' => $pending !== null,
+            'pending_patient' => $pending !== null && !$reviewIntake,
+            'review_intake' => $reviewIntake ? $pending->reference : null,
             'rebook_source' => $source,
             'next_booking' => $source ? $this->appointmentModel->getNextAppointmentForPatient($clinicId, $patientId) : null,
             'examination_id' => $examinationId,
@@ -510,11 +524,15 @@ class Appointment extends BaseController
             $directWalkIn = $walkIn && !$enqueue;
             if ($this->request->isAJAX()) {
                 $walkInHelp = $directWalkIn ? $this->walkInFailure($result['code'] ?? '') : null;
+                $reviewIntake = ($result['code'] ?? '') === 'PATIENT_REVIEW' && $pending
+                    && \App\Libraries\BookingPatient::fromSession($pending->reference);
+                if ($reviewIntake) $result['message'] = lang('Studio.bookingReopenPatient');
                 $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
                 return $this->response->setStatusCode($statusCode)->setJSON([
                     'success' => false,
                     'message' => $walkInHelp ? lang($walkInHelp['message']) : $result['message'],
                     'code'    => $result['code'] ?? 'ERROR',
+                    'review_intake' => $reviewIntake,
                 ]);
             }
             if (($result['code'] ?? '') === 'REBOOK_CHANGED') {

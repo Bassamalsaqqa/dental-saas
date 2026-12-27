@@ -42,6 +42,19 @@ final class BookingPatient
         return new self($ref, $entry['fields'], $entry['confirmed']);
     }
 
+    /** Only editable intake answers. A shared number must be confirmed again. */
+    public function intakeFields(): array
+    {
+        return array_intersect_key($this->fields, array_flip([
+            'phone', 'first_name', 'last_name', 'date_of_birth', 'gender', 'email', 'city',
+            'insurance_provider', 'insurance_number', 'notes', 'alert_has_allergies', 'alert_allergies_details',
+            'alert_taking_medications', 'alert_medications_details', 'alert_blood_thinners', 'alert_blood_thinners_details',
+            'alert_diabetes', 'alert_diabetes_details', 'alert_high_blood_pressure', 'alert_blood_pressure_details',
+            'alert_heart_condition', 'alert_heart_condition_details', 'alert_pregnant', 'alert_pregnancy_details',
+            'alert_anesthesia_problem', 'alert_anesthesia_problem_details',
+        ])) + ['no_phone'=>($this->fields['phone'] ?? null) === null];
+    }
+
     public function consume(): void
     {
         session()->removeTempdata(self::PREFIX . $this->reference);

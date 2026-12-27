@@ -139,7 +139,7 @@ $bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('
 <?php endif; ?>
 <section class="form-section booking-person"><header><h2><?= esc(lang('Studio.bookingPatient')) ?></h2>
 <?php if ($bookingIntake): ?>
-<button type="button" class="button secondary" data-patient-create-open data-booking-patient <?php if ($v4Can('patients','view')): ?>data-pending-arrival="<?= esc(lang('Studio.useForVisit'),'attr') ?>" data-pending-intake="<?= esc(lang('Studio.useForBooking'),'attr') ?>"<?php endif ?> hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
+<button type="button" class="button secondary" data-patient-create-open data-booking-patient <?php if ($v4Can('patients','view')): ?>data-intake-url="<?= esc(base_url('appointment/create?lookup=booking-intake'), 'attr') ?>" data-review-intake="<?= esc($review_intake ?? '', 'attr') ?>" data-intake-failed="<?= esc(lang('Studio.bookingReviewPatient'), 'attr') ?>" data-pending-arrival="<?= esc(lang('Studio.useForVisit'),'attr') ?>" data-pending-intake="<?= esc(lang('Studio.useForBooking'),'attr') ?>"<?php endif ?> hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
 <noscript><a class="button secondary" href="<?= esc(base_url('patient/create?return_to=appointment/create'), 'attr') ?>"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></a></noscript>
 <?php endif ?>
 </header>

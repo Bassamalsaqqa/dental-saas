@@ -43,6 +43,44 @@
  const bookingButton = patient && document.querySelector('[data-booking-patient]');
  const stagePatient = () => bookingButton && opener === bookingButton && bookingButton.dataset.pendingIntake;
  const picker = bookingButton && bookingButton.form.elements.namedItem('patient_id');
+ async function restoreIntake(reference) {
+    busy = true;
+    dialog.setAttribute('aria-busy','true');
+    lockFields();
+    let draft;
+    try {
+        const response = await fetch(bookingButton.dataset.intakeUrl, {
+            credentials:'same-origin', cache:'no-store', signal:AbortSignal.timeout(12000),
+            headers:{...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest', 'X-Booking-Intake':reference}
+        });
+        if (response.ok) draft = (await response.json()).fields;
+    } catch (_) {
+        // No write occurred. Keep the booking and allow another lookup.
+    } finally {
+        unlockFields();
+        busy = false;
+        dialog.removeAttribute('aria-busy');
+    }
+    if (!dialog.open || bookingButton.dataset.reviewIntake !== reference) return;
+    if (!draft) {
+        feedback.querySelector('p').textContent = bookingButton.dataset.intakeFailed;
+        feedback.hidden = false;
+        feedback.focus();
+        return;
+    }
+    for (const field of fields()) {
+        if (!Object.hasOwn(draft, field.name)) continue;
+        const value = draft[field.name];
+        if (field.type === 'checkbox') field.checked = [true,1,'1'].includes(value);
+        else field.value = value ?? '';
+        if (value && field.closest('#optionalSection')) form.querySelector('#optionalEnabled')?.setAttribute('aria-expanded','true');
+        if (field.type === 'date' || field.name === 'gender') field.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    form.__syncPatientCreateForm?.();
+    const phone = form.elements.namedItem('phone');
+    phone.dispatchEvent(new Event('input', {bubbles:true}));
+    phone.focus();
+ }
  function prefillBookingPhone() {
     const query = picker.studioBookingQuery?.();
     if (!query) return;
@@ -124,17 +162,20 @@
         arrival.checked = true;
         original = snapshot();
     }
-    const nextField = fromBooking && prefillBookingPhone();
+    const review = fromBooking && bookingButton.dataset.reviewIntake;
+    const nextField = fromBooking && !review && prefillBookingPhone();
     dialog.showModal();
     if (nextField) nextField.focus();
     else focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
+    if (review) restoreIntake(review);
  });
  let selectPatient;
  if (bookingButton) {
     bookingButton.hidden = false;
     const confirmation = bookingButton.form.querySelector('[data-booking-confirmation]');
     const clearConfirmation = () => {
+        delete bookingButton.dataset.reviewIntake;
         confirmation.hidden = true;
         bookingButton.removeAttribute('aria-describedby');
     };
@@ -207,7 +248,7 @@
   const name=document.querySelector('meta[name=csrf-name]')?.content,token=document.querySelector('meta[name=csrf-token]')?.content;if(name&&token)data.set(name,token);
   busy=true;clearFeedback();if(!patient)syncReconcileDate(data.get('walk_in') === '1' ? arrival.dataset.today : String(data.get('appointment_date')??'').trim());dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.setAttribute('aria-disabled','true'));dialog.setAttribute('aria-busy','true');lockFields();
   if (patient) form.dispatchEvent(new Event('studio:patient-saving'));
-  let rejectedPatient = null;
+  let rejectedPatient = null, reviewIntake = false;
   const savedName=patient?[data.get('first_name'),data.get('last_name')].filter(Boolean).join(' '):[data.get('appointment_date'),data.get('appointment_time')].filter(Boolean).join(' ');
   try{
    const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},signal:AbortSignal.timeout(20000)});
@@ -220,6 +261,7 @@
     if (!patient && response.status === 422 && payload.code === 'PATIENT_REVIEW'
         && /^new-[a-f0-9]{32}$/.test(data.get('patient_id'))) {
         rejectedPatient = data.get('patient_id');
+        reviewIntake = payload.review_intake === true;
     }
     // Patient store returns db_errors only after confirming rollback.
     let errors = payload.errors;
@@ -337,6 +379,8 @@
                 selection.value = '';
                 expired?.remove();
                 selection.dispatchEvent(new Event('change', {bubbles:true}));
+                const reopen = form.querySelector('[data-booking-patient]');
+                if (reviewIntake && reopen?.dataset.intakeUrl) reopen.dataset.reviewIntake = rejectedPatient;
             }
         }
         if (patient && !form.hidden && dialog.open) form.dispatchEvent(new Event('studio:patient-rejected'));

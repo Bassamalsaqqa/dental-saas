@@ -66,7 +66,8 @@ namespace App\Controllers {
         function prepare($query = [], $post = []) {
             $this->response = new class {
                 function setStatusCode($status) { $this->status = $status; return $this; }
-                public int $status;
+                public int $status = 200;
+                function setHeader($name, $value) { check($name === 'Cache-Control' && str_contains($value, 'no-store'), 'private response'); }
                 function setJSON($payload) { return [$this->status, $payload]; }
             };
             $this->ionAuth = new class { function getUserId() { return session('user_id'); } };
@@ -78,10 +79,12 @@ namespace App\Controllers {
                 function __construct(public $query, public $post) {}
                 function getGet($key = null) { return $key === null ? $this->query : ($this->query[$key] ?? null); }
                 function getPost($key = null) { if ($key === null) return $this->post; return is_array($key) ? array_intersect_key($this->post, array_flip($key)) : ($this->post[$key] ?? null); }
+                function getHeaderLine($key) { return $GLOBALS['intakeHeader'] ?? ''; }
                 function isAJAX() { return !empty($GLOBALS['ajax']); }
             };
             return $this;
         }
+        protected function hasPermission($module, $action) { return has_permission($module, $action); }
         function normalizeDateOnly($value) { return $value; }
         function normalizePostedDateOnly($field) { return $this->request->getPost($field); }
         function sanitizeInternalReturnTo($value) { return preg_match('~^(appointment|patient/)~', (string) $value) ? $value : null; }
@@ -470,6 +473,32 @@ namespace {
         missingRetry(fn() => $appointments->prepare($expire)->create(), 'expired retry');
 
         $ajax = true;
+        $intakeHeader = App\Libraries\BookingPatient::stage(['first_name'=>'Synthetic', 'last_name'=>'Family',
+            'phone'=>'0500000000', 'created_by'=>9, 'notes'=>'<draft>', 'alert_diabetes'=>1], true);
+        $lookup = ['lookup'=>'booking-intake'];
+        $rejectBooking = 'PATIENT_REVIEW';
+        $staged = ['patient_id'=>$intakeHeader, 'appointment_time'=>'10:45', 'clinical_procedure_id'=>'', 'examination_id'=>''] + $modal;
+        [$status, $review] = $appointments->prepare([], $staged)->store();
+        check($status === 422 && $review['review_intake'] && $review['message'] === lang('Studio.bookingReopenPatient'), 'inline review');
+        $ajax = false;
+        $stale = retryQuery($appointments->prepare([], $staged)->store());
+        $reviewHtml = $appointments->prepare($stale)->create();
+        check(str_contains($reviewHtml, 'data-review-intake="'.$intakeHeader.'"') && str_contains($reviewHtml, lang('Studio.bookingReopenPatient'))
+            && str_contains($reviewHtml, '"selectedTime":"10:45"') && !str_contains($reviewHtml, 'value="'.$intakeHeader.'"')
+            && !str_contains($reviewHtml, '0500000000'), 'review has no selection, keeps slot, fetches answers only on reopen');
+        $ajax = true;
+        [$status, $response] = $appointments->prepare($lookup)->create();
+        check($status === 200 && $response['fields']['notes'] === '<draft>' && $response['fields']['alert_diabetes'] === 1
+            && !isset($response['fields']['created_by']) && !isset($response['fields']['confirm_shared_phone']), 'editable answers only');
+        foreach (['patients.view', 'patients.create'] as $denied) {
+            check($appointments->prepare($lookup)->create()[0] === 404, 'recheck intake permissions');
+        }
+        $denied = '';
+        $session->data['active_clinic_id'] = 5;
+        check($appointments->prepare($lookup)->create()[0] === 404, 'no intake across clinics');
+        $session->data['active_clinic_id'] = 4;
+        $session->now += 901;
+        check($appointments->prepare($lookup)->create()[0] === 404, 'no intake after expiry');
         $before = $session->temp;
         $valid = ['appointment_time'=>'10:45'] + $modal;
         [$http, $body] = $appointments->prepare([], ['patient_id'=>'new-'.str_repeat('a',32)] + $valid)->store();

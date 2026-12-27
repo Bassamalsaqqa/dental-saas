@@ -1808,6 +1808,7 @@ return [
     'arrivalPatientPending'=>'Patient details ready. Recording the arrival will also create the file.',
     'arrivalPatientSelected'=>'Patient saved and selected. Review the details and record the arrival.',
     'bookingPatientPending'=>'Patient details ready. Booking the appointment will also create the file.',
+    'bookingReopenPatient'=>'Check the patient before booking. Select an existing file or open New Patient to review the details you entered.',
     'bookingReviewPatient'=>'Search for the patient again. If there is no file, enter their details again.',
     'bookingPatientIntake'=>'Select an existing patient or enter details for a new file.',
     'bookingPatientSelected'=>'Patient saved and selected. Review the details and book the appointment.',

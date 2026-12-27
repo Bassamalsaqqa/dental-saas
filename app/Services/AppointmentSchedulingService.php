@@ -942,6 +942,7 @@ class AppointmentSchedulingService
         if ($this->db->query("SELECT id FROM {$logs} WHERE clinic_id=? AND user_id=? AND entity_type='appointment'
             AND action='create' AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(metadata), metadata, NULL), '$.intake_reference'))=?
             LIMIT 1", [$clinic, $actor, hash('sha256', $pending->reference)])->getRowArray()) {
+            $pending->consume(); // Already committed. Never offer this intake as a new patient.
             return null;
         }
         $this->planGuard->assertQuota($clinic, 'patients_active_max', 1);
