@@ -346,7 +346,7 @@
                     && fields.length === selectors.length && fields.every((node, i) => node.form === expense
                         && node.tabIndex >= 0 && !node.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
                         && (panel.open ? usable(node) : Number(node.value) === 0)
-                        && node.labels.length === 1 && node.labels[0].textContent.trim() === (i === 0
+                        && node.labels?.length === 1 && node.labels[0].textContent.trim() === (i === 0
                             ? arLabel('Discount Amount','قيمة الخصم') : arLabel('Tax Percentage','نسبة الضريبة'))
                         && node.matches(selectors[i] + '[min="0"][step="0.01"]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
                         && (i === 0 || node.max === '100'));
