@@ -850,27 +850,71 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('changed', session('drawer_message'));
         self::assertCount(2, $history());
         self::assertSame('0.00', json_decode($history()[0]['metadata'], true)['difference']);
-        $other = $this->insertFinance($dates + ['transaction_id'=>'OTHER', 'created_by'=>$this->actor+100]);
+        $collector = $this->providers[0];
+        $other = $this->insertFinance($dates + ['transaction_id'=>'OTHER', 'created_by'=>$collector]);
+        $cashReader = new \App\Services\FinanceCashReadService($this->db);
+        $cash = fn(int $drawer) => $cashReader->dailyOwnerReceipts($this->clinic, $day, drawer: $drawer)['day']['cash'];
+        $before = $cash(0);
         $terms = ['key'=>bin2hex(random_bytes(16)), 'operation'=>'void', 'reason'=>'Wrong cash receipt',
             'rendered_clinic_id'=>(string)$this->clinic];
-        $this->webPost("finance/$other/receipt-link", $terms);
-        $this->webPost("finance/$other/receipt-link", ['confirm'=>'1'] + $terms);
-        self::assertSame(1, $this->db->table('finance_receipt_links')->where([
-            'clinic_id'=>$this->clinic, 'receipt_id'=>$other, 'operation'=>'void',
-        ])->countAllResults());
+        $path = "finance/$other/receipt-link";
+        $scope = "receipt_review_{$this->clinic}_{$this->actor}_{$other}_" . StudioContext::marker() . '_';
+        $links = fn() => $this->db->table('finance_receipt_links')
+            ->where(['clinic_id'=>$this->clinic, 'receipt_id'=>$other])->get()->getResultArray();
+        foreach (['restricted'=>$terms, 'staleReview'=>['confirm'=>'1'] + $terms] as $message=>$input) {
+            $response = $this->webPost($path, $input);
+            $response->assertRedirect();
+            parse_str((string)parse_url($response->response()->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+            self::assertArrayHasKey('draft', $query);
+            self::assertSame($message, session()->getTempdata($scope.'draft_'.$query['draft'])['message'] ?? null);
+            self::assertSame([], $links());
+            self::assertSame($before, $cash(0));
+        }
+
+        $manager = $this->db->table('roles')->where(['slug'=>'practice_manager','is_system'=>1])->get()->getRow('id');
+        self::assertNotEmpty($manager);
+        $member = ['clinic_id'=>$this->clinic, 'user_id'=>$this->actor];
+        $grants = [];
+        try {
+            foreach (['view', 'edit'] as $action) {
+                $permission = $this->db->table('permissions')->where(['module'=>'finance', 'action'=>$action])->get()->getRow('id');
+                self::assertNotEmpty($permission);
+                $grant = ['role_id'=>$manager, 'permission_id'=>$permission];
+                if (!$this->db->table('role_permissions')->where($grant)->countAllResults()) {
+                    $this->db->table('role_permissions')->insert($grant + ['granted'=>1]);
+                    $grants[] = $this->db->insertID();
+                }
+            }
+            $this->db->table('clinic_users')->where($member)->update(['role_id'=>$manager]);
+            $this->login();
+            $terms['key'] = bin2hex(random_bytes(16));
+            $preview = $this->webPost($path, $terms);
+            $preview->assertRedirect();
+            self::assertStringContainsString('review_link='.$terms['key'], $preview->response()->getHeaderLine('Location'));
+            self::assertSame([], $links());
+            $this->webPost($path, ['confirm'=>'1'] + $terms)->assertRedirect();
+            self::assertSame('saved', session($scope.'message'));
+            $posted = $links();
+            self::assertCount(1, $posted);
+            self::assertSame('void', $posted[0]['operation']);
+            self::assertSame($this->actor, (int)$posted[0]['actor_id']);
+        } finally {
+            $this->db->table('clinic_users')->where($member)->update(['role_id'=>$this->role]);
+            if ($grants) $this->db->table('role_permissions')->whereIn('id', $grants)->delete();
+            $this->login();
+        }
+        // The linked reversal below exercises drawer attribution only.
         [$invoice, $receipt] = $this->paidInvoice('OTHER-INVOICE');
-        $this->db->table('finance_payments')->where('id', $receipt)->update(['created_by'=>$this->actor+100]);
+        $this->db->table('finance_payments')->where('id', $receipt)->update(['created_by'=>$collector]);
         $this->db->table('finance_payments')->insert([
             'clinic_id'=>$this->clinic, 'finance_id'=>$invoice, 'related_payment_id'=>$receipt,
             'type'=>'void', 'currency'=>'ILS', 'amount'=>'100.00', 'amount_original'=>'100.00', 'exchange_rate'=>'1.000000',
             'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$day,
             'created_by'=>$this->actor, 'created_at'=>$day.' 11:00:00', 'updated_at'=>$day.' 11:00:00',
         ]);
-        $this->insertFinance($dates + ['transaction_id'=>'SECOND OPERATOR', 'created_by'=>$this->actor+100]);
-        $cashReader = new \App\Services\FinanceCashReadService($this->db);
-        $cash = fn(int $drawer) => $cashReader->dailyOwnerReceipts($this->clinic, $day, drawer: $drawer)['day']['cash'];
+        $this->insertFinance($dates + ['transaction_id'=>'SECOND OPERATOR', 'created_by'=>$collector]);
         self::assertSame(30000, array_sum($cash(0)));
-        self::assertSame(-20000, $cash($this->actor+100)['cashCorrections']);
+        self::assertSame(-20000, $cash($collector)['cashCorrections']);
         self::assertSame(0, $cash($this->actor)['cashCorrections']);
         $pending = $form();
         $mine = ['counted'=>'225.00'] + $form(true);
@@ -881,7 +925,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('alreadySaved', session('drawer_message'));
         $counts = new \App\Services\CashCount($this->db);
         self::assertSame('225.00', $counts->latest($this->clinic, $day, $this->actor)['expected']);
-        self::assertSame([], $counts->latest($this->clinic, $day, $this->actor+100));
+        self::assertSame([], $counts->latest($this->clinic, $day, $collector));
         self::assertSame($second['key'], $counts->latest($this->clinic, $day)['key']);
         self::assertSame($pending['revision'], $form()['revision']);
         $plan->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":false},"reports":false}']);
