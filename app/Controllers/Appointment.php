@@ -1072,7 +1072,7 @@ class Appointment extends BaseController
         }
 
         if ($returnTo) {
-            $returnTo = $this->appointmentDateReturnTo($returnTo, (string) ($result['appointment']['appointment_date'] ?? ''));
+            $returnTo = $this->appointmentDateReturnTo($returnTo, (string) ($result['appointment']['appointment_date'] ?? ''), (int) $id);
             return $this->redirectAfterWorkflow($returnTo, returnToOverride: $returnTo, readPostedReturnTo: false)
                 ->with('success', lang('DoctorSchedulingOutcome.updated'));
         }
@@ -1081,19 +1081,21 @@ class Appointment extends BaseController
             ->with('success', lang('DoctorSchedulingOutcome.updated'));
     }
 
-    private function appointmentDateReturnTo(string $returnTo, string $date): string
+    private function appointmentDateReturnTo(string $returnTo, string $date, int $editedId = 0): string
     {
         if ($date === '' || !preg_match('#^(appointments?(?:/calendar)?)(?:\?(.*))?$#', $returnTo, $matches)) {
             return $returnTo;
         }
 
         parse_str($matches[2] ?? '', $params);
-        if (($params['view'] ?? '') === 'all') {
-            return $returnTo;
+        if (($params['view'] ?? '') !== 'all') {
+            $params['date'] = $date;
+            $returnTo = $matches[1] . '?' . http_build_query($params);
         }
-
-        $params['date'] = $date;
-        return $matches[1] . '?' . http_build_query($params);
+        if ($editedId > 0 && in_array($matches[1], ['appointment', 'appointments'], true)) {
+            $returnTo .= '#visit-' . $editedId;
+        }
+        return $returnTo;
     }
 
     public function delete($id)

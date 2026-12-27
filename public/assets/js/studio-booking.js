@@ -274,6 +274,12 @@ async function load(event) {
      suggestion.value = next.value;
      suggestion.textContent = config.labels.suggest + ' · \u2066' + (next.label || next.display || next.value) + '\u2069';
      suggestion.hidden = false;
+     // Keep the rejection in the announcement and leave the choice to the operator.
+     const notice = config.editing && version === 1 && document.getElementById('edit-time-error');
+     if (notice && document.activeElement === notice) {
+        suggestion.setAttribute('aria-describedby', notice.id);
+        suggestion.focus();
+     }
     }
    }
   }

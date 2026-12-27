@@ -76,5 +76,29 @@ class Option {
     assert.equal(time.value, '11:45');
     assert.equal(room.value, '');
     assert.equal(provider.value, '3');
+    for (const moved of [false, true]) {
+        const alert = {id:'edit-time-error'};
+        const choice = new Field(), editTime = new Field();
+        choice.setAttribute = (key, value) => { choice[key] = value; };
+        editTime.form = new Field();
+        const edit = {...controls, appointmentTime:editTime, 'edit-time-error':alert, 'booking-slot-suggestion':choice,
+            'booking-config':Object.assign(new Field(), {textContent:JSON.stringify({
+                ...JSON.parse(controls['booking-config'].textContent), editing:true
+            })})};
+        const document = {activeElement:alert, getElementById:id => edit[id], addEventListener() {},
+            querySelector: () => new Field('2')};
+        vm.runInNewContext(source, {
+            document, window:{}, location:{origin:'https://synthetic.invalid'}, URL, Event, Option, AbortController,
+            fetch:async () => ({ok:true, json:async () => [{value:'11:45', display:'11:45'}]})
+        });
+        if (moved) document.activeElement = date;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(choice.hidden, false);
+        assert.equal(Boolean(choice.focused), !moved);
+        if (!moved) assert.equal(choice['aria-describedby'], alert.id);
+        assert.equal(editTime.value, '');
+        choice.dispatchEvent(new Event('click'));
+        assert.equal(editTime.value, '11:45');
+    }
     console.log('Replacement slot selection and conflict recovery passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

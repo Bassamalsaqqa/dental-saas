@@ -246,6 +246,15 @@ namespace {
         }
         function saved() { return $this->schedulingService->saved; }
     };
+    $return = new ReflectionMethod(App\Controllers\Appointment::class, 'appointmentDateReturnTo');
+    $list = 'appointments?view=all&date=2026-12-29&status=booked&page=2&search_ref='.str_repeat('a',32);
+    check($return->invoke($appointments, $list, '2026-12-30', 91) === $list.'#visit-91', 'edit restores filtered visit');
+    check($return->invoke($appointments, $list, '2026-12-30') === $list, 'creation keeps the original list');
+    check($return->invoke($appointments, 'appointments?date=2026-12-29', '2026-12-30', 91)
+        === 'appointments?date=2026-12-30#visit-91', 'day follows the edited visit');
+    foreach (['dashboard', 'patient/42', 'appointment/91', 'appointment/calendar?date=2026-12-30'] as $other) {
+        check($return->invoke($appointments, $other, '2026-12-30', 91) === $other, 'no list focus on other destinations');
+    }
     $users = new class extends App\Controllers\Users {
         function __construct() {
             $this->roleModel = new App\Models\RoleModel();
