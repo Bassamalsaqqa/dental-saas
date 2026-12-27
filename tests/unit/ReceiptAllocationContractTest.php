@@ -974,7 +974,9 @@ SQL;
                 $grantPermission && $table === 'role_permissions rp' => $makeQueryBuilder(['granted' => 1], true),
                 default => $emptyBuilder,
             });
-            $db->method('tableExists')->willReturnCallback(static function () use ($throwSecret, $tableExists): bool {
+            $db->method('tableExists')->willReturnCallback(static function (string $table) use ($throwSecret, $tableExists): bool {
+                // This fixture supplies primary-role grants. The switch describes the receipt ledger only.
+                if ($table === 'clinic_membership_roles') return false;
                 if ($throwSecret) {
                     throw new \RuntimeException('SENTINEL_DB_SECRET');
                 }
