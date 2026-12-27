@@ -31,8 +31,9 @@ final class ExaminationError
             return '0';
         }
         $table = $db->escapeIdentifiers($db->prefixTable('examination_note_addenda'));
+        $reason = $db->getPlatform() === 'SQLite3' ? 'err.reason COLLATE BINARY' : 'BINARY err.reason';
         return "EXISTS (SELECT 1 FROM $table err WHERE err.clinic_id=$clinic AND err.examination_id IN ($exams)"
-            . ' AND BINARY err.reason=' . $db->escape(self::REASON) . ($lock ? ' FOR UPDATE' : '') . ')';
+            . " AND $reason=" . $db->escape(self::REASON) . ($lock ? ' FOR UPDATE' : '') . ')';
     }
 
     public static function chargePredicate(BaseConnection $db, string $line, bool $lock = false): string

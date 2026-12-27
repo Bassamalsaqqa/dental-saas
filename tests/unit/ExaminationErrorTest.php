@@ -27,6 +27,21 @@ final class ExaminationErrorTest extends TestCase
         }
     }
 
+    public function testTerminalReasonUsesExactComparisonOnBothDrivers(): void
+    {
+        foreach (['SQLite3'=>'err.reason COLLATE BINARY', 'MySQLi'=>'BINARY err.reason'] as $driver=>$comparison) {
+            $db = $this->createStub(\CodeIgniter\Database\BaseConnection::class);
+            $db->method('getPlatform')->willReturn($driver);
+            $db->method('tableExists')->willReturn(true);
+            $db->method('prefixTable')->willReturnArgument(0);
+            $db->method('escapeIdentifiers')->willReturnArgument(0);
+            $db->method('escape')->willReturn("'".ExaminationError::REASON."'");
+            self::assertSame("EXISTS (SELECT 1 FROM examination_note_addenda err WHERE err.clinic_id=7"
+                ." AND err.examination_id IN (42) AND $comparison='".ExaminationError::REASON."')",
+                ExaminationError::predicate($db, '7', '42'));
+        }
+    }
+
     public function testHistoricalLinesRemainOpenButCannotBeQuoted(): void
     {
         $row = ['status'=>'completed','finance_id'=>null,'currency'=>'ILS','net_production_amount'=>'45.25'];
