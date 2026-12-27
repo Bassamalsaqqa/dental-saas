@@ -46,6 +46,7 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <?php if (!empty($periodControl)): ?>
     <?= view('finance/partials/period', $periodControl) ?>
 <?php endif ?>
+<?php if ($moneyConfig['statsUrl']): ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
     <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
     <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>">
@@ -66,6 +67,7 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php endforeach ?></dl>
     <p class="money-context-note"><?= esc(lang('Finance.overviewScopeHelp')) ?></p>
 </section>
+<?php endif ?>
 <?php if ($canRecord): ?>
         <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
             <a class="money-task-choice" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', 'finance'), 'attr') ?>"><?= esc(lang('Finance.otherMoneyReceived')) ?></a>

@@ -36,7 +36,7 @@ if ($scenario) {
     function formatDate($date) { return $date; }
     function esc($value, $context = null) { return htmlspecialchars((string) $value, ENT_QUOTES); }
     function view($path, $data = []) { return ''; }
-    $data = ['permissions' => $permissions, 'can_access_finance_reports' => false];
+    $data = ['teamEarnings' => $scenario !== 'cashier', 'permissions' => $permissions, 'can_access_finance_reports' => false];
     if ($scenario !== 'missing-plan') {
         $data['can_export_finance'] = match ($scenario) {
             'invalid-plan' => 'true', 'no-plan' => false, default => true,

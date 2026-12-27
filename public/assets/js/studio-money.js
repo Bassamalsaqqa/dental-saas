@@ -19,7 +19,9 @@ async function request(url,values,method='POST',signal){
     const reason=window.StudioAccessMessage?.(feedback,response.status,data);
     if(reason||[401,403].includes(response.status)||response.redirected){
         const denied=Error(reason||L.denied);
-        denied.denied=true;
+        // Only this optional overview can fail without invalidating the ledger.
+        denied.denied=!(c.mode==='ledger' && url===c.statsUrl && response.status===403
+            && !response.redirected && data?.error==='TEAM_SUMMARY_FORBIDDEN');
         throw denied;
     }
     if(!data)throw Error(L.failed);

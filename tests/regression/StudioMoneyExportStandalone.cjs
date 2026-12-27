@@ -62,12 +62,22 @@ for (const mode of ['ledger', 'payables']) {
     }
     exercise({ mode, permissions: { export: true } }, 'Retired', false, true);
     for (const locale of ['en', 'ar']) {
+        if (mode === 'ledger') {
+            const cashier = execFileSync('php', [path.join(__dirname, '../_support/fixtures/MoneyConfigPresenter.php'),
+                locale, mode, 'cashier'], { encoding:'utf8' });
+            assert.doesNotMatch(cashier, /finance\\?\/stats|money-overview-title|data-money-stat|data-money-export/);
+            assert.equal(JSON.parse(cashier.match(/id="money-workspace-config">(.+?)<\/script>/s)[1]).statsUrl, null);
+        }
         for (const scenario of ['allowed', 'no-role', 'no-view', 'no-plan', 'missing-plan', 'invalid-plan']) {
             const html = execFileSync('php', [path.join(__dirname, '../_support/fixtures/MoneyConfigPresenter.php'),
                 locale, mode, scenario], { encoding: 'utf8' });
             const config = JSON.parse(html.match(/id="money-workspace-config">(.+?)<\/script>/s)[1]);
             const allowed = scenario === 'allowed';
             assert.equal(config.permissions.export, allowed);
+            if (mode === 'ledger') {
+                assert.equal(!!config.statsUrl, scenario !== 'no-view');
+                assert.equal(html.includes('money-overview-title'), !!config.statsUrl);
+            }
             for (const action of ['data-money-print', 'data-money-export']) {
                 assert.equal(html.split(action).length - 1, Number(allowed));
             }

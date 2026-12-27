@@ -62,14 +62,14 @@ function runLocale(locale) {
             amount: 'المبلغ', originalAmount: 'المبلغ الأصلي', linkedRefund: 'المبلغ المسترد',
             linkedVoid: 'المبلغ الملغى', netReceived: 'الصافي المقبوض', reference: 'المرجع', date: 'التاريخ',
             patient: 'المريض', empty: 'فارغ', loading: 'جارٍ التحميل', failed: 'فشل', denied: 'مرفوض',
-            previousResults: '', statsFailed: '', payment: 'دفع',
+            previousResults: '', statsFailed: 'summary unavailable', payment: 'دفع',
         }
         : {
             showing: 'Showing', of: 'of', open: 'Open', review: 'Review', edit: 'Edit', delete: 'Delete',
             amount: 'Amount', originalAmount: 'Original Amount', linkedRefund: 'Amount refunded',
             linkedVoid: 'Amount voided', netReceived: 'Net received', reference: 'Reference', date: 'Date',
             patient: 'Patient', empty: 'Empty', loading: 'Loading', failed: 'Failed', denied: 'Denied',
-            previousResults: '', statsFailed: '', payment: 'Pay',
+            previousResults: '', statsFailed: 'summary unavailable', payment: 'Pay',
         };
     const statuses = ar
         ? { paid: 'مدفوع', void: 'ملغى', partially_refunded: 'رُدّ جزء من المبلغ', refunded: 'رُدّ المبلغ بالكامل', unknown: 'غير متوفر' }
@@ -107,7 +107,7 @@ function runLocale(locale) {
 
     const configNode = {
         textContent: JSON.stringify({
-            mode: 'ledger', dataUrl: '/finance/getFinancesData', base: '/finance', statsUrl: null,
+            mode: 'ledger', dataUrl: '/finance/getFinancesData', base: '/finance', statsUrl: '/finance/stats',
             currencyUnknown: 'UNK', permissions: { view: true, edit: false, delete: false, export: false },
             types: { payment: 'Payment' }, statuses, labels, access: {},
         }),
@@ -163,7 +163,9 @@ function runLocale(locale) {
         setTimeout: () => 0,
         clearTimeout: () => {},
         encodeURIComponent,
-        fetch: async () => ({
+        fetch: async url => url === '/finance/stats' ? {
+            status: 403, redirected: false, json: async () => ({error:'TEAM_SUMMARY_FORBIDDEN'}),
+        } : ({
             ok: true, status: 200, redirected: false,
             async json() { return { draw: 1, recordsTotal: sampleRows.length, recordsFiltered: sampleRows.length, data: sampleRows }; },
         }),
@@ -192,6 +194,7 @@ function runLocale(locale) {
     return new Promise((resolve, reject) => {
         setImmediate(() => {
             try {
+                assert.equal(queryMap['.money-stats-feedback'].textContent, labels.statsFailed);
                 assert.equal(tbody.children.length, 4, `${locale}: expected 4 ledger rows`);
                 const partialRowText = textOf(tbody.children[0]);
                 const voidRowText = textOf(tbody.children[1]);

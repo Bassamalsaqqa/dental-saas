@@ -32,7 +32,7 @@ if ($moneyMode === 'payables') {
         return $bill;
     }, $moneyView ? ($rows ?? []) : []);
 }
-$moneyConfig=['mode'=>$moneyMode,'dataUrl'=>base_url($moneyMode==='ledger'?'finance/getFinancesData':($moneyMode==='partners'?'providers/data':'finance/payouts/data')),'base'=>base_url('finance'),'statsUrl'=>in_array($moneyMode,['payouts','payables'],true)?null:base_url($moneyMode==='ledger'?'finance/stats':'providers/stats'),'supplierUrl'=>base_url('inventory/suppliers/quick-create'),
+$moneyConfig=['mode'=>$moneyMode,'dataUrl'=>base_url($moneyMode==='ledger'?'finance/getFinancesData':($moneyMode==='partners'?'providers/data':'finance/payouts/data')),'base'=>base_url('finance'),'statsUrl'=>$moneyMode === 'partners' ? base_url('providers/stats') : null,'supplierUrl'=>base_url('inventory/suppliers/quick-create'),
     'ledgerReturn' => $ledger_return ?? null,
     'localRows' => $moneyBills,
     'currencyUnknown' => lang('Finance.providerCurrencyUnknown'),
@@ -84,6 +84,8 @@ $moneyConfig['statuses']['unknown']=lang('Finance.historicalBalanceUnavailable')
 $moneyConfig['expenseCategories']=[];foreach(array_unique(array_filter(array_column($moneyBills??[],'expense_category'))) as $category){$key='Finance.expenseCategory.'.$category;$label=lang($key);if($label!==$key)$moneyConfig['expenseCategories'][$category]=$label;}
 if ($moneyMode === 'ledger') {
     $moneyConfig['labels']['financeUnconfirmed'] = lang('Studio.financeUnconfirmed');
+}
+if ($moneyMode === 'ledger' && $moneyView && !empty($teamEarnings)) {
     $moneyConfig['statsUrl'] = base_url('finance/stats?' . http_build_query([
         'start_date' => $overview_start ?? date('Y-m-01'),
         'end_date' => $overview_end ?? date('Y-m-d'),

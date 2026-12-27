@@ -3536,7 +3536,7 @@ class Finance extends BaseController
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId || !$this->teamEarningsAllowed()) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+            return $this->response->setStatusCode(403)->setJSON(['error' => $clinicId ? 'TEAM_SUMMARY_FORBIDDEN' : 'TENANT_CONTEXT_REQUIRED']);
         }
 
         [$startDate, $endDate] = $this->financeOverviewPeriod();

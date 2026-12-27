@@ -3850,6 +3850,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->login();
         $this->postFinance('/finance/export', ['include_all_events'=>'1'])->assertStatus(403);
         $this->postFinance('/finance/expenses/store', ['expense_category'=>'salaries'])->assertStatus(403);
+        $landing = $this->withSession(session()->get())->get('/finance');
+        $landing->assertOK();
+        self::assertStringContainsString('task=receive', $landing->getBody());
+        foreach (['money-overview-title', 'finance/stats', 'finance/payables', 'category=salaries'] as $restricted) {
+            self::assertStringNotContainsString($restricted, stripslashes($landing->getBody()));
+        }
         $directory = $this->postFinance('/finance/getFinancesData', ['search'=>['value'=>'Protected Payroll']]);
         $directory->assertOK();
         $page = json_decode($directory->getJSON(), true, 512, JSON_THROW_ON_ERROR);
