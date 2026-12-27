@@ -1,15 +1,15 @@
 # Project state
 
-Verified December 26, 2026. Owns the installed baseline. Product decisions: [PRODUCT.md](../PRODUCT.md). Open work: [WORK_PROGRAM](WORK_PROGRAM.md). Procedures: [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md). Full release chronology: `git show cb6d572d:docs/PROJECT_STATE.md`.
+Verified December 27, 2026. Owns the installed baseline. Product decisions: [PRODUCT.md](../PRODUCT.md). Open work: [WORK_PROGRAM](WORK_PROGRAM.md). Procedures: [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md). Full release chronology: `git show cb6d572d:docs/PROJECT_STATE.md`.
 
 ## GitHub and production
 
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) at [`beb41075d893b8d0b29fb3d13ac6a26561146f60`](https://github.com/Bassamalsaqqa/dental-saas/commit/beb41075d893b8d0b29fb3d13ac6a26561146f60), tree `2521a9e32df1820a5fdbf78e193b6d24221dc7d9` (identical to reviewed head `114773fd`). |
+| Installed source | [PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) at [`a9f9928195f7b52beb107585af3fa1a26acaf520`](https://github.com/Bassamalsaqqa/dental-saas/commit/a9f9928195f7b52beb107585af3fa1a26acaf520), tree `4d342b783f75aadecaf11aeff79397f979e1d5e8` (identical to reviewed head `54f6099f`). |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git tracks historical `origin/main` with only the expected root `.htaccess` overlay modified; never pull, reset, rename or reconfigure it. |
-| Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; 11 other pending migrations deferred). |
+| Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; all unapplied migrations deferred). |
 | Feature flags | ON: `linkedScheduleAmendments`, `employeeSalaryPayees`, `financecheckout.receiptLinksEnabled`. OFF: `manualAppointmentContacts`, `financecheckout.enabled`, `invoicecorrections.enabled`, theme persistence, outbound WhatsApp. All clinics use clinic hours, qualified doctors and named rooms. |
 
 Compare future releases against the **installed commit**. Preserve archive/production tags and [PR 30](https://github.com/Bassamalsaqqa/dental-saas/pull/30) dual history (`a931d48c` matches `0935a8ce`).
@@ -25,6 +25,12 @@ Compare future releases against the **installed commit**. Preserve archive/produ
 - [Messaging](WHATSAPP_CURRENT_STATE.md): settings separate from delivery; live staff WhatsApp stays disabled.
 
 ## Recovery and evidence
+
+### December 27 release a9f99281
+
+- Source-only update from `beb41075`. Maintenance ran 21:24:51–21:30:31 UTC (340 seconds). The encrypted checkpoint passed isolated restoration. All 75 tables, schema, migration history, durable files and protected configuration matched across deployment. Feature settings stayed unchanged.
+- Record checks ran on the isolated copy. Live authenticated checks were limited to the approved demo profile in English and Arabic (RTL). The original locale was restored and maintenance access revoked. After a site-specific CDN purge, 50 assets matched at bare and versioned URLs. Retired scripts were inaccessible. HTTPS and unauthenticated API denial passed after reopening.
+- [Recovery constraints](OPERATIONS_RUNBOOK.md#pr-38-source-recovery) apply from reopening. Documentation updates on main do not change the installed version.
 
 ### December 26 release beb41075
 
