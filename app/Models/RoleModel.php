@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\PersonNameSearch;
 use App\Libraries\RecordChanged;
 use App\Libraries\RecordRevision;
 use App\Libraries\RoleLabels;
@@ -721,10 +722,14 @@ class RoleModel extends Model
     /** Add only canonical system roles inside an existing search group. */
     public static function includeLocalizedNames(\CodeIgniter\Database\BaseBuilder $query, string $term, string $prefix = ''): void
     {
-        foreach (RoleLabels::matchingDefaults($term) as $slug=>$name) {
+        $matches = RoleLabels::matchingDefaults($term);
+        if (!$matches) return;
+        $column = PersonNameSearch::normalizedColumn($query, $prefix.'name');
+        $exact = $query->db()->DBDriver === 'SQLite3' ? "LOWER($column)" : "BINARY LOWER($column)";
+        foreach ($matches as $slug=>$name) {
             $query->orGroupStart()->where($prefix.'clinic_id', null)->where($prefix.'is_system', 1)
                 ->where($prefix.'slug', $slug)
-                ->where("BINARY LOWER(TRIM(REGEXP_REPLACE({$prefix}name, '[[:space:]]+', ' '))) =", strtolower($name))
+                ->where($exact.' = '.$query->db()->escape(strtolower($name)), null, false)
                 ->groupEnd();
         }
     }
@@ -742,7 +747,7 @@ class RoleModel extends Model
             $query->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinic)->groupEnd()
                 ->where('slug !=', 'super_admin');
         }
-        $search = \App\Libraries\PersonNameSearch::normalize($filters['search'] ?? '');
+        $search = PersonNameSearch::normalize($filters['search'] ?? '');
         if ($search !== '') {
             // The builder binds the value and supplies ESCAPE. Treat the typed query as literal text.
             $term = $search;

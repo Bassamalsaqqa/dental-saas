@@ -59,6 +59,7 @@ if($scenario==='invalid-update') {
 }
 $userEditing=in_array($scenario,['edit','edit-page'],true);
 $editedUser=(object)['id'=>25,'first_name'=>'Target <name>','last_name'=>'Member','email'=>'target@synthetic.invalid','phone'=>'1234567890','department'=>'dental','current_role_id'=>2];
+require APPPATH.'Libraries/PersonNameSearch.php';
 require APPPATH.'Libraries/RoleLabels.php';
 $rows = [
     ['id'=>2, 'clinic_id'=>null, 'slug'=>'desk', 'name'=>'Desk <A>'],

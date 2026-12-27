@@ -28,7 +28,9 @@ final class RoleLabels
         if ($term === '') return [];
         $matches = [];
         foreach (\App\Config\Permissions::getDefaultRoles() as $slug=>$role) {
-            if (mb_stripos(lang('UserRole.builtIn_'.$slug), $term) !== false) $matches[$slug] = $role['name'];
+            if (mb_stripos(lang('UserRole.builtIn_'.$slug), $term) !== false || mb_stripos($role['name'], $term) !== false) {
+                $matches[$slug] = $role['name'];
+            }
         }
         return $matches;
     }

@@ -54,21 +54,23 @@ final class PersonNameSearch
         $first = self::assertColumn($firstColumn);
         $last = self::assertColumn($lastColumn);
 
-        if (self::connection($target)->DBDriver === 'SQLite3') {
-            $base = "COALESCE({$first}, '') || ' ' || COALESCE({$last}, '')";
-            if (!$collapseInternalWhitespace) {
-                return new RawSql("TRIM({$base})");
-            }
+        $sqlite = self::connection($target)->DBDriver === 'SQLite3';
+        $base = $sqlite ? "COALESCE({$first}, '') || ' ' || COALESCE({$last}, '')" : "CONCAT_WS(' ', {$first}, {$last})";
+        return $collapseInternalWhitespace ? self::collapse($base, $sqlite) : new RawSql("TRIM({$base})");
+    }
 
+    public static function normalizedColumn(BaseBuilder $query, string $column): RawSql
+    {
+        return self::collapse(self::assertColumn($column), self::connection($query)->DBDriver === 'SQLite3');
+    }
+
+    private static function collapse(string $base, bool $sqlite): RawSql
+    {
+        if ($sqlite) {
             $sql = "TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE({$base},"
                 . " char(160), ' '), char(9), ' '), char(10), ' '), char(13), ' '),"
                 . " '  ', ' '), '  ', ' '), '  ', ' '))";
             return new RawSql($sql);
-        }
-
-        $base = "CONCAT_WS(' ', {$first}, {$last})";
-        if (!$collapseInternalWhitespace) {
-            return new RawSql("TRIM({$base})");
         }
 
         // Portable across MySQL 5.7/8.0+ and MariaDB 10.0-12.3+ without regex engine overhead.

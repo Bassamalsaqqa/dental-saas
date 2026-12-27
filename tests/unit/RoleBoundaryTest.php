@@ -139,6 +139,27 @@ final class RoleBoundaryTest extends CIUnitTestCase
         self::assertSame([], $this->roles->directory(10, true)['rows']);
     }
 
+    public function testLocalizedDirectoryMatchesOnlyCanonicalNamesWithPadding(): void
+    {
+        $this->sqlite->query('CREATE TABLE permissions (id INTEGER PRIMARY KEY)');
+        $this->sqlite->query('CREATE TABLE role_permissions (role_id INTEGER, permission_id INTEGER, granted INTEGER)');
+        foreach ([6=>" READ  \t Only ", 7=>'Custom'] as $id=>$name) {
+            $this->sqlite->table('roles')->insert(['id'=>$id, 'name'=>$name, 'slug'=>'read_only',
+                'clinic_id'=>null, 'is_system'=>1, 'is_active'=>1]);
+        }
+        $language = service('language');
+        $locale = $language->getLocale();
+        try {
+            $language->setLocale('ar');
+            foreach (['  للقراءة   فقط ', ' read   only '] as $search) {
+                $rows = $this->roles->directory(10, false, compact('search'))['rows'];
+                self::assertSame([6], array_column($rows, 'id'));
+            }
+        } finally {
+            $language->setLocale($locale);
+        }
+    }
+
     public function testDirectoryBoundsRowsBeforeCountingAndRestoresAnArabicSearch(): void
     {
         $this->sqlite->query('CREATE TABLE permissions (id INTEGER PRIMARY KEY)');
