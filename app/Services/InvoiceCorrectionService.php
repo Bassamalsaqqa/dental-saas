@@ -362,14 +362,32 @@ class InvoiceCorrectionService
         if ($from === $to || $this->transferAmount($state['position'], $actor, $state) !== $payload['amount_original']) {
             throw new \DomainException('Review the current invoice and its source.');
         }
+        $patients = $this->transferPair($clinic, $from, $to, true);
+        if (!$patients) throw new \DomainException('Patient unavailable.');
+        $label = static fn(array $patient) => trim($patient['first_name'].' '.$patient['last_name']).' · '.$patient['patient_id'];
+        return ['from'=>$label($patients[$from]), 'to'=>$label($patients[$to])];
+    }
+
+    /** Restore a choice only. Preview and issue still recheck the pair under lock. */
+    public function transferForm(array $position, int $actor, ?int $to): array
+    {
+        $amount = $this->transferAmount($position, $actor);
+        if ($amount === null || !$to) return ['amount'=>$amount];
+        $row = $position['original'];
+        $patients = $this->transferPair((int)$row['clinic_id'], (int)$row['patient_id'], $to, false);
+        return ['amount'=>$amount, 'destination'=>$patients[$to] ?? null];
+    }
+
+    private function transferPair(int $clinic, int $from, int $to, bool $lock): array
+    {
+        if ($from === $to || min($clinic, $from, $to) < 1) return [];
         $patients = [];
-        foreach ($this->rows('patients', ['clinic_id'=>$clinic, 'id'=>[$from,$to]], true) as $patient) {
-            if ($patient['status'] === 'active' && empty($patient['deleted_at'])) {
-                $patients[$patient['id']] = trim($patient['first_name'].' '.$patient['last_name']).' · '.$patient['patient_id'];
+        foreach ($this->rows('patients', ['clinic_id'=>$clinic, 'id'=>[$from,$to]], $lock) as $patient) {
+            if ((int)$patient['clinic_id'] === $clinic && $patient['status'] === 'active' && empty($patient['deleted_at'])) {
+                $patients[$patient['id']] = array_intersect_key($patient, array_flip(['id','first_name','last_name','patient_id']));
             }
         }
-        if (count($patients) !== 2) throw new \DomainException('Patient unavailable.');
-        return ['from'=>$patients[$from], 'to'=>$patients[$to]];
+        return isset($patients[$from], $patients[$to]) ? $patients : [];
     }
 
     private function reissue(int $clinic, int $actor, array $payload, array $preview, string $issueDay): int

@@ -15,13 +15,25 @@ function helper($name) {}
 function asset_version($path) { return 'fixture'; }
 function base_url($path) { return '/' . $path; }
 function site_url($path) { return '/' . $path; }
-function view($name) { if ($name === 'finance/partials/destination_patient') return '<select name="destination_patient" required></select>'; if ($name !== 'components/studio_context') throw new RuntimeException($name); return '<input type="hidden" name="rendered_context" value="fixture">'; }
+function view($name, $data = []) {
+    if ($name === 'finance/partials/destination_patient') {
+        extract($data);
+        ob_start();
+        require APPPATH.'Views/finance/partials/destination_patient.php';
+        return ob_get_clean();
+    }
+    if ($name !== 'components/studio_context') throw new RuntimeException($name);
+    return '<input type="hidden" name="rendered_context" value="fixture">';
+}
 function csrf_field() { return '<input type="hidden" name="csrf" value="fixture">'; }
 function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function lang($key)
 {
     [$group, $name] = explode('.', $key, 2);
-    if (in_array($key, ['Finance.affectedCharge','Finance.clinicalDebtReview'],true)) return $GLOBALS['financeLabels'][$name];
+    if (in_array($group, ['Finance','Studio','UI'], true)) {
+        check(isset($GLOBALS['pickerLabels'][$group][$name]), "Missing $key");
+        return $GLOBALS['pickerLabels'][$group][$name];
+    }
     check($group === 'InvoiceCorrections' && isset($GLOBALS['labels'][$name]), "Missing $key");
     return $GLOBALS['labels'][$name];
 }
@@ -44,7 +56,7 @@ final class CorrectionDocumentView
     public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
     public function section($name) {}
     public function endSection() {}
-    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true, ?string $transferAmount = null, ?array $transferDraft = null): string
+    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true, ?string $transferAmount = null, ?array $transferDraft = null, ?array $transferDestination = null): string
     {
         $invoice = ['id'=>23, 'patient_id'=>1, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
         $bookedUnit = 'ILS';
@@ -92,7 +104,8 @@ $rows = [
 
 foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     $labels = require APPPATH . "Language/$locale/InvoiceCorrections.php";
-    $financeLabels = require APPPATH . "Language/$locale/Finance.php";
+    foreach (['Finance','Studio','UI'] as $group) $pickerLabels[$group] = require APPPATH."Language/$locale/$group.php";
+    $financeLabels = $pickerLabels['Finance'];
     $sources = [['id'=>73,'entered_in_error'=>1], ['id'=>74,'procedure_name'=>'Other']];
     $prices = ['73:15.00'=>['name'=>'Private'], '74:85.00'=>['name'=>'Other']];
     $display = \App\Services\InvoiceLinePrices::forDisplay($prices, $sources);
@@ -122,7 +135,10 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
         && str_contains($move, esc(json_encode([$labels['wrongPatient']])))
         && str_contains($move, '>'.esc($labels['wrongPatient']).'</textarea>'), 'Editable transfer suggestion');
     $reason = $labels['wrongPatient'].' <extra> & note';
-    $draft = $view->compose(true, transferAmount:'100.00', transferDraft:['reason'=>$reason]);
+    $draft = $view->compose(true, transferAmount:'100.00', transferDraft:['reason'=>$reason],
+        transferDestination:['id'=>2,'first_name'=>'Demo','last_name'=>'Patient','patient_id'=>'P2']);
+    check(str_contains($draft, '<option selected value="2">Demo Patient · P2</option>') && !str_contains($move, '<option selected'),
+        'Only the revalidated destination is selected');
     check(str_contains($draft, '<details class="ic-card" open>') && substr_count($draft, esc($reason)) === 1,
         'Keep transfer draft out of price corrections');
     $preview = $view->transferPreview($reason);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Controllers\Examination;
+use App\Services\ExaminationNoteGovernanceService;
 use CodeIgniter\Test\CIUnitTestCase;
 
 /**
@@ -50,6 +51,24 @@ final class ExaminationReturnToSanitizerTest extends CIUnitTestCase
         foreach (['1234 56789', "أَلَم\u{200F} الأسنان", "ألم\n    الأسنان", str_repeat('أ', 10), str_repeat('ن', 500)] as $note) {
             self::assertSame($note, $input->invoke(null, ['chief_complaint'=>"\t\u{3000}$note\u{00a0} "])['chief_complaint']);
         }
+    }
+
+    public function testInvisibleAddendumIsRejectedBeforeTheWriteTransaction(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->expects(self::never())->method('transBegin');
+        $notes = new ExaminationNoteGovernanceService($db);
+        foreach (["\u{00a0}\u{00a0}\u{00a0}", "أب\u{200B}", "\u{2800}\u{200F}\u{FEFF}", "abc\xFF"] as $body) {
+            try {
+                $notes->addAddendum(1, 2, 3, 'Author', 'Correction', $body);
+                self::fail('Invisible or malformed addendum accepted');
+            } catch (\DomainException $error) {
+                self::assertStringContainsString('Addendum text', $error->getMessage());
+            }
+        }
+        self::assertSame(3, ExaminationNoteGovernanceService::visibleLength(" أ\n  ب "));
+        self::assertSame(5, ExaminationNoteGovernanceService::visibleLength('أَلَم'));
+        self::assertSame(0, ExaminationNoteGovernanceService::visibleLength("\u{00a0}\u{2066}"));
     }
 
     public function testClinicalFieldsUseLocalizedGuidanceAtBothComplaintLimits(): void

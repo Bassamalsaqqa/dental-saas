@@ -81,7 +81,10 @@ class InvoiceCorrections extends BaseController
         if ($this->request->getPost('destination_patient') !== null || $this->request->getPost('transfer_intent') === '1') {
             $path = "finance/$invoiceId/corrections";
             $reason = $this->request->getPost('reason');
-            $token = FormRetry::issue(session(), $path, ['reason'=>is_string($reason) ? mb_substr($reason, 0, 2000) : '']);
+            $token = FormRetry::issue(session(), $path, [
+                'reason'=>is_string($reason) ? mb_substr($reason, 0, 2000) : '',
+                'destination_patient'=>\App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('destination_patient'), PHP_INT_MAX),
+            ]);
             return redirect()->to(site_url("$path?transfer_retry=$token"));
         }
         return redirect()->to(site_url('finance/' . $invoiceId . '/corrections'))
@@ -105,12 +108,15 @@ class InvoiceCorrections extends BaseController
         $bookedUnit = (new \App\Services\FinanceBookedCurrency(db_connect()))->documentUnit($clinicId, $invoiceId);
         $write = $this->canWrite($actor);
         $options = $write ? $service->replacementOptions($clinicId, $position) : [];
+        $transferDraft = $write ? FormRetry::take(session(), "finance/$invoiceId/corrections", $this->request->getGet('transfer_retry'), false) : null;
+        $transfer = $write ? $service->transferForm($position, $actor, $transferDraft['destination_patient'] ?? null) : [];
         return $this->view('finance/corrections/index', $options + [
             'sourceReview' => (new \App\Services\MoneyTrailService())->correctionReview($position['original']),
             'requestedCharge' => $this->request->getGet('charge'),
             'priceLines' => $write ? $this->displayPrices($clinicId, $invoiceId, $service->priceLines($position, $bookedUnit)) : [],
-            'transferDraft' => $write ? FormRetry::take(session(), "finance/$invoiceId/corrections", $this->request->getGet('transfer_retry'), false) : null,
-            'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
+            'transferDraft' => $transferDraft,
+            'transferAmount' => $transfer['amount'] ?? null,
+            'transferDestination' => $transfer['destination'] ?? null,
             'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(
                 $position['original'], $this->permissions()->hasPermission($actor, 'treatments', 'view'),
                 $this->permissions()->hasPermission($actor, 'examinations', 'view')

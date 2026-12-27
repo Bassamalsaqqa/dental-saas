@@ -278,6 +278,16 @@ class ExaminationNoteGovernanceService
         return date('Y-m-d H:i:s');
     }
 
+    /** Count the minimum on a copy. Preserve internal spacing, joiners and Arabic marks in the evidence. */
+    public static function visibleLength(string $text): int
+    {
+        $visible = preg_replace('/(?!\s)[\p{Cf}\p{Cc}\x{2800}]/u', '', $text);
+        if ($visible === null) return 0;
+        $visible = preg_replace_callback('/[^\x00-\x7f]/u', static fn(array $match): string =>
+            \IntlChar::hasBinaryProperty($match[0], \IntlChar::PROPERTY_DEFAULT_IGNORABLE_CODE_POINT) ? '' : $match[0], $visible);
+        return mb_strlen(trim(preg_replace('/\s+/u', ' ', $visible ?? '') ?? ''), 'UTF-8');
+    }
+
     public function addAddendum(
         int $clinicId,
         int $examinationId,
@@ -302,10 +312,10 @@ class ExaminationNoteGovernanceService
     {
         $reason = trim($reason);
         $body = trim($body);
-        if ($reason === '' || mb_strlen($reason) > 255) {
+        if (mb_strlen($reason) > 255 || self::visibleLength($reason) === 0) {
             throw new DomainException('Addendum reason is required and must not exceed 255 characters.');
         }
-        if (mb_strlen($body) < 3 || mb_strlen($body) > 10000) {
+        if (mb_strlen($body) > 10000 || self::visibleLength($body) < 3) {
             throw new DomainException('Addendum text must be between 3 and 10000 characters.');
         }
 

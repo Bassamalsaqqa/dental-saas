@@ -48,7 +48,7 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 <input type="hidden" name="amount_original" value="<?= esc($transferAmount, 'attr') ?>">
 <input type="hidden" name="transfer_intent" value="1">
 <label for="replacementPatient"><?= esc($tr('destination')) ?></label>
-<?= view('finance/partials/destination_patient', ['isDraftOp'=>false]) ?>
+<?= view('finance/partials/destination_patient', ['isDraftOp'=>isset($transferDestination), 'panel'=>['destination'=>$transferDestination ?? null]]) ?>
 <label for="ic-transfer-reason"><?= esc($tr('reason')) ?></label>
 <textarea id="ic-transfer-reason" name="reason" dir="auto" required maxlength="2000" aria-describedby="ic-transfer-help"
     data-reason-choices="<?= esc(json_encode([$tr('wrongPatient')]), 'attr') ?>"

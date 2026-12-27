@@ -215,15 +215,7 @@ class Examination extends BaseController
             $post['chief_complaint'] = '';
             return $post;
         }
-        // Repeated whitespace counts once toward the minimum. Keep authored
-        // formatting for the storage limit and the note itself. Retry uses raw POST.
-        // Directional marks and joiners can be meaningful in Arabic, but
-        // invisible controls alone cannot satisfy the minimum.
-        $visible = preg_replace('/(?!\s)[\p{Cf}\p{Cc}\x{2800}]/u', '', $text);
-        $visible = preg_replace_callback('/[^\x00-\x7f]/u', static fn(array $match): string =>
-            \IntlChar::hasBinaryProperty($match[0], \IntlChar::PROPERTY_DEFAULT_IGNORABLE_CODE_POINT) ? '' : $match[0], $visible);
-        $compact = trim(preg_replace('/\s+/u', ' ', $visible));
-        $post['chief_complaint'] = mb_strlen($compact, 'UTF-8') >= self::MIN_COMPLAINT ? $text : '';
+        $post['chief_complaint'] = ExaminationNoteGovernanceService::visibleLength($text) >= self::MIN_COMPLAINT ? $text : '';
         return $post;
     }
 
@@ -998,8 +990,10 @@ class Examination extends BaseController
         }
 
         $target = base_url('examination/' . (int) $id);
-        $reason = (string) $this->request->getPost('reason');
-        $body = (string) $this->request->getPost('body');
+        $reason = $this->request->getPost('reason');
+        $body = $this->request->getPost('body');
+        if (!is_string($reason)) $reason = '';
+        if (!is_string($body)) $body = '';
         try {
             $actorName = trim((string) ($actor->first_name ?? '') . ' ' . (string) ($actor->last_name ?? ''));
             $this->noteGovernanceService->addAddendum(
@@ -1032,8 +1026,8 @@ class Examination extends BaseController
                 'draft' => [
                     'reason' => mb_substr($reason, 0, 255), 'body' => mb_substr($body, 0, 10000),
                     'focus' => match (true) {
-                        trim($reason) === '', mb_strlen(trim($reason)) > 255 => 'note_addendum_reason',
-                        mb_strlen(trim($body)) < 3, mb_strlen(trim($body)) > 10000 => 'note_addendum_body',
+                        ExaminationNoteGovernanceService::visibleLength($reason) === 0, mb_strlen(trim($reason)) > 255 => 'note_addendum_reason',
+                        ExaminationNoteGovernanceService::visibleLength($body) < 3, mb_strlen(trim($body)) > 10000 => 'note_addendum_body',
                         default => 'addendum-feedback',
                     },
                 ],
