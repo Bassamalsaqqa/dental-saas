@@ -382,7 +382,7 @@ class PermissionService
     }
 
     /** Evaluate one read's related permissions together. Never retain results for a later request or write. */
-    public function readPermissions(int $actor, array $checks): array
+    public function readPermissions(int $actor, array $checks, bool $patientFinance = false): array
     {
         if ($actor <= 0) {
             return array_fill_keys(array_keys($checks), false);
@@ -390,8 +390,19 @@ class PermissionService
         if (session('global_mode') === true || session('is_impersonating') === true) {
             return array_map(fn($check) => $this->hasPermission($actor, ...$check), $checks);
         }
-        $grants = $this->getUserPermissions($actor);
-        return array_map(fn($check) => $this->granted($grants, ...$check), $checks);
+        $role = $this->effectiveRole($actor);
+        $grants = $role ? $this->grants($role) : [];
+        $result = array_map(fn($check) => $this->granted($grants, ...$check), $checks);
+        // Only the multi-role tenant reader has the complete primary and combined grants.
+        // Legacy and platform callers retain their dedicated checks.
+        if ($patientFinance && isset($role['teamFinance'])) {
+            $team = ['finance'=>$role['teamFinance']];
+            $result['teamView'] = $this->granted($team, 'finance', 'view');
+            $result['teamCreate'] = $this->granted($team, 'finance', 'create');
+            $result['correctOthers'] = (bool)array_intersect($role['slugs'], ReceiptReplacement::MANAGER_ROLES)
+                || (!self::blockedDuringArchive('correct_receipts') && isset($grants['finance']['correct_receipts']));
+        }
+        return $result;
     }
 
     public function granted(array $grants, string $module, string $action): bool

@@ -33,9 +33,11 @@ final class ReceiptReplacement
         return ['kind'=>$kind, 'amount'=>Money::decimal($amount), 'method'=>$method, 'date'=>$day];
     }
 
+    public const MANAGER_ROLES = ['clinic_admin','practice_manager'];
+
     public static function manager(PermissionService $access, int $actor): bool
     {
-        return $access->hasAnyRole($actor, ['clinic_admin','practice_manager'])
+        return $access->hasAnyRole($actor, self::MANAGER_ROLES)
             || (session('is_impersonating') === true && $access->allowsClinicWork($actor, (int)session('active_clinic_id'))
                 && $access->isSuperAdmin($actor));
     }

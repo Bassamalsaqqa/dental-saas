@@ -1140,7 +1140,7 @@ class Patient extends BaseController
             'remove'=>['patients','delete'], 'edit'=>['finance','edit'],
             'finance'=>['finance','view'], 'balance'=>['finance','patient_balance'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
             'examine'=>['examinations','create'], 'book'=>['appointments','create'],
-        ]);
+        ], patientFinance: true);
         $canViewFinance = $access['finance'];
         $canCreateFinance = $access['bill'];
         $financeRetry = $canCreateFinance
@@ -1157,7 +1157,7 @@ class Patient extends BaseController
             $doctors = (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId);
         }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
-        $teamEarnings = $canViewFinance && $permissions->maySeeTeamEarnings($ledgerActor);
+        $teamEarnings = $canViewFinance && ($access['teamView'] ?? $permissions->maySeeTeamEarnings($ledgerActor));
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance, $teamEarnings);
         $historyLimit = 100;
         $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
@@ -1306,7 +1306,7 @@ class Patient extends BaseController
             'balance_summary' => $readBalance ? array_intersect_key($patientAccount, ['net_cents'=>true,'unit'=>true]) : null,
             'finances' => $canViewFinance ? $finances : [],
             'finance_settlements' => $canViewFinance ? $financeSettlements : [],
-            'canAllocateProvider' => $canCreateFinance && $permissions->maySeeTeamEarnings($ledgerActor, 'create'),
+            'canAllocateProvider' => $canCreateFinance && ($access['teamCreate'] ?? $permissions->maySeeTeamEarnings($ledgerActor, 'create')),
             'commission_review' => $canCreateFinance && (new \App\Services\ProviderEarnings($historyDb))->enabled(),
             'receipt_corrections_enabled' => $canViewFinance && \App\Services\ReceiptAllocation::correctionsAvailable($historyDb),
             'receipt_restrictions' => $canViewFinance ? $receiptRestrictions : [],
@@ -1316,7 +1316,7 @@ class Patient extends BaseController
             'credit_message' => $ledgerLoaded ? session()->getFlashdata("credit_{$clinicId}_{$ledgerActor}_{$id}_" . StudioContext::marker() . '_message') : null,
             'correction_actor' => $ledgerActor,
             'correction_extended' => $ledgerLoaded && $access['edit'] && $finances
-                && \App\Services\ReceiptReplacement::mayCorrectOthers($permissions, $ledgerActor),
+                && ($access['correctOthers'] ?? \App\Services\ReceiptReplacement::mayCorrectOthers($permissions, $ledgerActor)),
             'patient_account' => $canViewFinance ? $patientAccount : null,
             'defer_ledger' => !$ledgerLoaded,
             'ledger_page' => $ledgerPage,

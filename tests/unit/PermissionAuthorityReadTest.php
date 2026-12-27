@@ -97,6 +97,7 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         $checks = [['finance','view'],['finance','create'],['patients','view']];
         $read = fn() => $this->permissions->readPermissions(1, $checks);
         self::assertSame([true,false,false], $read());
+        self::assertSame($read(), $this->permissions->readPermissions(1, $checks, patientFinance: true));
         self::assertSame(array_map(fn($check) => $this->permissions->hasPermission(1,...$check), $checks), $read());
         session()->set('active_clinic_id',20);
         self::assertSame([false,false,false], $read());
@@ -207,6 +208,23 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         $db->query('INSERT INTO clinic_membership_roles VALUES (1,5)');
         session()->set(['user_id'=>1,'active_clinic_id'=>10,'global_mode'=>false]);
         $access = $this->permissions;
+        $read = fn() => $access->readPermissions(1, ['view'=>['finance','view']], patientFinance: true);
+        $queries = [];
+        $capture = static function ($query) use (&$queries) {
+            if (str_contains((string)$query, 'primary_id')) $queries[] = (string)$query;
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $capture);
+        try {
+            self::assertSame(['view'=>true,'teamView'=>false,'teamCreate'=>false,'correctOthers'=>false], $read());
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $capture);
+        }
+        self::assertCount(1, $queries);
+        $db->query("INSERT INTO permissions VALUES (6,'finance','correct_receipts')");
+        $db->query('INSERT INTO role_permissions VALUES (3,6,1)');
+        self::assertTrue($read()['correctOthers']);
+        $db->query('DELETE FROM role_permissions WHERE role_id=3 AND permission_id=6');
+        self::assertFalse($read()['correctOthers']);
         foreach (['view','create','edit'] as $action) {
             self::assertTrue($access->hasPermission(1,'finance',$action));
             self::assertFalse($access->permitsExpense(1,'Salaries',$action));
@@ -214,6 +232,8 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         }
         $db->query('INSERT INTO role_permissions VALUES (3,1,1)');
         self::assertTrue($access->maySeeTeamEarnings(1));
+        self::assertTrue($read()['teamView']);
+        self::assertFalse($read()['teamCreate']);
         self::assertFalse($access->maySeeTeamEarnings(1,'edit'));
         foreach (['export','reports','delete','correct_receipts'] as $sensitive) {
             self::assertFalse(\App\Services\PermissionService::supplementary(['slug'=>'cashier','is_active'=>1],
@@ -223,6 +243,7 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         $db->query("INSERT INTO permissions VALUES (4,'users','view'),(5,'users','edit')");
         $db->query('INSERT INTO role_permissions VALUES (3,4,1),(3,5,1)');
         self::assertTrue(\App\Services\ReceiptReplacement::manager($access, 1));
+        self::assertTrue($read()['correctOthers']);
         self::assertFalse(\App\Services\ProviderEarnings::authorized($access, 1));
         $db->query('INSERT INTO role_permissions VALUES (3,3,1)');
         self::assertTrue(\App\Services\ProviderEarnings::authorized($access, 1));
