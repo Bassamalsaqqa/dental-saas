@@ -620,6 +620,16 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->withSession($tenant)->get('/dashboard')->assertSee('Grace period ends');
         $this->postWithCsrf("$route/grace", $tokens() + ['grace_days'=>'0'], $admin);
         $this->withSession($tenant)->get('/dashboard')->assertSee(lang('UI.subscriptionReadOnly'));
+        $this->withSession($tenant)->get('/language/switch/ar?return_to=dashboard')->assertRedirectTo(base_url('dashboard'));
+        $this->assertSame('ar', session('ui_locale'));
+        $this->withSession($tenant + ['ui_locale'=>'ar'])->get('/dashboard')->assertSee(lang('UI.subscriptionReadOnly', [], 'ar'));
+        try {
+            $this->postWithCsrf('/language/switch', ['ui_language'=>'en'], $tenant);
+            $this->fail('An expired clinic cannot update language settings.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            $this->assertSame(404, $e->getCode());
+        }
+        $this->withSession($tenant)->get('/language/switch/en?return_to=dashboard')->assertRedirectTo(base_url('dashboard'));
         try {
             $this->withSession($tenant)->get('/patient/create');
             $this->fail('Expired clinic must not reach registration.');

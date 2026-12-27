@@ -18,7 +18,7 @@ class SubscriptionFilter implements FilterInterface
 {
     private static ?\WeakReference $request = null;
     private static int $archiveClinic = 0;
-    private static string $notice = '';
+    private static array $notice = [];
 
     public static function readOnly(?int $clinic = null): bool
     {
@@ -28,7 +28,8 @@ class SubscriptionFilter implements FilterInterface
 
     public static function notice(): string
     {
-        return self::$request?->get() === service('request') ? self::$notice : '';
+        // The controller resolves the operator's locale after filters run.
+        return self::$notice && self::$request?->get() === service('request') ? lang(...self::$notice) : '';
     }
 
     private static function archiveRoute(RequestInterface $request): bool
@@ -42,6 +43,8 @@ class SubscriptionFilter implements FilterInterface
         // Several read-only registries and print actions require POST.
         if (!in_array(strtoupper($request->getMethod()), ['GET','HEAD','POST'], true)) return false;
         $allowed = match ($name) {
+            // The toolbar changes the current session. The POST route can update clinic preferences.
+            'Settings' => strtoupper($request->getMethod()) === 'GET' ? ['switchLanguage'] : [],
             'Dashboard' => ['index','getStats','getChartData'],
             'Patient' => ['index','show','search','getData','getStatistics','getPatientData','historyReference',
                 'imaging','clinicalAlerts','odontogramVersions','quotation'],
@@ -71,7 +74,7 @@ class SubscriptionFilter implements FilterInterface
     {
         self::$request = \WeakReference::create($request);
         self::$archiveClinic = 0;
-        self::$notice = '';
+        self::$notice = [];
         $session = service('session');
         $clinicId = $session->get('active_clinic_id');
         $userId = $session->get('user_id') ?: 'unauthenticated';
@@ -95,14 +98,14 @@ class SubscriptionFilter implements FilterInterface
             && !$session->get('global_mode') && !$session->get('is_impersonating') && $session->get('user_id')
             && self::archiveRoute($request)) {
             self::$archiveClinic = (int) $clinicId;
-            self::$notice = lang('UI.subscriptionReadOnly');
+            self::$notice = ['UI.subscriptionReadOnly'];
             return null;
         }
         if ($isValid && isset($sub['end_at'])) {
             $deadline = $standing['until'] ?? ClinicSubscriptionModel::parseUtcTimestamp($sub['end_at']);
             if ($reason === 'GRACE' || $deadline <= time() + 30 * 86400) {
-                self::$notice = lang($reason === 'GRACE' ? 'UI.subscriptionGrace' : 'UI.subscriptionEnding',
-                    [gmdate('Y-m-d H:i', $deadline)]);
+                self::$notice = [$reason === 'GRACE' ? 'UI.subscriptionGrace' : 'UI.subscriptionEnding',
+                    [gmdate('Y-m-d H:i', $deadline)]];
             }
         }
         if (!$isValid) {
