@@ -194,3 +194,34 @@ test('a cached approval review returns hidden to a GET without replaying the POS
     assert(documentElement.hidden);
     assert.deepEqual(calls, ['/finance/23/corrections']);
 });
+
+test('issued document Back restores only the link position after reset in either direction', () => {
+    const script = require('node:fs').readFileSync('public/assets/js/studio-corrections.js', 'utf8');
+    for (const lang of ['en', 'ar']) {
+        const history = {state:{other:true}, replaceState(state) { this.state = state; }};
+        const open = (type, count) => {
+            const window = new EventTarget(), timers = [], section = new Control();
+            const links = Array.from({length:count}, () => new Control());
+            section.querySelectorAll = () => links;
+            const form = {value:'private', querySelectorAll:()=>[], reset() { this.value = ''; }};
+            vm.runInNewContext(script, {window, history, performance:{getEntriesByType:()=>[{type}]},
+                document:{documentElement:{lang, dir:lang === 'ar' ? 'rtl' : 'ltr'},
+                    querySelector:key=>key === '#issued-history' ? section : null, querySelectorAll:()=>[form]},
+                setTimeout:fn=>timers.push(fn)});
+            window.dispatchEvent(new Event('pageshow'));
+            while (timers.length) timers.shift()();
+            return {links, section, form};
+        };
+        const click = (link, ctrlKey=false) => link.dispatchEvent(Object.assign(new Event('click'), {button:0, ctrlKey}));
+        const initial = open('navigate', 2);
+        click(initial.links[1], true);
+        assert.deepEqual(history.state, {other:true});
+        click(initial.links[1]);
+        assert.deepEqual({...history.state}, {other:true, issuedPosition:1});
+        const back = open('back_forward', 2);
+        assert(back.links[1].focused && !back.form.hidden && !back.form.value);
+        assert.deepEqual({...history.state}, {other:true});
+        click(back.links[1]);
+        assert(open('back_forward', 1).section.focused);
+    }
+});

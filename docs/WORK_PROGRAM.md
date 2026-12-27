@@ -6,6 +6,8 @@
 
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
+**December 27 · issued correction history.** On synthetic Studio components at `0f74de1a`, Arabic 390×844 Back left focus on BODY and the link at x −302 to −208. A wrapping native list now remembers only a one-use link ordinal and focuses after reset. If records reorder, this preserves position, not identity. T3 Chromium Tab from Preview, Enter, Back returned visible focus with blank amount and reason in EN/AR 390×844 and AR 820×1000 / EN 1366×900 (200% CSS zoom before navigation). Arabic mobile link x 31–359. Six FinanceCorrectionReasonTest cases passed. Ordinary history only. Repeat in the authorized full shell with actual BFCache and operator changes. No DB or release action.
+
 **December 27 · patient write recovery.** At `38eed4dc` the demographic request double supplies the clinic-scoped record revision and Studio context. The upload double supplies the Studio context. All assertions and application safeguards are unchanged. The committed PatientWorkflowRoutingHttpTest passed 43 cases and 1,977 assertions on a fresh isolated MariaDB fixture after repository preflight, including EN/AR lost acknowledgement, audit persistence and upload rollback. PHP lint, SaaS guardrails and whitespace checks passed. The fixture server stopped cleanly. Local only.
 
 **December 27 · operator history and retry evidence.** Local follow-up to draft PR 38.
