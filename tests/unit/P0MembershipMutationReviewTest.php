@@ -2399,7 +2399,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($original, $row());
         self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($clinic, $doctor));
         $this->assertPatientAccess($this->signedIn($this->actor, $clinic), $patient);
-        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'resume', [])['success']);
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'resume', $this->loginReview($clinic, $doctor))['success']);
         $this->assertPatientAccess($this->signedIn($doctor, $clinic), $patient);
         self::assertSame($original, $row());
     }
@@ -2591,7 +2591,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($this->clinicA, $doctor));
         $this->login();
         $password = bin2hex(random_bytes(12));
-        self::assertTrue($this->service()->manageDoctor($this->clinicA, $doctor, $this->actor, 'grant', [
+        self::assertTrue($this->service()->manageDoctor($this->clinicA, $doctor, $this->actor, 'grant', $this->loginReview($this->clinicA, $doctor) + [
             'email'=>$this->prefix.'-roster@example.test', 'password'=>$password, 'password_confirm'=>$password,
         ])['success']);
         self::assertTrue(password_verify($password, $account()['password']));
@@ -2802,7 +2802,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         foreach (['grant','disable','resume'] as $intent) {
             $page = $this->page($profile);
             $fields = $this->submission($page, '//form[.//input[@name="doctor_action" and @value="'.$intent.'"]]',
-                $path.'/doctor', $intent === 'grant' ? $credentials : [], ['doctor_action'=>$intent]);
+                $path.'/doctor', $intent === 'grant' ? $credentials : [], ['doctor_action'=>$intent] + ($intent === 'disable' ? [] : $this->loginReview($clinic, $id)));
             $reply = $this->submit(...$fields);
             $reply->assertRedirectTo(site_url($profile));
             $saved = $this->page($profile);
@@ -2892,7 +2892,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $check(true, false);
             self::assertSame($auth, [$account(), $groups(), $expiry()]);
             self::assertSame($original, $history());
-            self::assertTrue($this->service()->manageDoctor($clinic, $id, $this->actor, 'resume', [])['success']);
+            self::assertTrue($this->service()->manageDoctor($clinic, $id, $this->actor, 'resume', $this->loginReview($clinic, $id))['success']);
             $check(true, true);
             self::assertTrue($this->service()->manageDoctor($clinic, $id, $this->actor, 'disable', [])['success']);
             $this->membershipAction($id, $suspendedDeparture);
@@ -3562,6 +3562,12 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     }
     private function createdIdentity(): ?array { return $this->db->table('users')->where('email', $this->prefix . '-new@example.test')->get()->getRowArray(); }
     private function auditCount(): int { return $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)->countAllResults(); }
+    private function loginReview(int $clinic, int $user): array
+    {
+        $row = $this->membership($clinic, $user);
+        return ['record_revision'=>MembershipReview::activation(MembershipReview::of($row), $this->roleReview((int)$row['role_id']))];
+    }
+
     private function membershipRevision(int $clinic, int $user): string
     {
         $row = $this->membership($clinic, $user);

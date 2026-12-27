@@ -66,8 +66,11 @@ $selectedRole = $userValue('role', $currentRoleId);
 </section>
 <?php endif; ?>
 <input type="hidden" name="role_reviews" value="<?= esc(json_encode($roleReviews ?? [], JSON_THROW_ON_ERROR), 'attr') ?>">
-<?php if ($doctorOnly && count($roles) === 1 && (empty($doctorRetry) || (string) $selectedRole === (string) array_key_first($roles))): ?>
-<input type="hidden" name="role" value="<?= (int) array_key_first($roles) ?>">
+<?php if ($doctorOnly && !empty($defaultRole) && count($roles) === 1 && (string)$selectedRole === (string)array_key_first($roles)): ?>
+<input type="hidden" name="role" value="<?= (int) $selectedRole ?>">
+<p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($roles[$selectedRole]) ?></bdi>
+    <?php if (!empty($doctorDuties[$selectedRole])): ?> · <?= esc($doctorDuties[$selectedRole]) ?><?php endif ?>
+</p>
 <?php else: ?>
 <section class="form-section">
 <?php if (!$doctorOnly): ?>
@@ -93,7 +96,7 @@ $selectedRole = $userValue('role', $currentRoleId);
 </option>
 <?php endforeach; ?>
 </select>
-<small class="form-help"><?= esc(lang('DoctorScheduleSettings.roleHelp')) ?></small>
+<?= view('users/partials/role_duties', ['duties'=>$doctorDuties ?? [], 'selected'=>$selectedRole]) ?>
 <?= view('users/partials/field_error',['field'=>'role','fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php if(!$userEditing && !$doctorOnly): ?>

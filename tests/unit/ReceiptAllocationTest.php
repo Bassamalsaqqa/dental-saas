@@ -440,9 +440,12 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $money = static fn(int $amount) => number_format($amount, 2) . ' ILS';
             self::assertSame(lang('Finance.patientOwes'), $xpath->evaluate("normalize-space($root//h2[bdi]/text())"));
             self::assertSame($money($owed), $xpath->evaluate("string($root//h2/bdi)"));
-            $details = $xpath->query("($root//dl[@class='patient-statement'])[1]//dd/bdi");
-            self::assertSame([$money($outstanding), $money($credit)],
-                array_map(static fn($node) => $node->textContent, iterator_to_array($details)));
+            foreach (['invoiceOutstanding'=>$outstanding, 'unappliedMoney'=>$credit] as $label=>$expected) {
+                $term = lang('Finance.'.$label);
+                $value = "$root//dl[@class='patient-statement']//dt[normalize-space(.)='$term']/following-sibling::dd[1]/bdi";
+                self::assertSame(1, $xpath->query($value)->length);
+                self::assertSame($money($expected), $xpath->evaluate("string($value)"));
+            }
             $cash = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic, $this->day())['day']['totals'];
             self::assertSame(169000, $cash['gross']);
             $monthly = (new \App\Models\FinanceModel($this->db))->getMonthlyRevenueByClinic($this->clinic, substr($this->day(), 0, 4));
@@ -1496,7 +1499,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertStringNotContainsString('ReceiptLink.', $detail);
         }
         // Contextual entry links from patient history (preserves return_to), invoice history, and daily receipts (day_page=1).
-        self::assertMatchesRegularExpression('~href="[^"]*finance/' . $real200 . '\?[^"]*correct=1#receipt-links"~', html_entity_decode($this->get("/patient/{$this->patient}?tab=finances")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
+        $ledger = html_entity_decode($this->get("/patient/{$this->patient}?tab=finances")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8");
+        self::assertMatchesRegularExpression('~href="[^"]*finance/' . $real200 . '\?[^"]*return_to=[^"]*&correct=1&receipt_action=release#receipt-links"~', $ledger);
+        self::assertStringNotContainsString('data-ledger-row="finance-'.$fictional.'"', $ledger);
+        self::assertStringContainsString('class="patient-finance-trace ledger-removed"', $ledger);
+        self::assertMatchesRegularExpression('~class="patient-finance-trace ledger-removed".*?finance/'.$fictional.'\?[^"]*#receipt-links~s', $ledger);
         self::assertStringContainsString("finance/$real200?correct=1#receipt-links", html_entity_decode($this->get("/finance/$inv500")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
         self::assertMatchesRegularExpression('~href="[^"]*finance/' . $real200 . '\?return_to=finance%3F[^"]+&correct=1#receipt-links"~', html_entity_decode($this->get('/finance?day_page=1')->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
         // Receipt print copy includes released history without executing injected text.

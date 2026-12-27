@@ -396,3 +396,11 @@ a.patient-timeline-link .patient-timeline-title{color:var(--color-action);text-d
     .patient-file-upload, .patient-file-featured { padding: 14px; }
     .patient-file-actions { gap: 8px; }
 }
+
+.ledger-more summary,.ledger-removed summary{cursor:pointer;padding-block:10px;font-weight:650;min-block-size:44px}
+.patient-workspace .ledger-more .patient-table-action,.patient-workspace .ledger-removed .patient-table-action{display:flex;gap:10px;flex-wrap:wrap;min-block-size:44px;align-items:center}
+.patient-workspace .ledger-more [data-ledger-action="void"]{margin-block-start:8px;border-color:var(--color-danger);color:var(--color-danger)}
+
+.patient-finance-workspace .patient-form-stack>.patient-statement{margin:0;padding:10px 12px;align-items:start}
+.patient-finance-workspace .patient-form-stack>.patient-statement>div{flex-basis:122px}
+.patient-finance-workspace .patient-form-stack>.patient-statement dd{font-size:var(--studio-font-17,17px);overflow-wrap:anywhere}

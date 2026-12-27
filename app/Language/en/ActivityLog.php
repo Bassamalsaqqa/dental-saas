@@ -58,6 +58,7 @@ return [
     'classification_separate_income' => 'Separate clinic income',
     'releasedLinks' => 'Links removed',
     'invoiceDiscount' => 'Invoice discount',
+    'linkedReference' => 'Linked invoice number',
     'linkedDueBefore' => 'Linked invoice due before',
     'linkedDueAfter' => 'Linked invoice due after',
     'dueBefore' => 'Balance due before',

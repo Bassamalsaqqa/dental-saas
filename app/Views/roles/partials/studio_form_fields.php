@@ -157,6 +157,9 @@ foreach ($permissions as $module => $items) {
 <button type="button" class="button secondary" data-category-edit hidden
         aria-label="<?= esc(lang('UserRole.edit').' '.$moduleLabels[$module], 'attr') ?>"><?= esc(lang('UserRole.edit')) ?></button>
 </header>
+<?php if ($module === 'finance'): ?>
+<p class="form-help"><?= esc(lang('UserRole.doctorFinanceHelp')) ?></p>
+<?php endif ?>
 <p data-category-review hidden></p>
 <div class="permission-grid">
 <?php foreach($modulePermissions as $permission): ?>

@@ -714,8 +714,8 @@ class InvoiceCorrectionService
         $metadata = [
             'application_id' => $returnedApplication ?? $id, 'target_finance_id' => $target,
             'amount_base' => InvoiceCorrectionMoney::decimal($amount), 'booked_currency' => $unit,
-            'due_before' => InvoiceCorrectionMoney::decimal($before['remaining_base_cents']),
-            'due_after' => InvoiceCorrectionMoney::decimal($after['remaining_base_cents']),
+            'target_reference' => $after['original']['transaction_id'] ?? null,
+            'due_before' => $before['remaining_base'], 'due_after' => $after['remaining_base'],
         ];
         if ($returnedApplication !== null) {
             $metadata += ['reversal_id' => $id, 'reason' => trim($reason)];
@@ -800,8 +800,13 @@ class InvoiceCorrectionService
             if ($amount > $targetPosition['incoming_base_cents']) { throw new \DomainException('Application funding is unavailable for explicit return.'); }
             // Full return reopens target AR; never changes clinical records or creates cash.
             $id = $this->insert('invoice_credit_application_reversals', ['clinic_id' => $clinic, 'application_id' => $applicationId, 'reason' => trim($reason), 'idempotency_key' => $key, 'request_hash' => $hash, 'created_by' => $actor, 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
+            // Recovery must work after a currency change. Only label amounts when both bookings agree.
+            $booking = (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at');
+            $units = array_column($this->db->table('finances f')->select($booking . ' AS unit', false)
+                ->where('f.clinic_id', $clinic)->whereIn('f.id', [$source, $target])->get()->getResultArray(), 'unit');
+            $unit = count($units) === 2 && $units[0] === $units[1] ? $units[0] : null;
             return $this->finishCredit($clinic, $actor, $source, $target, $id, $targetPosition,
-                (new FinanceBookedCurrency($this->db))->documentUnit($clinic, $target), $amount, $applicationId, $reason);
+                $unit, $amount, $applicationId, $reason);
         });
     }
 }

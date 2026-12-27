@@ -421,9 +421,13 @@ final class ActivityPresentation
                 ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
             self::amount($details, $amount, $meta['booked_currency'] ?? null);
             if (in_array($action, ['invoice_credit_applied','invoice_credit_application_returned'], true)) {
+                $reference = $meta['target_reference'] ?? null;
+                if (is_string($reference) && trim($reference) !== '') {
+                    $details[lang('ActivityLog.linkedReference')] = $reference;
+                }
                 self::amount($details, $meta['due_before'] ?? null, $meta['booked_currency'] ?? null, 'linkedDueBefore');
                 self::amount($details, $meta['due_after'] ?? null, $meta['booked_currency'] ?? null, 'linkedDueAfter');
-                if ($action === 'invoice_credit_application_returned' && is_string($meta['reason'] ?? null)) {
+                if ($action === 'invoice_credit_application_returned' && is_string($meta['reason'] ?? null) && trim($meta['reason']) !== '') {
                     $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
                 }
             }

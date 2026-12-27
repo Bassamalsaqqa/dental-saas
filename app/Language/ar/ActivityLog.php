@@ -58,6 +58,7 @@ return [
     'classification_separate_income' => 'إيراد منفصل للعيادة',
     'releasedLinks' => 'الروابط التي أُلغيت',
     'invoiceDiscount' => 'خصم الفاتورة',
+    'linkedReference' => 'رقم الفاتورة المرتبطة',
     'linkedDueBefore' => 'المتبقي على الفاتورة المرتبطة قبل التعديل',
     'linkedDueAfter' => 'المتبقي على الفاتورة المرتبطة بعد التعديل',
     'dueBefore' => 'الرصيد المستحق قبل التعديل',

@@ -26,7 +26,7 @@ class Profile extends BaseController
             }
         }
 
-        $earnings = [];
+        $earnings = null;
         if (!empty($role['is_active']) && \App\Services\ProviderDirectoryService::isDoctorRole(
             $role['slug'], (int)($role['is_doctor'] ?? 0)
         )) {

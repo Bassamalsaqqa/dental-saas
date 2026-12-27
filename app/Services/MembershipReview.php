@@ -17,20 +17,44 @@ final class MembershipReview
     ];
 
     /** Use the original role rows behind the displayed choices, including explicit denials. */
-    public static function roles(array $roles, ?BaseConnection $db = null): array
+    public static function roles(array $roles, ?BaseConnection $db = null, ?array &$duties = null): array
     {
         if (!$roles) return [];
-        $rows = ($db ?? db_connect())->table('role_permissions')
-            ->select('role_id, permission_id, granted')->whereIn('role_id', array_column($roles, 'id'))
-            ->orderBy('role_id')->orderBy('permission_id')->get()->getResultArray();
-        $decisions = $reviews = [];
+        $query = ($db ?? db_connect())->table('role_permissions rp')
+            ->select('rp.role_id, rp.permission_id, rp.granted')->whereIn('rp.role_id', array_column($roles, 'id'));
+        if ($duties !== null) {
+            $query->select('p.module, p.action')->join('permissions p', 'p.id = rp.permission_id', 'left');
+        }
+        $rows = $query->orderBy('rp.role_id')->orderBy('rp.permission_id')->get()->getResultArray();
+        $decisions = $reviews = $grants = [];
         foreach ($rows as $row) {
             $decisions[$row['role_id']][$row['permission_id']] = (int) $row['granted'];
+            if ((int)$row['granted'] === 1 && isset($row['module'])) {
+                $grants[$row['role_id']][$row['module']][$row['action']] = $row;
+            }
         }
         foreach ($roles as $role) {
             $reviews[$role['id']] = RoleModel::revision($role, $decisions[$role['id']] ?? []);
+            if ($duties !== null && ProviderDirectoryService::isDoctorRole($role['slug'], (int)($role['is_doctor'] ?? 0))) {
+                $duties[$role['id']] = self::doctorDuties($grants[$role['id']] ?? []);
+            }
         }
         return $reviews;
+    }
+
+    private static function doctorDuties(array $grants): string
+    {
+        $finance = PermissionService::doctorFinance($grants['finance'] ?? []);
+        $labels = [];
+        foreach ([
+            'balanceDuty'=>['patient_balance'], 'ledgerDuty'=>['view','read'], 'entryDuty'=>['create'],
+            'editDuty'=>['edit','update'], 'earningsDuty'=>['reports'], 'exportDuty'=>['export'],
+        ] as $label=>$actions) {
+            if (array_intersect_key($finance, array_flip($actions))) $labels[] = lang('UserRole.'.$label);
+        }
+        if (isset($grants['reports']['view']) || isset($grants['reports']['read'])) $labels[] = lang('UserRole.reportsDuty');
+        if (!empty($grants['inventory'])) $labels[] = lang('UserRole.inventoryDuty');
+        return implode(' · ', $labels);
     }
 
     public static function selected(mixed $reviews, int $role): string

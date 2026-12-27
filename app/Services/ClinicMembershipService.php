@@ -326,18 +326,19 @@ class ClinicMembershipService
     /** A clinic may not administer another clinic's person or platform privileges. */
     public function localDoctor(int $clinic, int $user, bool $lock = false): bool
     {
-        return $this->soleDoctorMembership($clinic, $user, 'active', $lock);
+        return $this->soleDoctorMembership($clinic, $user, 'active', $lock) !== null;
     }
 
-    private function soleDoctorMembership(int $clinic, int $user, string $status, bool $lock): bool
+    private function soleDoctorMembership(int $clinic, int $user, string $status, bool $lock): ?array
     {
         $suffix = $lock ? ' FOR UPDATE' : '';
-        $memberships = $this->db->query("SELECT clinic_id, role_id, status FROM clinic_users WHERE user_id=?$suffix", [$user])->getResultArray();
+        $memberships = $this->db->query("SELECT id, clinic_id, user_id, role_id, status, updated_at FROM clinic_users WHERE user_id=?$suffix", [$user])->getResultArray();
         return count($memberships) === 1 && (int) $memberships[0]['clinic_id'] === $clinic
             && $memberships[0]['status'] === $status && !$this->isManagerRole((int) $memberships[0]['role_id'])
             && !$this->db->query("SELECT id FROM user_roles WHERE user_id=?$suffix", [$user])->getRowArray()
             && !$this->db->query("SELECT ug.user_id FROM users_groups ug JOIN groups g ON g.id=ug.group_id
-                WHERE ug.user_id=? AND g.name<>'members'$suffix", [$user])->getRowArray();
+                WHERE ug.user_id=? AND g.name<>'members'$suffix", [$user])->getRowArray()
+            ? $memberships[0] : null;
     }
 
     public function manageDoctor(int $clinic, int $user, int $actor, string $action, array $input): array
@@ -354,8 +355,17 @@ class ClinicMembershipService
                 || ($action !== 'details' && !$this->revalidateActorUnderLock($db, $clinic, $actor, $mode, 'create'))) return $denied;
             $target = $db->query('SELECT id, first_name, last_name, phone, email, password, active, activation_code, activation_selector
                 FROM users WHERE id=? FOR UPDATE', [$user])->getRowArray();
-            if (!$target || !$this->localDoctor($clinic, $user, true)
-                || !(new ProviderDirectoryService($db))->findBookable($clinic, $user, true)) return $denied;
+            $membership = $this->soleDoctorMembership($clinic, $user, 'active', true);
+            if (!$target || !$membership || !(new ProviderDirectoryService($db))->findBookable($clinic, $user, true)) return $denied;
+            if ($action === 'grant' || $action === 'resume') {
+                $role = $db->query('SELECT * FROM roles WHERE id=? AND is_active=1 AND (clinic_id IS NULL OR clinic_id=?) FOR UPDATE',
+                    [$membership['role_id'], $clinic])->getRowArray();
+                $revision = $input['record_revision'] ?? null;
+                if (!$role || !is_string($revision) || !MembershipReview::matches($db, $membership, $revision,
+                    activationRole: $this->lockedRoleRevision($role))) {
+                    return ['success'=>false, 'message'=>lang('Studio.recordNeedsReview')];
+                }
+            }
 
             if ($action === 'details') {
                 if (!RecordRevision::matches($input['record_revision'] ?? null, UserModel::contactRevision($clinic, $target))) {

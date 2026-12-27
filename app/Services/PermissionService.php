@@ -248,14 +248,20 @@ class PermissionService
         // The original dentist template includes finance.view. It covers a patient's
         // balance, not unrestricted access to the clinic cashbook and payroll.
         if ($role['doctor'] && isset($permissions['finance'])) {
-            $finance = $permissions['finance'];
-            if (!array_intersect_key($finance, array_flip(['create','edit','update','reports']))) {
-                $balance = $finance['patient_balance'] ?? $finance['view'] ?? $finance['read'] ?? null;
-                unset($permissions['finance']['view'], $permissions['finance']['read']);
-                if ($balance) $permissions['finance']['patient_balance'] = ['action'=>'patient_balance'] + $balance;
-            }
+            $permissions['finance'] = self::doctorFinance($permissions['finance']);
         }
         return $permissions;
+    }
+
+    /** Used both for authorization and to explain a reviewed doctor's role. */
+    public static function doctorFinance(array $finance): array
+    {
+        if (!array_intersect_key($finance, array_flip(['create','edit','update','reports']))) {
+            $balance = $finance['patient_balance'] ?? $finance['view'] ?? $finance['read'] ?? null;
+            unset($finance['view'], $finance['read']);
+            if ($balance) $finance['patient_balance'] = ['action'=>'patient_balance'] + $balance;
+        }
+        return $finance;
     }
 
     /** Evaluate one read's related permissions together. Never retain results for a later request or write. */

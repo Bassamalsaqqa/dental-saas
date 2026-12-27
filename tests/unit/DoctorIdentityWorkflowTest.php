@@ -389,13 +389,23 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $secret = bin2hex(random_bytes(12));
         $credentials = ['email'=>$this->prefix.'new@example.test','password'=>$secret,'password_confirm'=>$secret];
         $beforeLogin = $review();
-        self::assertTrue($manage('grant', $credentials));
+        $loginReview = function () use ($id, $role) {
+            $row = $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic, 'user_id'=>$id])->get()->getRowArray();
+            return ['record_revision'=>\App\Services\MembershipReview::activation(\App\Services\MembershipReview::of($row), $this->roleReview($role))];
+        };
+        self::assertFalse($manage('grant', $credentials));
+        $stale = $loginReview();
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$id])->update(['updated_at'=>'2021-01-01 00:00:00']);
+        self::assertFalse($manage('grant', $credentials + $stale));
+        self::assertTrue($manage('grant', $credentials + $loginReview()));
         self::assertFalse($manage('details', $details + $beforeLogin));
         self::assertFalse($manage('grant', $credentials));
         self::assertTrue($manage('disable'));
         self::assertNotNull($roster->findBookable($this->clinic, $id));
         self::assertNull((new PermissionService($this->db))->getTenantRoleId($id,$this->clinic));
-        self::assertTrue($manage('resume'));
+        self::assertFalse($manage('resume'));
+        self::assertFalse($manage('resume', $stale));
+        self::assertTrue($manage('resume', $loginReview()));
         self::assertSame(1, $this->db->table('users_groups')->where('user_id',$id)->countAllResults());
         self::assertSame(1, $this->db->table('clinic_users')->where('user_id',$id)->countAllResults());
         $workspace = new DoctorWorkspace($this->db);

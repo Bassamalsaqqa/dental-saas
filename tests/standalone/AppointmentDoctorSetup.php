@@ -600,7 +600,12 @@ namespace {
         check(str_contains($users->prepare($retryQuery)->create(), 'Retry &amp; test'), 'ordinary retry recovers field');
         check($users->prepare([], $details + $ordinaryDoctor)->store()->url === '/settings?tab=hours', 'ordinary hours flow unchanged');
 
-        $doctorRoles = [$doctorRoles[0]];
+        $standard = $doctorRoles[0];
+        $doctorRoles = [$doctorRoles[1]];
+        $custom = $users->prepare(['from'=>'doctors'])->create();
+        check(postedFields($custom, '/users/store')['role'] === '' && str_contains($custom, 'Senior'),
+            'single nonstandard role requires a deliberate choice');
+        $doctorRoles = [$standard];
         $sole = postedFields($users->prepare(['from'=>'doctors'])->create(), '/users/store');
         check($sole['role'] === '3', 'sole role on a fresh form');
         $doctorGrants[3] = [15=>1];

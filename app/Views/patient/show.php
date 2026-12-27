@@ -57,52 +57,7 @@ $nextAppointmentLabel = empty($nextAppointment['appointment_date'])
     : trim(formatDate($nextAppointment['appointment_date']) . ' '
         . (!empty($nextAppointment['appointment_time']) ? formatTime($nextAppointment['appointment_time']) : ''));
 
-$financeTypeLabel = static function (?string $type): string {
-    $type = trim((string) $type);
-    if ($type === '') {
-        return lang('UI.patientUnknown');
-    }
-
-    $localized = lang('Finance.' . $type);
-    if ($localized !== 'Finance.' . $type) {
-        return $localized;
-    }
-
-    return ucfirst(str_replace('_', ' ', $type));
-};
-
-$financeMethodLabel = static function (?string $method): string {
-    $method = trim((string) $method);
-    if ($method === '') {
-        return lang('UI.patientNa');
-    }
-
-    $keyMap = [
-        'bank_transfer' => 'bankTransfer',
-    ];
-    $localized = lang('Finance.' . ($keyMap[$method] ?? $method));
-    if ($localized !== 'Finance.' . ($keyMap[$method] ?? $method)) {
-        return $localized;
-    }
-
-    return ucfirst(str_replace('_', ' ', $method));
-};
-
-$financeStatusLabel = static function (?string $status): string {
-    $status = trim((string) $status);
-    if ($status === '') {
-        return lang('UI.patientNa');
-    }
-
-    $localized = lang('Finance.' . $status);
-    if ($localized !== 'Finance.' . $status) {
-        return $localized;
-    }
-
-    return ucfirst(str_replace('_', ' ', $status));
-};
-
-$treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatusLabel): array {
+$treatmentBillingMeta = static function (array $treatmentRow): array {
     $chargeId = (int) ($treatmentRow['clinical_charge_line_id'] ?? 0);
     $status = strtolower((string) ($treatmentRow['clinical_charge_status'] ?? ''));
     $amount = isset($treatmentRow['clinical_charge_amount']) ? (float) $treatmentRow['clinical_charge_amount'] : null;
@@ -161,7 +116,7 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
         'finance_id' => $financeId,
         'invoice_number' => $invoiceNumber,
         'invoice_status' => $invoiceStatus,
-        'invoice_status_text' => $invoiceStatus !== '' ? $financeStatusLabel($invoiceStatus) : '',
+        'invoice_status_text' => $invoiceStatus !== '' ? \App\Services\PatientLedgerActions::label($invoiceStatus) : '',
         'invoice_status_class' => $invoiceStatusClass,
         'paid_amount' => $invoicePaid,
         'paid_text' => \App\Services\ProviderCurrencySummary::native($invoicePaid, $invoiceUnit),
@@ -180,8 +135,6 @@ $unpaidBilledTreatmentCount = (int) $workspaceSummary['clinical_billing']['unpai
 
 $openInvoicesCount = $patient_account['open'] ?? null;
 $eligibleInvoices = $patient_account['eligible'] ?? [];
-$financialLedgerRows = [];
-$financeLookup = [];
 $moneyTrailForPatient = $money_trail ?? [];
 $clinicalSourcesByFinanceId = [];
 $providerPayoutsByFinanceId = [];
@@ -285,106 +238,11 @@ $ledgerActions = new \App\Services\PatientLedgerActions(
     $replacement_actor ?? 0, $clinicDate, $replacement_manager ?? false, $invoice_corrections ?? false
 );
 $openInvoiceId = array_key_first($eligibleInvoices);
-$ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
-
-foreach (($deferLedger ? [] : $finances) as $financeItem) {
-    $financeId = (int) ($financeItem['id'] ?? 0);
-    if ($financeId > 0) {
-        $financeLookup[$financeId] = $financeItem;
-    }
-
-    $transactionType = strtolower((string) ($financeItem['transaction_type'] ?? 'invoice'));
-    $paymentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $financeItem['payment_status'] ?? ''));
-    $totalAmount = (float) ($patient_account['invoices'][$financeId]['charge'] ?? $financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
-    $documentDate = \App\Services\MoneyTrailService::ledgerDate($financeItem);
-    $descriptionParts = [];
-
-    if (!empty($financeItem['description'])) {
-        $descriptionParts[] = trim((string) $financeItem['description']);
-    }
-    if (!empty($financeItem['service_type']) && $financeItem['service_type'] !== 'other') {
-        $descriptionParts[] = $financeTypeLabel((string) $financeItem['service_type']);
-    }
-
-    $signedAmount = $totalAmount;
-    if (in_array($transactionType, ['refund', 'expense'], true)) {
-        $signedAmount *= -1;
-    }
-
-    $receiptStatus = $transactionType === 'payment'
-        ? \App\Services\StandaloneReceiptProjection::status($financeItem, $financeItem['booked_currency'] ?? null)
-        : null;
-    $effectiveStatusKey = ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus['key'] : ($paymentStatus !== '' ? $paymentStatus : 'recorded');
-    $effectiveStatusLabel = ($receiptStatus && $receiptStatus['effective']) ? lang($receiptStatus['label_key']) : $financeStatusLabel($paymentStatus);
-    $timestamp = $documentDate ? strtotime((string) $documentDate) : false;
-    $financialLedgerRows[] = [
-        'row_kind' => 'finance',
-        'row_id' => 'finance-' . $financeId,
-        'payment_id' => 0,
-        'finance_id' => $financeId,
-        'document_date' => $documentDate,
-        'collection_date' => $transactionType === 'payment' ? ($financeItem['paid_date'] ?? null) : null,
-        'posting_date' => $transactionType === 'payment' ? ($financeItem['transaction_date'] ?? null) : null,
-        'document_date_iso' => !empty($documentDate) ? substr((string) $documentDate, 0, 10) : '',
-        'timestamp' => $timestamp ?: 0,
-        'record_label' => $financeTypeLabel($transactionType),
-        'record_note' => implode(' - ', array_filter($descriptionParts, static fn(string $value): bool => $value !== '')),
-        'reference' => (string) ($financeItem['transaction_id'] ?? ('#' . $financeId)),
-        'amount' => $signedAmount,
-        'booked_unit' => $financeItem['booked_currency'] ?? null,
-        'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
-        'status_label' => $effectiveStatusLabel,
-        'status_key' => $effectiveStatusKey,
-        'receipt_status' => ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus : null,
-        ...$ledgerActions->document($financeItem, $paymentStatus, $receiptStatus, $receipt_restrictions[$financeId] ?? null,
-            $patient_account['receipt_credits'][$financeId] ?? null, $eligibleInvoices),
-        'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
-        'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
-    ];
-}
-
-foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
-    $financeId = (int) ($settlement['finance_id'] ?? 0);
-    $paymentId = (int) ($settlement['id'] ?? 0);
-    $settlementType = strtolower((string) ($settlement['type'] ?? 'payment'));
-    $amount = max(0, (float) ($settlement['amount'] ?? 0));
-    $parentFinance = $financeLookup[$financeId] ?? null;
-    $parentType = strtolower((string) ($parentFinance['transaction_type'] ?? ($settlement['transaction_type'] ?? '')));
-    $reference = (string) ($parentFinance['transaction_id'] ?? ('#' . $financeId));
-    $signedAmount = in_array($settlementType, ['refund', 'void'], true) ? -$amount : $amount;
-
-    [, $settlementLabel] = \App\Services\FinanceDocumentSummary::receipt($settlementType, false);
-    $timestamp = !empty($settlement['payment_date']) ? strtotime((string) $settlement['payment_date']) : false;
-    $recordedBy = trim(((string) ($settlement['creator_first_name'] ?? '')) . ' ' . ((string) ($settlement['creator_last_name'] ?? '')));
-    $settlementNotes = trim((string) ($settlement['notes'] ?? ''));
-    $recordNote = implode(' - ', array_filter([$settlementNotes, $recordedBy], static fn(string $part): bool => $part !== ''));
-
-    $settlementActions = $ledgerActions->settlement($settlement, $parentFinance ?? [], $patient_account['invoices'][$financeId] ?? []);
-
-    $financialLedgerRows[] = [
-        'row_kind' => 'settlement',
-        'parent_type' => $parentType,
-        'row_id' => 'settlement-' . $paymentId,
-        'payment_id' => $paymentId,
-        'finance_id' => $financeId,
-        'document_date' => $settlement['payment_date'] ?? null,
-        'document_date_iso' => !empty($settlement['payment_date']) ? substr((string) $settlement['payment_date'], 0, 10) : '',
-        'timestamp' => $timestamp ?: 0,
-        'record_label' => lang('Finance.' . $settlementLabel),
-        'record_note' => $recordNote,
-        'reference' => $reference,
-        'amount' => $signedAmount,
-        'booked_unit' => $settlement['booked_unit'] ?? null,
-        'method_label' => $settlementType === 'adjustment' ? '—' : $financeMethodLabel($settlement['payment_method'] ?? null),
-        'status_label' => lang('Finance.' . $settlementLabel),
-        'status_key' => 'recorded',
-        'can_pay' => false,
-        'can_correct' => false,
-        ...$settlementActions,
-        'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
-        'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
-    ];
-}
+[$financialLedgerRows, $removedReceipts] = $deferLedger ? [[], []] : $ledgerActions->rows(
+    $finances, $finance_settlements ?? [], $patient_account ?? [], $receipt_restrictions ?? [],
+    $eligibleInvoices, $clinicalSourcesByFinanceId, $providerPayoutsByFinanceId
+);
+if (!$deferLedger) $ledgerCount = count($financialLedgerRows);
 
 // Only a single outstanding invoice is an unambiguous payment destination.
 $patientPaymentUrl = null;
@@ -393,15 +251,6 @@ if ($canEditFinance && $openInvoiceId > 0) {
         ? workflow_context_url('finance/' . $openInvoiceId, $patientContextReturnTo) . '#record-payment'
         : site_url('finance/statements?kind=patient&account=' . (int) $patient['id'] . '&task=receive');
 }
-
-usort($financialLedgerRows, static function (array $a, array $b): int {
-    $timeCompare = (int) ($b['timestamp'] ?? 0) <=> (int) ($a['timestamp'] ?? 0);
-    if ($timeCompare !== 0) {
-        return $timeCompare;
-    }
-
-    return strcmp((string) ($b['row_id'] ?? ''), (string) ($a['row_id'] ?? ''));
-});
 
 $patientFileFacts = [
     [lang('UI.patientDateOfBirth'), !empty($patient['date_of_birth']) ? formatDate($patient['date_of_birth']) : lang('UI.patientNotProvided')],
@@ -575,7 +424,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <?php if (!isset($balance_summary)): ?>
                 <a class="button secondary" href="<?= esc(site_url($patientContextReturnTo.'?balance=1#patient-balance'), 'attr') ?>"><?= esc(lang('Finance.balanceDue')) ?></a>
             <?php elseif (isset($balance_summary['net_cents'])): $net = $balance_summary['net_cents']; ?>
-                <p id="patient-balance"><?= esc(lang($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes')) ?>
+                <p id="patient-balance"><?= esc(\App\Services\PatientLedgerActions::balanceLabel($net)) ?>
                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native(abs($net) / 100, $balance_summary['unit'])) ?></bdi></p>
             <?php else: ?>
                 <p id="patient-balance"><?= esc(lang('Finance.reviewAccount')) ?></p>

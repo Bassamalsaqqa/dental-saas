@@ -25,22 +25,27 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
         );
     ?>
         <?php if ($net !== null): ?>
-            <h2><?= esc(lang($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes')) ?>
+            <h2><?= esc(\App\Services\PatientLedgerActions::balanceLabel($net)) ?>
                 <bdi dir="ltr"><?= esc($money(abs($net))) ?></bdi></h2>
             <?php unset($amounts['Finance.balanceDue']); ?>
         <?php else: ?>
             <p class="form-notice"><?= esc(lang('Finance.reviewAccount')) ?></p>
         <?php endif ?>
-        <details<?= $net === null || ($patient_account['available_cents'] > 0 && $net + $patient_account['available_cents'] > 0) ? ' open' : '' ?>>
+        <?php if ($net !== null && $patient_account['available_cents'] > 0 && $net + $patient_account['available_cents'] > 0): ?>
+        <dl class="patient-statement">
+            <div><dt><?= esc(lang('Finance.invoiceOutstanding')) ?></dt>
+                <dd><bdi dir="ltr"><?= esc($money($net + $patient_account['available_cents'])) ?></bdi></dd></div>
+            <div><dt><?= esc(lang('Finance.unappliedMoney')) ?></dt>
+                <dd><bdi dir="ltr"><?= esc($money($patient_account['available_cents'])) ?></bdi></dd></div>
+        </dl>
+        <?php elseif ($net !== null): ?>
+            <?php $amounts = [
+                'Finance.invoiceOutstanding'=>$money($net + $patient_account['available_cents']),
+                'Finance.unappliedMoney'=>$money($patient_account['available_cents']),
+            ] + $amounts; ?>
+        <?php endif ?>
+        <details<?= $net === null ? ' open' : '' ?>>
             <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
-            <?php if ($net !== null): ?>
-            <dl class="patient-statement">
-                <div><dt><?= esc(lang('Finance.invoiceOutstanding')) ?></dt>
-                    <dd><bdi dir="ltr"><?= esc($money($net + $patient_account['available_cents'])) ?></bdi></dd></div>
-                <div><dt><?= esc(lang('Finance.unappliedMoney')) ?></dt>
-                    <dd><bdi dir="ltr"><?= esc($money($patient_account['available_cents'])) ?></bdi></dd></div>
-            </dl>
-            <?php endif ?>
             <dl class="patient-statement">
                 <?php foreach ($amounts as $label => $value): ?>
                     <div><dt><?= esc(lang($label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
@@ -166,7 +171,7 @@ if ($largeLedger) {
                                 </td>
                                 <td>
                                     <div class="patient-record-main">
-                                        <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?><?php if ($settlementPaymentId > 0): ?> <bdi dir="ltr">#<?= $settlementPaymentId ?></bdi><?php endif ?></div>
+                                        <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?></div>
                                         <?php if ($ledgerRow['record_note'] !== ''): ?>
                                             <div class="patient-record-subtitle"><?= esc($ledgerRow['record_note']) ?></div>
                                         <?php endif ?>
@@ -175,6 +180,7 @@ if ($largeLedger) {
                                 <td>
                                     <div class="patient-record-main">
                                         <div class="patient-record-title"><?= esc($ledgerRow['reference']) ?></div>
+                                        <?php if ($settlementPaymentId > 0): ?><small><bdi dir="ltr">#<?= $settlementPaymentId ?></bdi></small><?php endif ?>
                                     </div>
                                 </td>
                                 <?php if ($showSources): ?>
@@ -210,7 +216,7 @@ if ($largeLedger) {
                                 <td><?= esc($ledgerRow['method_label']) ?></td>
                                 <td >
                                     <span >
-                                        <?= esc($ledgerRow['status_label']) ?>
+                                        <?= $ledgerRow['status_label'] === $ledgerRow['record_label'] ? '—' : esc($ledgerRow['status_label']) ?>
                                     </span>
                                 </td>
                                 <td >
@@ -230,11 +236,21 @@ if ($largeLedger) {
                                         <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
                                             <?php
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
-                                            $correctUrl = $correction . '#receipt-links';
-                                            foreach (($ledgerRow['operations'] ?? []) as $operation): ?>
-                                                <a href="<?= esc($correction . '&receipt_action=' . $operation . '#receipt-links', 'attr') ?>" data-ledger-action="<?= esc($operation) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.' . $operation)) ?></a>
-                                            <?php endforeach ?>
-                                            <a href="<?= esc($correctUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                            $operations = $ledgerRow['operations'] ?? [];
+                                            $main = array_intersect(['apply', 'replace'], $operations);
+                                            $more = array_diff($operations, $main);
+                                            $action = static function (string $op) use ($correction): void {
+                                                $url = $correction . ($op === 'correct' ? '' : '&receipt_action='.$op) . '#receipt-links'; ?>
+                                                <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= esc($op) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
+                                            <?php };
+                                            if (!$operations) $action('correct');
+                                            foreach ($main as $op) $action($op);
+                                            if ($more): ?>
+                                                <details class="ledger-more">
+                                                    <summary><?= esc(lang('Finance.morePaymentActions')) ?></summary>
+                                                    <?php foreach ($more as $op) $action($op); ?>
+                                                </details>
+                                            <?php endif ?>
                                         <?php endif; ?>
                                     </div>
                                     <?php if (!empty($ledgerRow['restriction_reason'])): ?>
@@ -253,6 +269,20 @@ if ($largeLedger) {
         <p ><?= esc(lang($largeLedger ? 'Studio.emptyList' : 'UI.patientNoFinancialRecords')) ?></p>
     </div>
     <?php endif; ?>
+    <?php if (!empty($removedReceipts)): ?>
+        <details class="patient-finance-trace ledger-removed">
+            <summary><?= esc(lang('Finance.removedPayments')) ?> (<?= count($removedReceipts) ?>)</summary>
+            <?php foreach ($removedReceipts as $removed):
+                $historyUrl = workflow_context_url('finance/'.$removed['finance_id'], $ledgerReturnTo)
+                    . ($removed['payment_id'] ? '#receipt-'.$removed['payment_id'] : '#receipt-links'); ?>
+                <a class="patient-table-action" href="<?= esc($historyUrl, 'attr') ?>">
+                    <bdi><?= esc($removed['reference']) ?></bdi>
+                    <bdi><?= esc($removed['document_date'] ? formatDate($removed['document_date']) : '') ?></bdi>
+                    <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($removed['amount'], $removed['booked_unit'])) ?></bdi>
+                </a>
+            <?php endforeach ?>
+        </details>
+    <?php endif ?>
     <?php if (!empty($money_trail['has_records'])): ?>
         <details class="patient-finance-trace">
             <summary><?= esc(lang('UI.moneyTrailTitle')) ?></summary>

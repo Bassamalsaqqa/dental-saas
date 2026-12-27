@@ -11,6 +11,28 @@ use CodeIgniter\Test\CIUnitTestCase;
 
 final class EverydayAccountTest extends CIUnitTestCase
 {
+    public function testOnlyProvenInvoiceVoidsMoveToHistory(): void
+    {
+        $actions = new \App\Services\PatientLedgerActions(false, false, false, false);
+        $invoice = ['id'=>1, 'transaction_type'=>'invoice', 'booked_currency'=>'ILS'];
+        $original = ['id'=>2, 'finance_id'=>1, 'type'=>'payment', 'amount'=>'100.00', 'booked_unit'=>'ILS'];
+        $void = ['id'=>3, 'type'=>'void', 'related_payment_id'=>2] + $original;
+        $rows = static fn(array $entries) => $actions->rows([$invoice], $entries,
+            ['invoices'=>[1=>['due'=>10000]]], [], [], [], []);
+        [$visible, $history] = $rows([$original, $void]);
+        self::assertSame(['finance-1'], array_column($visible, 'row_id'));
+        self::assertSame(['settlement-2'], array_column($history, 'row_id'));
+        foreach ([
+            [$original, ['amount'=>'75.00'] + $void, ['id'=>4, 'type'=>'refund', 'amount'=>'25.00'] + $void],
+            [$original, ['booked_unit'=>null] + $void],
+            [$original, ['related_payment_id'=>null] + $void],
+        ] as $entries) {
+            [$visible, $history] = $rows($entries);
+            self::assertCount(count($entries) + 1, $visible);
+            self::assertSame([], $history);
+        }
+    }
+
     public function testInvoiceDiscountRoundsOnceAndCannotCompound(): void
     {
         self::assertSame('200.00', FinanceWebMoney::invoiceDiscount(1000, '20', 'percent', []));

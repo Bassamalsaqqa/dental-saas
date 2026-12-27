@@ -60,7 +60,7 @@
 <?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
 <?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
 <?php if (!empty($localDoctor)): ?>
-    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin, 'grantRetry'=>$grantRetry ?? false]) ?>
+    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin, 'loginRole'=>$loginRole ?? '', 'duties'=>$doctorDuties[$current_role_id ?? 0] ?? '', 'grantRetry'=>$grantRetry ?? false]) ?>
 <?php elseif (!empty($workspace)): ?>
     <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
     <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
@@ -423,6 +423,7 @@ if ($facts = array_filter($facts)): ?>
 </option>
 <?php endforeach; ?>
 </select>
+<?= view('users/partials/role_duties', ['duties'=>$doctorDuties ?? [], 'selected'=>$current_role_id ?? 0]) ?>
 </div>
 <p class="field-error" role="alert" data-staff-error tabindex="-1" hidden></p>
 <button class="button secondary" type="button" data-staff-review hidden><?= esc(lang('Studio.recordReviewNow')) ?></button>

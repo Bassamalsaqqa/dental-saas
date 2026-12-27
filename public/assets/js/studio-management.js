@@ -233,6 +233,15 @@ document.addEventListener('click', event => {
     else location.assign(link.href);
 });
 
+document.querySelectorAll('[data-role-duties]').forEach(note => {
+    const select = note.parentElement.querySelector('select');
+    const duties = JSON.parse(note.dataset.roleDuties);
+    const sync = () => { note.textContent = duties[select.value] || ''; };
+    select.addEventListener('change', sync);
+    select.form.addEventListener('reset', () => requestAnimationFrame(sync));
+    sync();
+});
+
 document.querySelectorAll('[data-doctor-login]').forEach(toggle => {
     const fields = toggle.form.querySelector('[data-login-fields]');
     const sync = () => {

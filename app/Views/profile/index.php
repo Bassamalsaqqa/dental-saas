@@ -35,9 +35,10 @@ $invalid = static fn(string $field): string => isset($errors[$field])
         </div>
     <?php endif ?>
 </header>
-<?php if (!empty($earnings)): ?>
+<?php if (isset($earnings)): ?>
 <section class="form-section" aria-labelledby="my-earnings">
     <h2 id="my-earnings"><?= esc(lang('Finance.myEarnings')) ?></h2>
+    <?php if (!$earnings): ?><p><?= esc(lang('Finance.noPersonalEarnings')) ?></p><?php endif ?>
     <?php foreach ($earnings as $entry): ?>
         <dl class="staff-provider-totals">
             <?php foreach (['earned'=>'earned','settled'=>'settled','due'=>'dueToMe'] as $field=>$label): ?>

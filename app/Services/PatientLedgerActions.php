@@ -16,6 +16,117 @@ final class PatientLedgerActions
         private bool $invoiceCorrections = false
     ) {}
 
+    public static function balanceLabel(int $net): string
+    {
+        return lang($net === 0 ? 'Finance.noNetBalance' : ($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes'));
+    }
+
+    public static function label(?string $value, string $fallback = 'UI.patientNa'): string
+    {
+        $value = trim((string)$value);
+        if ($value === '') return lang($fallback);
+        $key = 'Finance.' . ($value === 'bank_transfer' ? 'bankTransfer' : $value);
+        $label = lang($key);
+        return $label === $key ? ucfirst(str_replace('_', ' ', $value)) : $label;
+    }
+
+    /** Keep only reconciled cancellations out of ordinary rows. Never change the balances or the underlying history. */
+    private static function cancelledReceipts(array $parent, array $invoice, array $entries, ?array $projection): array
+    {
+        $unit = $parent['booked_currency'] ?? null;
+        if (ProviderCurrencySummary::currency($unit) === 'UNKNOWN') return [];
+        foreach ($entries as $entry) {
+            if (($entry['booked_unit'] ?? null) !== $unit || !is_numeric($entry['amount'] ?? null) || $entry['amount'] <= 0) return [];
+        }
+        if (($parent['transaction_type'] ?? '') === 'payment') {
+            return empty($parent['standalone_receipt_ambiguous']) && !empty($projection['effective'])
+                && !$projection['unknown'] && $projection['key'] === 'void' && count($entries) === 1
+                && $entries[0]['type'] === 'void' && (float)$entries[0]['amount'] === (float)$projection['void_base']
+                ? [0=>true] : [];
+        }
+        if (!isset($invoice['due'])) return [];
+        $voided = \App\Models\FinancePaymentModel::receiptReversalPreview($entries, 0)['fully_voided'];
+        // A refund followed by a partial cancellation must still explain the returned cash.
+        foreach ($entries as $entry) {
+            if ($entry['type'] === 'refund') unset($voided[(int)($entry['related_payment_id'] ?? 0)]);
+        }
+        return $voided;
+    }
+
+    public function rows(array $documents, array $settlements, array $account, array $restrictions,
+        array $eligible, array $sources, array $payouts): array
+    {
+        $rows = $history = $byDocument = $hasVoid = [];
+        foreach ($settlements as $payment) {
+            $byDocument[$payment['finance_id']][] = $payment;
+            if ($payment['type'] === 'void') $hasVoid[$payment['finance_id']] = true;
+        }
+        foreach ($documents as $document) {
+            $id = (int)$document['id'];
+            $type = strtolower($document['transaction_type'] ?? 'invoice');
+            $invoice = $account['invoices'][$id] ?? [];
+            $status = strtolower($invoice['status'] ?? $document['payment_status'] ?? '');
+            $amount = $invoice['charge'] ?? $document['total_amount'] ?? (($document['amount'] ?? 0)
+                - ($document['discount_amount'] ?? 0) + ($document['tax_amount'] ?? 0));
+            $direct = $type === 'payment';
+            $projection = $direct ? StandaloneReceiptProjection::status($document, $document['booked_currency'] ?? null) : null;
+            $entries = $byDocument[$id] ?? [];
+            $voided = isset($hasVoid[$id]) ? self::cancelledReceipts($document, $invoice, $entries, $projection) : [];
+            $base = [
+                'finance_id'=>$id, 'reference'=>$document['transaction_id'] ?? '#'.$id,
+                'clinical_sources'=>$sources[$id] ?? [], 'provider_payouts'=>$payouts[$id] ?? [],
+            ];
+            $date = MoneyTrailService::ledgerDate($document);
+            $service = $document['service_type'] ?? '';
+            $row = $base + [
+                'row_kind'=>'finance', 'row_id'=>'finance-'.$id, 'payment_id'=>0,
+                'collection_date'=>$direct ? ($document['paid_date'] ?? null) : null,
+                'posting_date'=>$direct ? ($document['transaction_date'] ?? null) : null,
+                'record_label'=>self::label($type, 'UI.patientUnknown'),
+                'record_note'=>implode(' - ', array_filter([trim($document['description'] ?? ''),
+                    $service && $service !== 'other' ? self::label($service) : ''])),
+                'amount'=>(float)$amount * (in_array($type, ['refund','expense'], true) ? -1 : 1),
+                'booked_unit'=>$document['booked_currency'] ?? null,
+                'method_label'=>self::label($document['payment_method'] ?? null),
+                'status_label'=>!empty($projection['effective']) ? lang($projection['label_key']) : self::label($status),
+                'receipt_status'=>!empty($projection['effective']) ? $projection : null,
+            ] + self::date($date);
+            if (isset($voided[0])) {
+                $history[] = $row;
+                continue;
+            }
+            $rows[] = $row + $this->document($document, $status, $projection, $restrictions[$id] ?? null,
+                $account['receipt_credits'][$id] ?? null, $eligible);
+            foreach ($entries as $payment) {
+                $kind = $payment['type'];
+                $paymentId = (int)$payment['id'];
+                if ($kind === 'void' && isset($voided[$payment['related_payment_id'] ?? 0])) continue;
+                [, $label] = FinanceDocumentSummary::receipt($kind, false);
+                $by = trim(($payment['creator_first_name'] ?? '').' '.($payment['creator_last_name'] ?? ''));
+                $entry = $base + [
+                    'row_kind'=>'settlement', 'parent_type'=>$type, 'row_id'=>'settlement-'.$paymentId, 'payment_id'=>$paymentId,
+                    'record_label'=>lang('Finance.'.$label), 'record_note'=>implode(' - ', array_filter([trim($payment['notes'] ?? ''), $by])),
+                    'amount'=>max(0, (float)($payment['amount'] ?? 0)) * (in_array($kind, ['refund','void'], true) ? -1 : 1),
+                    'booked_unit'=>$payment['booked_unit'] ?? null,
+                    'method_label'=>$kind === 'adjustment' ? '—' : self::label($payment['payment_method'] ?? null),
+                    'status_label'=>lang('Finance.'.$label),
+                ] + self::date($payment['payment_date'] ?? null);
+                if ($kind === 'payment' && isset($voided[$paymentId])) $history[] = $entry;
+                else $rows[] = $entry + $this->settlement($payment, $document, $invoice);
+            }
+        }
+        $latest = static fn($a, $b) => ($b['timestamp'] <=> $a['timestamp']) ?: strcmp($b['row_id'], $a['row_id']);
+        usort($rows, $latest);
+        usort($history, $latest);
+        return [$rows, $history];
+    }
+
+    private static function date(?string $date): array
+    {
+        return ['document_date'=>$date, 'document_date_iso'=>substr((string)$date, 0, 10),
+            'timestamp'=>$date ? (strtotime($date) ?: 0) : 0];
+    }
+
     public function canAllocate(): bool
     {
         return $this->canEdit && $this->writesEnabled && !$this->sessionRestricted;

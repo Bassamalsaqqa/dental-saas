@@ -75,9 +75,10 @@ final class ActivityHistoryTest extends CIUnitTestCase
             $unknown = History::present(['metadata'=>'{"amount":200,"currency":"USD"}'] + $row, false, true);
             self::assertSame([], $unknown['details'], 'No invented booked unit');
             foreach (['invoice_credit_applied','invoice_credit_application_returned'] as $event) {
-                $credit = ['action'=>$event] + $row;
+                $credit = ['action'=>$event, 'metadata'=>json_encode(['target_reference'=>'INV-A12'] + $meta)] + $row;
                 self::assertSame([], History::present($credit, false)['details']);
                 $details = History::present($credit, false, true)['details'];
+                self::assertSame('INV-A12', $details[lang('ActivityLog.linkedReference')]);
                 self::assertSame('0.00 ILS', $details[lang('ActivityLog.linkedDueBefore')]);
                 self::assertSame('50.00 ILS', $details[lang('ActivityLog.linkedDueAfter')]);
                 self::assertSame($event === 'invoice_credit_application_returned' ? $meta['reason'] : null,

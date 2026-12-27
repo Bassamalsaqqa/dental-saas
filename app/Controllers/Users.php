@@ -132,7 +132,8 @@ class Users extends BaseController
                 }
             }
             ['roles' => $roles, 'names' => $names] = $this->roleModel->staffRoleDirectory((int) $clinicId);
-            $roleReviews = MembershipReview::roles($roles);
+            $doctorDuties = [];
+            $roleReviews = MembershipReview::roles($roles, null, $doctorDuties);
             $events = MembershipReview::latest(array_column($data['users'], 'membership_id'));
             foreach ($data['users'] as $user) {
                 $user->membership_revision = MembershipReview::of([
@@ -146,7 +147,7 @@ class Users extends BaseController
                 $user->role_name = $names[$user->role_id] ?? $user->role_name;
             }
             $data += [
-                'roleReviews' => $roleReviews,
+                'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties,
                 'title' => lang('UI.menuUserManagement'),
                 'bookable' => array_fill_keys($bookable, true),
                 'roles' => self::roleOptions($roles, $names),
@@ -258,7 +259,8 @@ class Users extends BaseController
             $rolesData = array_filter($rolesData, static fn(array $role): bool =>
                 \App\Services\ProviderDirectoryService::isDoctorRole((string) $role['slug'], (int) ($role['is_doctor'] ?? 0)));
         }
-        $roleReviews = MembershipReview::roles($rolesData);
+        $doctorDuties = [];
+        $roleReviews = MembershipReview::roles($rolesData, null, $doctorDuties);
         if ($doctorOnly) {
             if ($bookingKey) {
                 $bookingDraft = session()->getTempdata($bookingKey);
@@ -277,7 +279,7 @@ class Users extends BaseController
                     $doctorRetry = ['input'=>$retry['draft']] + $retry;
                 }
             }
-            $standard = array_filter($rolesData, static fn(array $role): bool => $role['slug'] === 'doctor');
+            $standard = array_filter($rolesData, static fn(array $role): bool => $role['slug'] === 'doctor' && !empty($role['is_system']) && $role['clinic_id'] === null);
             if (!$doctorRetry && count($standard) === 1) {
                 $defaultRole = reset($standard)['id'];
             }
@@ -292,7 +294,7 @@ class Users extends BaseController
             'doctorRetry' => $doctorRetry,
             'languageRetry' => $doctorRetry['languageRetry'] ?? null,
             'defaultRole' => $defaultRole,
-            'roleReviews' => $roleReviews,
+            'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties,
             'roles' => $roles,
             'departments' => $this->getDepartments(),
             'loadSelect2' => true,
@@ -464,7 +466,8 @@ class Users extends BaseController
         $currentRoleId = (int) ($userRole['id'] ?? 0);
         ['roles' => $assignableRoles, 'names' => $names] = $this->roleModel->staffRoleDirectory((int) $clinicId);
         $user->display_roles = $userRole ? self::roleOptions([$userRole], $names) : [];
-        $roleReviews = MembershipReview::roles($assignableRoles);
+        $doctorDuties = [];
+        $roleReviews = MembershipReview::roles($assignableRoles, null, $doctorDuties);
         $user->activation_revision = MembershipReview::activation($user->membership_revision, $roleReviews[$currentRoleId] ?? '');
 
         $currentUserData = $this->getUserDataForView();
@@ -500,6 +503,7 @@ class Users extends BaseController
             'localDoctor' => $localDoctor,
             'payrollContextBlocked' => $canViewFinance && !$this->inClinic((int) $clinicId),
             'manageLogin' => $manageLogin,
+            'loginRole' => $names[$currentRoleId] ?? '',
             'workspace' => $workspace,
             'commissionMember' => $scheduleProvider && $canViewFinance && isset($membership['earning_basis'])
                 && (new \App\Services\ProviderEarnings(\Config\Database::connect()))->enabled()
@@ -510,7 +514,7 @@ class Users extends BaseController
             'viewed_user' => $user,
             'viewed_user_roles' => $user->display_roles,
             'assignable_roles' => self::roleOptions($assignableRoles, $names),
-            'roleReviews' => $roleReviews,
+            'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties,
             'departments' => $this->getDepartments(),
             'current_role_id' => $currentRoleId,
             'is_self' => $isSelf,
@@ -616,10 +620,11 @@ class Users extends BaseController
         $user->current_role_id = $currentRoleId;
         $roles = array_column(self::roleOptions($rolesData, $names), 'name', 'id');
 
-        $roleReviews = MembershipReview::roles($rolesData);
+        $doctorDuties = [];
+        $roleReviews = MembershipReview::roles($rolesData, null, $doctorDuties);
         $user->activation_revision = MembershipReview::activation($user->membership_revision, $roleReviews[$currentRoleId] ?? '');
         $data = [
-            'roleReviews' => $roleReviews,
+            'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties,
             'title' => 'Edit User',
             'credentiallessDoctor' => $user->email === null && $userRole
                 && \App\Services\ProviderDirectoryService::isDoctorRole($userRole['slug'], (int) $userRole['is_doctor']),
