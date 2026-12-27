@@ -42,7 +42,12 @@ $canOpenAppointment = $v4Can('appointments', 'view');
                             'status_label' => $appointmentStatusKey ?: lang('UI.patientUnknown'),
                         ]);
                         $appointmentTypeLabel = \App\Libraries\AppointmentLabels::type((string) ($apt['appointment_type'] ?? ''));
-                        $appointmentChairLabel = trim((string) ($apt['chair_name'] ?? '')) !== '' ? (string) $apt['chair_name'] : lang('UI.appointmentChairDefault');
+                        $doctorId = (int) ($apt['provider_user_id'] ?? 0);
+                        $snapshot = trim((string) ($apt['chair_name'] ?? ''));
+                        $doctorLabel = $doctorId > 0
+                            ? \App\Libraries\ProviderDisplayLabel::forOption($doctorId, $snapshot)
+                            : ($snapshot === '' ? lang('DoctorScheduling.unassignedDoctor')
+                                : \App\Libraries\ProviderDisplayLabel::forUnassignedOption($snapshot));
                         $appointmentReturn = $historyNavigation['appointments']['return'] ?? $patientContextReturnTo;
                         $appointmentUrl = workflow_context_url('appointment/' . $apt['id'], $appointmentReturn);
                         ?>
@@ -54,7 +59,7 @@ $canOpenAppointment = $v4Can('appointments', 'view');
                             <td>
                                 <div class="patient-record-title"><?= esc($appointmentTypeLabel) ?></div>
                                 <div>
-                                    <?= esc(\App\Libraries\ProviderDisplayLabel::forOption($apt['provider_user_id'] ?? null, $appointmentChairLabel)) ?>
+                                    <bdi><?= esc($doctorLabel) ?></bdi>
                                     <?php if ($roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($apt)): ?><div><?= esc(lang('ClinicRooms.required')) ?>: <?= esc($roomLabel) ?></div><?php endif; ?>
                                 </div>
                                 <?php if ($appointmentClinicalCount > 0): ?>

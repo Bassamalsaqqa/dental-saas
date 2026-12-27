@@ -226,7 +226,9 @@ namespace {
     $fixture->query = ['account'=>'44'];
     $empty = $controller->printStatement()->body;
     $interactiveEmpty = $controller->statements();
-    check(substr_count($interactiveEmpty, lang('Finance.statementEmpty')) === 1
+    check(substr_count($interactiveEmpty, lang('Finance.statementEmptyAllHistory')) === 1
+        && !str_contains($interactiveEmpty, lang('Finance.statementEmpty'))
+        && !str_contains($empty, lang('Finance.statementEmptyAllHistory'))
         && !str_contains($interactiveEmpty, lang('Finance.statementNoEvents'))
         && !str_contains($interactiveEmpty, lang('Finance.statementMovementHelp'))
         && !str_contains($interactiveEmpty, lang('Finance.invoiceOutstanding'))

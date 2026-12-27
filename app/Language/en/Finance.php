@@ -926,6 +926,7 @@ return [
     'statementBaseUnits' => 'Balances are grouped by the currency recorded at booking. Different currencies are shown separately. Unknown means the recorded currency could not be verified.',
     'statementTotals' => 'Account totals',
     'statementDocuments' => 'Transaction records',
+    'statementEmptyAllHistory' => 'No transactions have been recorded for this account.',
     'statementEmpty' => 'No transaction records for this account through the selected end date.',
     'statementInvalidFilters' => 'Choose a valid account type and date range.',
     'receiptBillLink' => 'Prepare supplier bill',

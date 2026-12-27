@@ -31,7 +31,7 @@ $fieldLabel = static function (string $key) use ($interactive): string {
     ?>
         <h3><?= esc($balance['label']) ?> <bdi dir="ltr"><?= esc($money($balance['net'])) ?></bdi></h3>
         <?php if ($interactive && $kind === 'patient' && !$start && !$end && !empty($balance['verified_empty'])): ?>
-            <p><?= esc(lang('Finance.statementEmpty')) ?></p>
+            <p><?= esc(lang('Finance.statementEmptyAllHistory')) ?></p>
         </section>
         <?php return; endif ?>
         <p><?= esc(lang('Finance.invoiceOutstanding')) ?> <bdi dir="ltr"><?= esc($money($balance['gross'])) ?></bdi>

@@ -5,11 +5,15 @@ define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require APPPATH . 'Libraries/StudioContext.php';
 require APPPATH . 'Libraries/ProviderDisplayLabel.php';
 require APPPATH . 'Libraries/AppointmentRoomLabel.php';
+require APPPATH . 'Libraries/AppointmentLabels.php';
+require APPPATH . 'Services/PatientWorkspaceTimelinePresenter.php';
 require APPPATH . 'Views/layouts/partials/studio_icons.php';
 
 function esc($value, $context = 'html') { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
 function base_url($path) { return '/' . $path; }
 function workflow_context_url($path, $context) { return base_url($path) . '?from=' . $context; }
+function formatDate($value) { return $value; }
+function view($path, $data) { return ''; }
 function formatTime($value) { return $value; }
 function csrf_field() { return ''; }
 function session($key) { return null; }
@@ -54,6 +58,19 @@ foreach (['en', 'ar'] as $locale) {
         verify($card->evaluate('string(//small[2]/bdi)') === '#4 - غرفة 2', 'isolated numbered room');
         verify($card->evaluate('string(//small[2])') === lang('ClinicRooms.required') . ': #4 - غرفة 2', 'room snapshot');
         verify($card->evaluate('string(//a/@href)') === '/appointment/9?from=appointments', 'return link');
+    }
+    $unassigned = lang('DoctorScheduling.unassignedDoctor');
+    foreach ([
+        [42, null, '#42'],
+        [null, ' ', $unassigned],
+        [0, 'سامي <old>', $unassigned . ' - سامي <old> (' . lang('DoctorScheduling.legacyStoredChairOption') . ')'],
+        [42, 'سامي <old>', 'سامي <old> - #42'],
+    ] as [$id, $name, $label]) {
+        $history = renderPartial('patient/partials/workspace_appointments', [
+            'appointments'=>[array_replace($visit, ['appointment_date'=>'2026-12-27', 'provider_user_id'=>$id, 'chair_name'=>$name])],
+            'patientContextReturnTo'=>'patient', 'isRtl'=>$locale === 'ar', 'v4Can'=>static fn() => false,
+        ]);
+        verify($history->evaluate('string(//tbody/tr/td[2]/div/bdi)') === $label, 'patient history doctor ' . $label);
     }
     $visit['room_name_snapshot'] = str_repeat('Room <A> ', 12);
     $card = renderPartial('components/workflows/appointment_record', [
