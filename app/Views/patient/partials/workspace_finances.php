@@ -51,15 +51,6 @@ if (count($financialLedgerRows) > 100) {
                 'Finance.unappliedMoney'=>$money($patient_account['available_cents']),
             ] + $amounts; ?>
         <?php endif ?>
-        <div id="account-credit" tabindex="-1">
-            <?php if (!empty($credit_message)): ?>
-                <p class="form-notice" role="status"><?= esc(lang('ReceiptLink.'.$credit_message)) ?></p>
-            <?php endif ?>
-            <?php if (isset($ledgerActions) && $ledgerActions->canAllocate() && !empty($eligibleInvoices) && array_filter($patient_account['receipt_credits'] ?? [])): ?>
-                <a class="button primary" data-ledger-action="credit"
-                   href="<?= esc(workflow_context_url('patient/'.(int)$patient['id'].'/credit', $ledgerReturnTo), 'attr') ?>"><?= esc(lang('ReceiptLink.applyCredit')) ?></a>
-            <?php endif ?>
-        </div>
         <details<?= $net === null ? ' open' : '' ?>>
             <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
             <dl class="patient-statement">
@@ -69,11 +60,19 @@ if (count($financialLedgerRows) > 100) {
             </dl>
         </details>
     <?php endif ?>
-    <div class="management-actions">
+    <?php $offerCredit = !empty($patient_account['can_apply_credit']) && isset($ledgerActions) && $ledgerActions->canAllocate(); ?>
+    <?php if (!empty($credit_message)): ?>
+        <p class="form-notice" role="status" tabindex="-1" id="credit-status"><?= esc(lang('ReceiptLink.'.$credit_message)) ?></p>
+    <?php endif ?>
+    <div class="management-actions" id="account-credit" tabindex="-1">
+        <?php if ($offerCredit): ?>
+            <a class="button primary" data-ledger-action="credit"
+               href="<?= esc(workflow_context_url('patient/'.(int)$patient['id'].'/credit', $ledgerReturnTo), 'attr') ?>"><?= esc(lang('ReceiptLink.applyCredit')) ?></a>
+        <?php endif ?>
         <?php if ($v4Can('finance', 'create')): ?>
-            <button class="button primary" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc(lang('Finance.receiveInvoicePayment')) ?></button>
+            <button class="button <?= $offerCredit ? 'secondary' : 'primary' ?>" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc(lang($offerCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?></button>
         <?php elseif (!empty($patientPaymentUrl)): ?>
-            <a class="button primary" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+            <a class="button <?= $offerCredit ? 'secondary' : 'primary' ?>" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang($offerCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?></a>
         <?php endif ?>
         <?php if (!empty($patient['id']) && $v4Can('finance', 'view')): ?>
             <a class="button secondary" href="<?= esc(site_url('finance/statements?kind=patient&account=' . (int) $patient['id']), 'attr') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>

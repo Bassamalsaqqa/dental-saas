@@ -2635,14 +2635,76 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $edited['amounts'][$a] = '799.99';
         $second = $this->postFinance($path, $edited);
         $second->assertOK();
-        self::assertNotSame($token, $key($second->getBody()));
+        $edited['key'] = $key($second->getBody());
+        self::assertNotSame($token, $edited['key']);
+        self::assertSame(3, substr_count($second->getBody(), lang('ReceiptLink.creditLeft')));
+        self::assertStringContainsString('799.99', $second->getBody());
         self::assertSame(860000, $due());
-        $saved = $this->postFinance($path, $fields);
+        // Independent money cannot invalidate a preview limited to the selected receipts and invoice.
+        $other = $this->record(500, true);
+        $saved = $this->postFinance($path, $edited);
         $saved->assertRedirect();
         self::assertStringContainsString($return, $saved->getRedirectUrl());
-        self::assertSame(691000, $due());
-        $this->postFinance($path, $fields)->assertRedirect();
-        self::assertSame(691000, $due());
+        self::assertSame(691001, $due());
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        self::assertSame([], $service::history($this->db, $this->clinic, $other));
+        // Original acknowledgement lost. A later release and void must survive exact replay.
+        $this->previewAndConfirm($service, $b, $this->linkRequest('release', ['from'=>$invoice,'amount'=>'500']));
+        $this->previewAndConfirm($service, $b, $this->linkRequest('void'));
+        $this->postFinance($path, $edited)->assertRedirect();
+        $account = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.creditReplayed'), $account);
+        self::assertSame(741001, $due());
+    }
+
+    public function testCreditConfirmationKeepsEditableDraftAfterPeriodOrCurrencyRollback(): void
+    {
+        $this->ensureLinkSchema();
+        if (!$this->db->tableExists('finance_periods')) self::markTestSkipped('Requires optional finance periods schema.');
+        $invoice = $this->record(100);
+        $receipt = $this->record(50, true);
+        $path = "/patient/{$this->patient}/credit";
+        $html = $this->withSession()->get($path)->getBody();
+        self::assertSame(1, preg_match('/name="key" value="([a-f0-9]{32})"/', $html, $matches));
+        $fields = ['invoice'=>(string)$invoice, 'amounts'=>[$receipt=>'50.00'], 'reason'=>lang('ReceiptLink.creditReason'),
+            'note'=>'', 'confirm'=>'1', 'key'=>$matches[1]];
+        $this->db->table('finance_periods')->insert(['clinic_id'=>$this->clinic, 'through_day'=>$this->day()]);
+        $period = $this->db->insertID();
+        try {
+            $blocked = $this->postFinance($path, $fields)->getBody();
+            self::assertStringContainsString(lang('ReceiptLink.creditPeriodClosed'), $blocked);
+            self::assertStringContainsString('name="amounts['.$receipt.']" value="50.00"', $blocked);
+            self::assertStringNotContainsString('name="confirm" value="1"', $blocked);
+            self::assertStringNotContainsString('value="50.00" readonly', $blocked);
+        } finally {
+            $this->db->table('finance_periods')->where(['clinic_id'=>$this->clinic,'id'=>$period])->delete();
+        }
+        $preview = $this->postFinance($path, $fields)->getBody();
+        self::assertSame(1, preg_match('/name="key" value="([a-f0-9]{32})"/', $preview, $matches));
+        $fields['key'] = $matches[1];
+        $this->setting('currency', 'USD');
+        $blocked = $this->postFinance($path, $fields)->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.creditReviewRequired'), $blocked);
+        self::assertStringNotContainsString('name="confirm" value="1"', $blocked);
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $this->clinic, $invoice));
+    }
+
+    public function testCreditCannotCrossClinicDayOrActor(): void
+    {
+        $this->ensureLinkSchema();
+        $this->setting('timezone', 'Pacific/Pago_Pago');
+        $invoice = $this->record(100);
+        $receipt = $this->record(50, true);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $input = $this->creditInput($invoice, [$receipt=>50]);
+        $apply = fn($actor, $revision=null) => $service->applyCredit($this->clinic, $actor, $this->patient, $input, $revision);
+        $revision = $apply($this->actor)['current'];
+        $this->rejectCode(fn() => $apply($this->providers[0], $revision), 'RECEIPT_UNAUTHORIZED');
+        $before = $this->day();
+        $this->setting('timezone', 'Pacific/Kiritimati');
+        self::assertNotSame($before, $this->day());
+        $this->reject(fn() => $apply($this->actor, $revision));
+        self::assertSame([], $service::history($this->db, $this->clinic, $invoice));
     }
 
     public function testApplyExistingCreditOnceWithIndependentReleaseAndVoid(): void

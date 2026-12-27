@@ -919,18 +919,31 @@ class Patient extends BaseController
                     static fn($value) => !is_string($value) || strlen($value) > 1000)) {
                 return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
             }
-            if (isset($held['revision']) && ($input['confirm'] ?? null) === '1'
+            $exact = isset($held['revision']) && ($input['confirm'] ?? null) === '1'
                 && $draft['amounts'] === $held['draft']['amounts'] && $draft['reason'] === $held['draft']['reason']
-                && $draft['note'] === $held['draft']['note'] && $draft['invoice'] === $held['draft']['invoice']) {
+                && $draft['note'] === $held['draft']['note'] && $draft['invoice'] === $held['draft']['invoice'];
+            if (!$exact && !empty($held['retry'])) {
+                $draft = $held['draft'];
+                return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
+                    + ['message'=>'creditUncertain', 'retry'=>true]);
+            }
+            if ($exact) {
                 try {
-                    $service->applyCredit($clinic, $actor, $id, $held['terms'], $held['revision']);
-                    return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'creditSaved');
+                    $result = $service->applyCredit($clinic, $actor, $id, $held['terms'], $held['revision']);
+                    return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $result['replayed'] ? 'creditReplayed' : 'creditSaved');
                 } catch (\App\Services\FinanceSettlementConflict $error) {
                     $message = $service::conflictMessageKey($error->reason);
+                    if (in_array($error->reason, ['CREDIT_PERIOD_CLOSED', 'CREDIT_REVIEW_REQUIRED'], true)) {
+                        unset($held['revision'], $held['retry']);
+                        $held['display']['review'] = null;
+                        session()->setTempdata($scope.$key, $held, 600);
+                        return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
+                    }
                 } catch (\Throwable $error) {
                     // Uncertain commit. Keep the same key and allow only an exact retry.
+                    session()->setTempdata($scope.$key, ['retry'=>true] + $held, 600);
                     return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
-                        + ['message'=>'locked', 'retry'=>true]);
+                        + ['message'=>'creditUncertain', 'retry'=>true]);
                 }
             }
         }
@@ -941,21 +954,8 @@ class Patient extends BaseController
         }
         $trail = (new MoneyTrailService($db, false))->forPatient($clinic, $id, true);
         $documents = MoneyTrailService::patientFinanceRows($trail);
-        $payments = [];
-        foreach ($trail['payment_rows'] as $row) $payments[$row['finance_id']][] = $row;
-        $restrictions = $service->batchLedgerRestrictions($clinic, $documents, $today, $payments);
-        $credits = $service->patientCredits($clinic, $documents, $today, $restrictions);
-        $account = \App\Services\FinanceDocumentSummary::patientAccount($documents, $trail['payment_rows'],
-            (new \App\Services\FinanceObligationReadService($db))->patientPositions($clinic, $id), $unit, $today, $credits);
-        $net = $account['net_cents'];
-        $available = $account['available_cents'];
-        $sources = [];
-        foreach ($documents as $row) {
-            $source = (int)$row['id'];
-            if (($credits[$source] ?? 0) > 0 && $row['currency'] === $unit) {
-                $sources[$source] = ['number'=>$row['transaction_id'], 'date'=>$row['paid_date'], 'free'=>$credits[$source]];
-            }
-        }
+        [$credits] = $service->patientCreditState($clinic, $documents, $today, $trail['payment_rows']);
+        $sources = $service::creditSources($documents, $credits, $unit);
         $choices = $service->annotateChoices($clinic, $id, $unit, $today,
             (new \App\Services\FinanceStatementReadService($db))->openInvoices($clinic, $id, $unit, $page, true));
         $invoices = array_column(array_filter($choices['rows'], static fn($row) => $row['eligible']), null, 'id');
@@ -1010,7 +1010,7 @@ class Patient extends BaseController
             $message ??= 'noEligibleActions';
         }
         $title = lang('ReceiptLink.applyCredit');
-        $display = compact('title', 'unit', 'sources', 'invoices', 'net', 'available', 'review', 'page', 'pages');
+        $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages');
         if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
             + ['revision'=>$review['current'] ?? null], 600);
         return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
@@ -1252,16 +1252,18 @@ class Patient extends BaseController
         } elseif ($ledgerLoaded || $readBalance) {
             $positions = (new \App\Services\FinanceObligationReadService($historyDb))
                 ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
-            $paymentsByFinance = [];
-            foreach (($moneyTrail['payment_rows'] ?? []) as $payment) {
-                $paymentsByFinance[$payment['finance_id']][] = $payment;
-            }
             $receipts = new \App\Services\ReceiptAllocation($historyDb);
-            $receiptRestrictions = $receipts->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday, $paymentsByFinance);
-            $receiptCredits = $receipts->patientCredits((int) $clinicId, $finances, $clinicToday, $receiptRestrictions);
+            [$receiptCredits, $receiptRestrictions, $paymentsByFinance] = $receipts->patientCreditState(
+                (int)$clinicId, $finances, $clinicToday, $moneyTrail['payment_rows'] ?? []);
             $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
                 $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $receiptCredits
             );
+            if ($ledgerLoaded && $access['edit'] && $patientAccount['eligible'] && array_filter($receiptCredits)
+                && $receipts::correctionsAvailable($historyDb)) {
+                $unit = (new \App\Services\FinanceBookedCurrency($historyDb))->reportingUnit((int)$clinicId);
+                $patientAccount['can_apply_credit'] = $unit && $receipts::creditSources($finances, $receiptCredits, $unit)
+                    && $receipts->hasCreditDestination((int)$clinicId, (int)$id, $unit, $clinicToday, $patientAccount['eligible']);
+            }
             if ($ledgerLoaded && $financeSettlements
                 && !session('global_mode') && $access['edit']) {
                 $invoices = array_filter($finances, static fn(array $row): bool =>

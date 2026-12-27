@@ -33,7 +33,7 @@ $retry = !empty($retry);
             </nav>
         <?php endif ?>
     <?php if ($sources && $invoices): ?>
-    <form class="studio-form" method="post" action="<?= esc(site_url($path), 'attr') ?>" data-unsaved-form>
+    <form class="studio-form" method="post" action="<?= esc(site_url($path).'?'.http_build_query(['return_to'=>$return]), 'attr') ?>" data-unsaved-form>
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>
         <input type="hidden" name="rendered_clinic_id" value="<?= (int)$clinic ?>">
@@ -64,33 +64,29 @@ $retry = !empty($retry);
             <?php foreach (['reason'=>'creditWhy', 'note'=>'noteOptional'] as $field=>$label): ?>
                 <div class="form-field">
                     <label for="credit-<?= $field ?>"><?= $t($label) ?></label>
-                    <input id="credit-<?= $field ?>" name="<?= $field ?>" value="<?= esc($draft[$field], 'attr') ?>"
+                    <input dir="auto" id="credit-<?= $field ?>" name="<?= $field ?>" value="<?= esc($draft[$field], 'attr') ?>"
                            <?= $field === 'reason' ? 'required maxlength="240"' : 'maxlength="160"' ?> <?= $retry ? 'readonly' : '' ?>>
                 </div>
             <?php endforeach ?>
         </div>
         <?php if ($review): ?>
-            <section class="form-section" data-credit-preview>
-                <h2><?= $t('creditAfterTitle') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
-                <?php
-                $balances = [lang('ReceiptLink.invoice').' '.$review['change']['number']=>Money::cents($review['change']['before'])];
-                if ($net !== null && $available !== null) {
-                    $balances[lang('Finance.invoiceOutstanding')] = $net + $available;
-                    $balances[lang('Finance.unappliedMoney')] = $available;
-                }
-                foreach ($balances as $label=>$before): ?>
-                    <p><bdi><?= esc($label) ?></bdi> · <?= $t('creditBefore') ?> <bdi dir="ltr"><?= $money($before) ?></bdi>
-                        · <?= $t('creditAfterValue') ?> <bdi dir="ltr"><?= $money($before - $review['total']) ?></bdi></p>
+            <section tabindex="-1" aria-labelledby="credit-preview-title" <?= $message ? '' : 'autofocus' ?> data-credit-preview>
+                <h2 id="credit-preview-title"><?= $t('creditAfterTitle') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
+                <?php foreach ($review['sources'] as $receipt):
+                    $left = Money::cents($receipt['available_after']);
+                    $used = Money::cents($receipt['available_before']) - $left; ?>
+                    <p><?= $t('receipt') ?> <bdi><?= esc($receipt['number']) ?></bdi>
+                        · <?= $t('creditUsed') ?> <bdi dir="ltr"><?= $money($used) ?></bdi>
+                        · <?= $t('creditLeft') ?> <bdi dir="ltr"><?= $money($left) ?></bdi></p>
                 <?php endforeach ?>
-                <?php if ($net !== null): ?>
-                    <p><?= $t('creditNet') ?> · <?= esc(\App\Services\PatientLedgerActions::balanceLabel($net)) ?>
-                        <bdi dir="ltr"><?= $money(abs($net)) ?></bdi></p>
-                <?php endif ?>
+                <p><?= $t('invoice') ?> <bdi><?= esc($review['change']['number']) ?></bdi>
+                    · <?= $t('creditBefore') ?> <bdi dir="ltr"><?= $money(Money::cents($review['change']['before'])) ?></bdi>
+                    · <?= $t('creditAfterValue') ?> <bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></p>
             </section>
         <?php endif ?>
         <footer class="management-actions">
             <button class="button primary" type="submit" name="confirm" value="<?= $review ? '1' : '0' ?>"
-                    data-review-label="<?= $t('creditReview') ?>"><?= $t($review ? 'confirm_apply' : 'creditReview') ?></button>
+                    data-review-label="<?= $t('creditReview') ?>"><?= $t($retry ? 'creditRetry' : ($review ? 'confirmCredit' : 'creditReview')) ?></button>
             <a class="button secondary" href="<?= esc($back, 'attr') ?>"><?= $t('cancel') ?></a>
         </footer>
     </form>
@@ -101,7 +97,7 @@ $retry = !empty($retry);
 <script>
 (() => {
     const preview = document.querySelector('[data-credit-preview]');
-    if (!preview) return;
+    if (!preview || preview.closest('form').querySelector('input[readonly]')) return;
     const form = preview.closest('form');
     const button = form.querySelector('[data-review-label]');
     form.addEventListener('input', () => {

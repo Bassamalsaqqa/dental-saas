@@ -61,6 +61,8 @@ final class ReceiptAllocation
     public static function conflictMessageKey(string $reason): string
     {
         return match ($reason) {
+            'CREDIT_PERIOD_CLOSED' => 'creditPeriodClosed',
+            'CREDIT_REVIEW_REQUIRED' => 'creditReviewRequired',
             'RECEIPT_LINKS_DISABLED' => 'writesDisabled',
             'RECEIPT_LINKS_SCHEMA_REQUIRED' => 'schemaRequired',
             'RECEIPT_ALREADY_VOIDED' => 'alreadyVoided',
@@ -451,6 +453,36 @@ final class ReceiptAllocation
             }
         }
         return $credits;
+    }
+
+    public function patientCreditState(int $clinic, array $documents, string $today, array $payments): array
+    {
+        $grouped = [];
+        foreach ($payments as $row) $grouped[$row['finance_id']][] = $row;
+        $restrictions = $this->batchLedgerRestrictions($clinic, $documents, $today, $grouped);
+        return [$this->patientCredits($clinic, $documents, $today, $restrictions), $restrictions, $grouped];
+    }
+
+    public static function creditSources(array $documents, array $credits, string $unit): array
+    {
+        $sources = [];
+        foreach ($documents as $row) {
+            $id = (int)$row['id'];
+            if (($credits[$id] ?? 0) > 0 && $row['currency'] === $unit && $row['booked_currency'] === $unit) {
+                $sources[$id] = ['number'=>$row['transaction_id'], 'date'=>$row['paid_date'], 'free'=>$credits[$id]];
+            }
+        }
+        return $sources;
+    }
+
+    public function hasCreditDestination(int $clinic, int $patient, string $unit, string $today, array $eligible): bool
+    {
+        foreach (array_chunk(array_keys($eligible), 100) as $ids) {
+            $rows = array_map(static fn($id) => ['id'=>$id], $ids);
+            $choices = $this->annotateChoices($clinic, $patient, $unit, $today, compact('rows'));
+            if (in_array(true, array_column($choices['rows'], 'eligible'), true)) return true;
+        }
+        return false;
     }
 
     /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */
@@ -2220,11 +2252,11 @@ final class ReceiptAllocation
         $this->requireWriteSchema();
         if ($this->db->transDepth || !$this->db->transStatus() || !$this->db->transBegin()) throw new \DomainException();
         try {
-            if (!$this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic])->getRowArray()) {
-                throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND', 404);
+            try {
+                (new TreasuryWriteGuard($this->db))->lockClinicAndAuthorize($clinic, $actor, 'edit', definitions: true);
+            } catch (FinanceSettlementConflict) {
+                throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
             }
-            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
-            $this->assertAuthorized($clinic, $actor);
             if (!(new PermissionService($this->db))->hasPermission($actor, 'patients', 'view')) {
                 throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
             }
@@ -2246,7 +2278,9 @@ final class ReceiptAllocation
                 $this->db->transRollback();
                 return ['replayed'=>true];
             }
+            $rollbackReason = 'CREDIT_REVIEW_REQUIRED';
             if (!self::writesEnabled()) throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
+            (new FinanceBookedCurrency($this->db))->current($clinic, $unit);
             $date = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
             foreach ($snapshot['state'] as $entry) $snapshot['entries'][(int)$entry['parent']['id']] = $entry;
             foreach ($legs as $source=>$amount) {
@@ -2286,7 +2320,9 @@ final class ReceiptAllocation
                 $this->validateAllocationParent($clinic, $patient, $unit, $date, $entry, $id !== $invoice, 'apply');
             }
             $change = $this->invoiceChange($clinic, $snapshot['parents'][$invoice], $total, 'apply');
+            $rollbackReason = 'CREDIT_PERIOD_CLOSED';
             FinancePeriod::requireOpen($this->db, $clinic, $date);
+            $rollbackReason = 'CREDIT_REVIEW_REQUIRED';
             if (!$this->db->transStatus()) throw new \RuntimeException();
             if ($revision === null) {
                 $this->db->transRollback();
@@ -2311,8 +2347,17 @@ final class ReceiptAllocation
                 }
             }
             $this->updateInvoices($clinic, [$invoice=>$change], $snapshot, $date, $now);
-            if (!$this->db->transStatus() || !$this->db->transCommit()) throw new \RuntimeException();
+            if (!$this->db->transStatus()) throw new \RuntimeException();
+            $rollbackReason = null; // From here the caller may only retry the exact confirmed request.
+            if (!$this->db->transCommit()) throw new \RuntimeException();
             return ['replayed'=>false];
+        } catch (FinanceSettlementConflict $error) {
+            throw $error;
+        } catch (\DomainException $error) {
+            if (!isset($rollbackReason) || !$this->db->transDepth || !$this->db->transRollback()) {
+                throw new \RuntimeException('Credit outcome unknown', 0, $error);
+            }
+            throw new FinanceSettlementConflict($rollbackReason);
         } finally {
             if ($this->db->transDepth) $this->db->transRollback();
         }

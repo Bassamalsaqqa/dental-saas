@@ -50,14 +50,14 @@ function ledgerDocument(row) {
  return url.origin + url.pathname + url.hash;
 }
 function rememberLedger(row, action, target) {
+ const source = financePanel.dataset.historyRef;
+ const ref = target ? new URL(target, location.href).searchParams.get('history_ref') || '' : source;
  if (action === 'credit') {
-  savePosition({patient:returnBase,action});
+  savePosition({patient:returnBase,action,ref,source});
   return;
  }
  if (!row?.dataset.ledgerRow || !action) return;
  const sort = row.closest('table')?.querySelector('.patient-record-sort select')?.value;
- const source = financePanel.dataset.historyRef;
- const ref = target ? new URL(target, location.href).searchParams.get('history_ref') || '' : source;
  savePosition({patient:returnBase,row:row.dataset.ledgerRow,href:ledgerDocument(row),ref,source,action,sort});
 }
 
@@ -201,14 +201,18 @@ window.addEventListener('pageshow', event => {
    if (!pager) window.filterHistory?.();
    showPending();
   }
-  if (tab === 'finances' && saved.patient === returnBase && saved.action === 'credit') {
-   const section = document.getElementById('account-credit');
-   (section?.querySelector('a') || section)?.focus();
-   return;
-  }
   const traversal = event.persisted || window.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward';
   const ref = financePanel?.dataset.historyRef;
   const sameLedger = saved.patient === returnBase && (saved.ref === ref || (traversal && saved.source === ref));
+  if (tab === 'finances' && sameLedger && saved.action === 'credit') {
+   const section = document.getElementById('account-credit');
+   const target = document.getElementById('credit-status') || section?.querySelector('[data-ledger-action="credit"]') || section;
+   if (!target?.getClientRects().length || ![document.body,section,target,document.getElementById('finances-tab')].includes(document.activeElement)) return;
+   target.focus({preventScroll:true});
+   window.scrollTo({top:saved.top,behavior:'instant'});
+   target.scrollIntoView({block:'nearest',behavior:'instant'});
+   return;
+  }
   const row = tab === 'finances' && sameLedger && saved.row
    ? contextRows.find(node => node.dataset.ledgerRow === saved.row && ledgerDocument(node) === saved.href) : null;
   const chooser = row?.closest('table')?.querySelector('.patient-record-sort select');
@@ -237,6 +241,8 @@ window.addEventListener('pageshow', event => {
 });
 function sync(){
  const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
+ const quickPayment = root.querySelector('[data-quick-payment]');
+ if (quickPayment) quickPayment.hidden = active.dataset.patientTab === 'finances' && !!financePanel?.querySelector('#account-credit');
  rememberContext(active.dataset.patientTab);
 }
 root.addEventListener('click', event => {

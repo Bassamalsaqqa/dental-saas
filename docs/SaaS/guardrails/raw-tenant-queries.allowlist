@@ -16,10 +16,10 @@ app/Controllers/FileController.php:365:            $setting = $db->table('settin
 app/Controllers/FileController.php:439:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:2203:                $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2207:                $this->db->table('inventory_usage iu')
 
 
-app/Controllers/Finance.php:4536:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:4539:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:675:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
@@ -32,8 +32,8 @@ app/Controllers/Inventory.php:896:        $paymentRows = $this->db->table('finan
 
 # Clinical history under clinic and record locks, confirmed stock correction, patient registration lock and archive attribution.
 app/Controllers/Examination.php:587:            if ($this->db->query("SELECT id FROM $table WHERE clinic_id=? AND $predicate LIMIT 1 FOR UPDATE NOWAIT",
-app/Controllers/Patient.php:1879:            $last = $this->patientModel->db->table('activity_logs')->select('description')
-app/Controllers/Patient.php:1930:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
+app/Controllers/Patient.php:1881:            $last = $this->patientModel->db->table('activity_logs')->select('description')
+app/Controllers/Patient.php:1932:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
 app/Controllers/Prescription.php:461:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
 app/Controllers/Treatment.php:802:        return $this->db->query(
 app/Controllers/Treatment.php:811:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"

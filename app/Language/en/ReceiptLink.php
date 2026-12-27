@@ -2,8 +2,17 @@
 
 return [
     'applyCredit' => 'Apply existing credit',
+    'receiveNewPayment' => 'Receive new payment',
+    'confirmCredit' => 'Confirm use of credit',
     'creditReason' => 'Apply patient credit to the invoice',
     'creditSaved' => 'Credit applied. No new payment was recorded.',
+    'creditPeriodClosed' => 'No credit was applied. Today is in a closed period. Ask the clinic manager to review the period.',
+    'creditReviewRequired' => 'No credit was applied. Check the invoice, receipt balances and currency with the clinic manager before reviewing again.',
+    'creditUncertain' => 'We couldn’t confirm the result. Retry this exact request or check the account history before making any changes.',
+    'creditReplayed' => 'This request was recorded earlier. Nothing was applied again. Check the current balances and history for later changes.',
+    'creditUsed' => 'Used',
+    'creditLeft' => 'Remaining credit',
+    'creditRetry' => 'Retry this request',
     'creditChoose' => 'Enter the amount to use from each receipt. Leave unused receipts blank.',
     'creditLimit' => 'Choose amounts from these receipts or use the individual actions in the account for other receipts.',
     'creditReview' => 'Review changes',
