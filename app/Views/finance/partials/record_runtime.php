@@ -23,6 +23,10 @@ function reversedDue(due, credit, amount) {
     return String(balance / 100n) + '.' + String(balance % 100n).padStart(2, '0');
 }
 
+function paymentReference(id) {
+    return <?= json_encode(lang('Finance.paymentRecordReference')) ?> + ' \u2066#' + id + '\u2069';
+}
+
 function refreshRefundReceipts(form, receipt, context) {
     const entries = Object.entries(context.reversible ?? {});
     const validFacts = [context.facts.due, context.facts.patient_credit].every(value => /^\d+\.\d{2}$/.test(value));
@@ -49,7 +53,7 @@ function refreshRefundReceipts(form, receipt, context) {
         const [id, entry] = match;
         const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
         const option = new Option(date || <?= json_encode(lang('Finance.unknown')) ?>, id, true, true);
-        details.textContent = [entry.method, entry.amount + ' ' + context.currency].filter(Boolean).join(' · ');
+        details.textContent = [entry.method, entry.amount + ' ' + context.currency, paymentReference(id)].filter(Boolean).join(' · ');
         details.hidden = false;
         option.dataset.limit = entry.amount;
         receipt.add(option);
@@ -94,10 +98,11 @@ function syncSettlementForm(form, context) {
     }
 
     const currency = currencyInput ? currencyInput.value : financeBaseCurrency;
-    if (form.dataset.suggestDue && context?.facts && !amountInput.value && currency === financeBaseCurrency
+    if (form.dataset.suggestDue && context?.facts && currency === financeBaseCurrency
+        && (!amountInput.value || amountInput.value === amountInput.dataset.suggested)
         && context.currency === currency && context.facts.due === form.dataset.verifiedLimit
-        && /^\d+\.\d{2}$/.test(context.facts.due) && context.facts.due !== '0.00') {
-        amountInput.value = context.facts.due;
+        && /^\d+\.\d{2}$/.test(context.facts.due)) {
+        amountInput.value = context.facts.due === '0.00' ? '' : context.facts.due;
         amountInput.dataset.suggested = context.facts.due;
     }
     if (amountInput.dataset.suggested && currency !== financeBaseCurrency) {
@@ -337,7 +342,7 @@ async function correctInvoice(paymentId) {
         const details = [correctionPatient.map(value => '\u2068' + value + '\u2069').concat(isolate(context.transaction_id)).join(' · ')];
         if (!waiver) {
             const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
-            details.push([isolate(date), receipt.method, money(receipt.amount)].filter(Boolean).join(' · '));
+            details.push([isolate(date), receipt.method, money(receipt.amount), paymentReference(paymentId)].filter(Boolean).join(' · '));
         }
         details.push(<?= json_encode(lang('Finance.dueBeforeCorrection')) ?> + ' ' + money(due)
             + ' · ' + <?= json_encode(lang('Finance.dueAfterCorrection')) ?> + ' ' + money(after));

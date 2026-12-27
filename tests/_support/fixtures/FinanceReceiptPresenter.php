@@ -20,6 +20,7 @@ function lang($key, $params = []) {
     return $message;
 }
 function view($name, $data = []) {
+    if ($name === 'layouts/clinical_print') return json_encode($data, JSON_UNESCAPED_UNICODE);
     if ($name !== 'finance/partials/credit_offer') return '';
     $offer = $data['offer'];
     ob_start();
@@ -59,7 +60,22 @@ class ReceiptView
     public function render(bool $expense): void
     {
         $mode = $GLOBALS['argv'][2] ?? '';
-        if (in_array($mode, ['account','covered'], true)) {
+        if (in_array($mode, ['credit-error','credit-review'], true)) {
+            foreach (['InvoiceCorrectionMoney', 'FinanceSettlementConflict', 'ReceiptAllocation'] as $class) require APPPATH."Services/$class.php";
+            $patient = ['id'=>42,'patient_id'=>'P42','first_name'=>'Sara','last_name'=>'Test'];
+            $clinic = $page = $pages = 1;
+            $key = $return = 'synthetic';
+            $unit = 'ILS';
+            $invoices = [1=>['number'=>'INV','date'=>'2026-12-26','due'=>'700.00']];
+            $sources = [9=>['number'=>'OLD','date'=>'2026-12-20','free'=>39000], 2=>['number'=>'NEW','date'=>'2026-12-22','free'=>50000]];
+            $message = $mode === 'credit-error' ? 'amountExceedsFree' : null;
+            $draft = ['invoice'=>'1','amounts'=>[9=>$message ? '99999' : '390', 2=>'300'], 'reason'=>'Credit', 'note'=>''];
+            $review = $message ? null : ['total'=>69000, 'change'=>['after'=>'10.00'],
+                'sources'=>[2=>['available_after'=>'200.00'],9=>['available_after'=>'0.00']]];
+            require APPPATH.'Views/patient/credit.php';
+            return;
+        }
+        if (in_array($mode, ['account','covered','settled'], true)) {
             require APPPATH . 'Services/PatientLedgerActions.php';
             require APPPATH . 'Services/InvoiceCorrectionMoney.php';
             require APPPATH . 'Services/FinanceStatementReadService.php';
@@ -84,6 +100,11 @@ class ReceiptView
             $position = ['id'=>1,'currency'=>'ILS','payment_count'=>0,'history_unknown'=>0,'remaining'=>'8600.00'];
             $patient_account = \App\Services\FinanceDocumentSummary::patientAccount($finances, [], [1=>$position], 'ILS', $date, $credits);
             $eligibleInvoices = $patient_account['eligible'];
+            if ($mode === 'settled') {
+                $credit_message = 'creditSaved';
+                $patient_account['net_cents'] = $patient_account['available_cents'] = 0;
+                $financialLedgerRows[3]['can_pay'] = false;
+            }
             if ($mode === 'covered') {
                 $ledgerActions = new \App\Services\PatientLedgerActions(true, true, false, false);
                 $patient_account['net_cents'] = 0;
@@ -95,7 +116,7 @@ class ReceiptView
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
         }
-        if (in_array($mode, ['ledger', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
+        if (in_array($mode, ['ledger', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
             $patientContextReturnTo = 'patient/42';
             $isRtl = $GLOBALS['locale'] === 'ar';
             $patient = ['id'=>42];
@@ -104,7 +125,7 @@ class ReceiptView
                 $ledger_dir = 'asc';
             }
             $workspace_history['query']['q'] = $mode === 'ledger-search' ? '#31' : '';
-            foreach (range(31, in_array($mode, ['ledger-search','ledger-amount'], true) ? 131 : 32) as $id) {
+            foreach (range(31, in_array($mode, ['ledger-search','ledger-amount'], true) ? 131 : ($mode === 'ledger-25' ? 55 : 32)) as $id) {
                 $financialLedgerRows[] = [
                     'row_kind'=>'settlement', 'row_id'=>'settlement-' . $id,
                     'parent_type'=>$mode === 'ledger-refunds' ? 'payment' : 'invoice',
@@ -197,6 +218,14 @@ class ReceiptView
             ['id' => 32, 'type' => 'payment', 'payment_method' => 'check', 'liquidity_account' => null, 'amount' => 5],
             ['id' => 33, 'type' => 'adjustment', 'payment_method' => 'cash', 'liquidity_account' => null, 'amount' => 5],
         ];
+        if (in_array($mode, ['copy31','copy32'], true)) {
+            $clinic = [];
+            $patient = ['first_name'=>'Sara','last_name'=>'Test','patient_id'=>'P42'];
+            $receipt = $payments[0] + ['booked_unit'=>'ILS','payment_date'=>'2026-02-15'];
+            $receipt['id'] = (int)substr($mode, 4);
+            require APPPATH.'Views/finance/receipt.php';
+            return;
+        }
         if ($mode === 'selected-review') {
             $payments[] = ['id'=>34, 'type'=>'refund', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'amount'=>2];
         }

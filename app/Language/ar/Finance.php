@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'paymentRecordReference' => 'مرجع سجل الدفعة',
     'difference_repayment' => 'مبلغ أعاده الطبيب',
     'difference_cash' => 'تسجيل مبلغ أعاده الطبيب نقدًا إلى الصندوق',
     'difference_bank_transfer' => 'تسجيل مبلغ أعاده الطبيب إلى البنك',

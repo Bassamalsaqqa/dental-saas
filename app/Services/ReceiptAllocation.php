@@ -2754,4 +2754,27 @@ final class ReceiptAllocation
         }
         return $amount;
     }
+
+    /** Explain rejected amounts using the same parser as the locked review. */
+    public static function creditFieldErrors(array $sources, array $amounts, int $due): array
+    {
+        $errors = [];
+        $total = 0;
+        foreach ($sources as $id => $source) {
+            $value = $amounts[$id] ?? '';
+            if (trim($value) === '') continue;
+            try {
+                $amount = self::amount($value);
+            } catch (FinanceSettlementConflict) {
+                $errors[$id] = 'creditFieldLimit';
+                continue;
+            }
+            if ($amount > $source['free']) $errors[$id] = 'creditFieldLimit';
+            $total += $amount;
+            if ($total > $due) $over ??= $id;
+        }
+        if ($errors) return $errors;
+        if (!$total) return [array_key_first($sources) => 'creditChoose'];
+        return isset($over) ? [$over => 'amountExceedsDue'] : [];
+    }
 }

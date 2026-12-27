@@ -71,7 +71,7 @@ async function exercise(outcome, waiver = false) {
     }
     assert(confirmed.includes('F-42') && confirmed.includes('0.80 ILS'));
     if (waiver) assert(confirmed.includes('0.00 ILS') && !confirmed.includes('#9'));
-    else assert(confirmed.includes('1.00 ILS') && confirmed.includes('Card') && !confirmed.includes('#9') && confirmed.includes('INV17') && confirmed.includes('0.20 ILS') && confirmed.includes('2026-11-03'));
+    else assert(confirmed.includes('1.00 ILS') && confirmed.includes('Card') && confirmed.includes('#9') && confirmed.includes('INV17') && confirmed.includes('0.20 ILS') && confirmed.includes('2026-11-03'));
     await ctx.voidPayment(9);
     assert.equal(requests.length,2);
     assert.equal(requests[1][0],waiver ? '/finance/17/close-balance' : '/finance/17/payments/9/void');

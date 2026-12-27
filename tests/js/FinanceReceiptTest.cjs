@@ -104,6 +104,27 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
 
 for (const locale of ['en', 'ar']) {
     const html = render(locale);
+    test(locale + ' invalid credit stays editable with its limit, and review follows edit order', () => {
+        const error = render(locale, 'credit-error');
+        assert.match(error, /name="amounts\[9\]" value="99999"\s+aria-invalid="true" aria-describedby="credit-error-9" autofocus/);
+        assert.match(error, /id="credit-error-9">[^<]*390\.00 ILS/);
+        assert.match(error, /name="amounts\[2\]" value="300"/);
+        const review = render(locale, 'credit-review');
+        assert.match(review, /data-credit-preview[^]*10\.00 ILS[^]*200\.00 ILS[^]*OLD[^]*NEW[^]*<details[^]*OLD[^]*NEW/);
+        const settled = render(locale, 'settled');
+        assert.match(settled, /id="credit-status">[^<]*(Nothing due|ما في مبلغ مستحق)/);
+        assert.match(settled, /class="button secondary"[^>]*data-app-drawer-open="patientPaymentDrawer"/);
+    });
+    test(locale + ' equal payment copies keep a separate reference and the same issued number', () => {
+        for (const id of [31,32]) {
+            const copy = JSON.parse(render(locale, 'copy' + id));
+            assert.equal(copy.reference, 'SYN-17');
+            assert.equal(copy.sections[1][1]['Finance.paymentRecordReference'], '#' + id);
+        }
+        const rows = render(locale, 'ledger-25');
+        assert.equal(rows.match(/data-ledger-row=/g).length, 25);
+        for (let id=31; id<=55; id++) assert.ok(rows.includes('correct_receipt=' + id + '#receipt-' + id + '"'));
+    });
     test(locale + ' credit covers the balance and an advance remains available', () => {
         const account = render(locale, 'covered');
         assert.match(account, /data-credit-offer/);
@@ -119,6 +140,16 @@ for (const locale of ['en', 'ar']) {
         form.dataset.verifiedLimit = '42.55';
         sync(context);
         assert.equal(amount.value, '42.55');
+        context.facts.due = form.dataset.verifiedLimit = '80.00';
+        sync(context);
+        assert.equal(amount.value, '80.00');
+        amount.emit('input');
+        context.facts.due = form.dataset.verifiedLimit = '95.00';
+        sync(context);
+        assert.equal(amount.value, '80.00');
+        amount.value = '';
+        sync(context);
+        assert.equal(amount.value, '95.00');
         currency.value = 'USD';
         currency.emit('change');
         assert.equal(amount.value, '');
@@ -174,7 +205,7 @@ for (const locale of ['en', 'ar']) {
         assert.equal(receipt.value, '31');
         assert.equal(receipt.options.length, 1);
         assert.equal(receipt.options[0].text, '01/03/2026');
-        assert.equal(details.textContent, 'Card · 8.00 ILS');
+        assert.match(details.textContent, /^Card · 8\.00 ILS · .*#31/);
         assert.equal(details.hidden, false);
         delete context.reversible[31];
         sync(context);

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'splitExcess' => 'Payment {payment}. Reduce the total by {excess}.',
     'summary' => 'Open invoices: {count} · Amount due: {total}',
     'limited' => 'Choose the invoice first. This payment cannot be split with these details.',
     'withoutInvoice' => 'Record separately',

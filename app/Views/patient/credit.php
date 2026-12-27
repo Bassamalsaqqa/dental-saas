@@ -11,6 +11,9 @@ $back = site_url($return).'#account-credit';
 $retry = !empty($retry);
 $available ??= array_sum(array_column($sources, 'free'));
 $limited ??= false;
+$errors = !$retry && $sources && $invoices && in_array($message, ['invalidAmount', 'amountExceedsFree', 'amountExceedsDue'], true)
+    ? \App\Services\ReceiptAllocation::creditFieldErrors($sources, $draft['amounts'], Money::nonNegative($invoices[$draft['invoice']]['due']))
+    : [];
 ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
@@ -24,7 +27,7 @@ $limited ??= false;
         <p><?= $t('effect_apply') ?></p>
     </header>
     <?php if ($message): ?>
-        <p class="form-notice" role="alert" tabindex="-1" autofocus><?= $t($message) ?></p>
+        <p class="form-notice" role="alert" tabindex="-1" <?= !$errors ? 'autofocus' : '' ?>><?= $t($message) ?></p>
     <?php endif ?>
         <?php if ($sources && $pages > 1 && !$retry): ?>
             <nav class="management-actions" aria-label="<?= $t('target') ?>">
@@ -57,8 +60,8 @@ $limited ??= false;
         <?php if ($review): ?>
             <section aria-labelledby="credit-preview-title" data-credit-preview>
                 <h2 id="credit-preview-title" tabindex="-1" <?= !empty($post) && !$message ? 'autofocus' : '' ?>><?= $t('creditProposal') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
-                <p><?= $t('creditDue') ?> <strong><bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></strong>
-                    · <?= $t('creditLeft') ?> <strong><bdi dir="ltr"><?= $money($available - $review['total']) ?></bdi></strong></p>
+                <p><strong><?= $t('creditDue') ?> <bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></strong></p>
+                <p><strong><?= $t('creditLeft') ?> <bdi dir="ltr"><?= $money($available - $review['total']) ?></bdi></strong></p>
                 <?php if (count($sources) > 1 && $available > $review['total']): ?>
                     <?php foreach (array_slice(array_intersect_key($sources, $review['sources']), 0, 3, true) as $id=>$source): ?>
                         <p><?= $t('receipt') ?> <bdi><?= esc($source['number']) ?></bdi>
@@ -82,7 +85,13 @@ $limited ??= false;
                             · <?= $t('available') ?> <bdi dir="ltr"><?= $money($source['free']) ?></bdi>
                         </label>
                         <input type="text" dir="ltr" inputmode="decimal" maxlength="13" id="credit-<?= (int)$id ?>"
-                               name="amounts[<?= (int)$id ?>]" value="<?= esc($draft['amounts'][$id], 'attr') ?>" <?= $retry ? 'readonly' : '' ?>>
+                               name="amounts[<?= (int)$id ?>]" value="<?= esc($draft['amounts'][$id], 'attr') ?>" <?= $retry ? 'readonly' : '' ?>
+                               <?php if (isset($errors[$id])): ?>aria-invalid="true" aria-describedby="credit-error-<?= (int)$id ?>" <?= $id === array_key_first($errors) ? 'autofocus' : '' ?><?php endif ?>>
+                        <?php if (isset($errors[$id])): ?>
+                            <p class="form-notice" id="credit-error-<?= (int)$id ?>"><?= esc(lang('ReceiptLink.'.$errors[$id], [
+                                'limit'=>"\u{2066}".ProviderCurrencySummary::native(Money::decimal($source['free']), $unit)."\u{2069}",
+                            ])) ?></p>
+                        <?php endif ?>
                     </div>
                 <?php endforeach ?>
             </div>
@@ -114,6 +123,16 @@ $limited ??= false;
 </section>
 <script>
 (() => {
+    const invalid = document.querySelector('#credit-invoice')?.form?.querySelectorAll('[aria-invalid="true"]');
+    invalid?.forEach(field => field.addEventListener('input', () => {
+        document.getElementById(field.getAttribute('aria-describedby')).hidden = true;
+        field.removeAttribute('aria-invalid');
+        field.removeAttribute('aria-describedby');
+    }, {once: true}));
+    if (invalid?.length) {
+        invalid[0].focus({preventScroll:true});
+        invalid[0].closest('.form-field').scrollIntoView({block:'center'});
+    }
     const preview = document.querySelector('[data-credit-preview]');
     if (!preview || preview.closest('form').querySelector('input[readonly]')) return;
     const form = preview.closest('form');

@@ -112,6 +112,9 @@ window.initReceiptHandoff = (form, panel) => {
         control('summary').textContent = splitValid
             ? labels.applied + ' ' + isolate(money(total - left) + ' ' + result.currency) + ' · ' +
                 labels.creditLeft + ' ' + isolate(money(left) + ' ' + result.currency)
+            : total > 0 && left < 0 ? labels.splitExcess
+                .replace('{payment}', isolate(money(total) + ' ' + result.currency))
+                .replace('{excess}', isolate(money(-left) + ' ' + result.currency))
             : amount.value ? labels.invalidSplit : '';
     }
 

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'paymentRecordReference' => 'Payment record reference',
     'difference_repayment' => 'Doctor repayment',
     'difference_cash' => 'Record cash the doctor returned to the drawer',
     'difference_bank_transfer' => 'Record money the doctor returned to the bank',

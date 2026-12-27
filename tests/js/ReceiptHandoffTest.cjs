@@ -33,7 +33,7 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        draft, unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', changedSplit:'review', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        draft, unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', splitExcess:'Payment {payment} reduce by {excess}', changedSplit:'review', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -186,6 +186,9 @@ test('suggests oldest eligible amounts, retains edits, checks cents and allows e
         app.form.dispatchEvent(new Event('input'));
     };
     edit(first, '٤٠٠٫٠٠');
+    edit(second, '400.00');
+    assert.match(app.node('summary').textContent, /Payment .*700\.00 ILS.*reduce by .*100\.00 ILS/);
+    assert.equal(submit(), false);
     edit(second, '299.99');
     assert.equal(app.node('credit').value, '0.01');
     assert.equal(submit(), true);

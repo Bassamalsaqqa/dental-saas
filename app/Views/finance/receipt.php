@@ -6,6 +6,7 @@ $id = (int) $receipt['id'];
 $locale = service('request')->getLocale();
 $unit = $receipt['booked_unit'] ?? null;
 $fields = [
+    'Finance.paymentRecordReference' => '#' . $id,
     'Finance.date' => !empty($receipt['payment_date']) ? formatDate($receipt['payment_date']) : lang('Finance.unknown'),
     'Finance.method' => \App\Services\FinanceDocumentSummary::method($receipt['payment_method'] ?? null),
     'Finance.amountOriginal' => isset($receipt['amount_original'])

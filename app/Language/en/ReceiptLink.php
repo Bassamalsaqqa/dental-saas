@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'creditFieldLimit' => 'Enter a positive amount up to {limit}, or leave this receipt blank.',
+    'creditSettled' => 'Credit applied. Nothing due. No new payment was recorded.',
     'applyCredit' => 'Apply existing credit',
     'receiveNewPayment' => 'Receive new payment',
     'confirmCredit' => 'Confirm use of credit',
