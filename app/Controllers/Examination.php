@@ -215,7 +215,7 @@ class Examination extends BaseController
         // formatting for the storage limit and the note itself. Retry uses raw POST.
         // Directional marks and joiners can be meaningful in Arabic, but
         // invisible controls alone cannot satisfy the minimum.
-        $visible = preg_replace('/(?!\s)[\p{Cf}\p{Cc}]/u', '', $text ?? '');
+        $visible = preg_replace('/(?!\s)[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\x{2800}]/u', '', $text ?? '');
         $compact = trim(preg_replace('/\s+/u', ' ', $visible));
         $post['chief_complaint'] = mb_strlen($compact, 'UTF-8') >= self::MIN_COMPLAINT ? $text : '';
         return $post;

@@ -43,10 +43,11 @@ final class ExaminationReturnToSanitizerTest extends CIUnitTestCase
     {
         $input = new \ReflectionMethod(Examination::class, 'noteInput');
         foreach (['a         ', 'س'.str_repeat("\u{200B}", 9), 'a'.str_repeat("\u{FEFF}", 9),
+            str_repeat("\u{034F}", 10), 'a'.str_repeat("\u{FE0F}", 9), str_repeat("\u{2800}", 10),
             str_repeat("\u{200F}", 10), "م\u{2002}\n       ر", str_repeat('أ', 9), 1234567890, ['invalid']] as $bad) {
             self::assertSame('', $input->invoke(null, ['chief_complaint'=>$bad])['chief_complaint']);
         }
-        foreach (['1234 56789', "ألم\n    الأسنان", str_repeat('أ', 10), str_repeat('ن', 500)] as $note) {
+        foreach (['1234 56789', "أَلَم\u{200F} الأسنان", "ألم\n    الأسنان", str_repeat('أ', 10), str_repeat('ن', 500)] as $note) {
             self::assertSame($note, $input->invoke(null, ['chief_complaint'=>"\t\u{3000}$note\u{00a0} "])['chief_complaint']);
         }
     }
