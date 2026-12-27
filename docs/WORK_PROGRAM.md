@@ -6,14 +6,18 @@
 
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
+**December 27 · patient write recovery.** At `38eed4dc` the demographic request double supplies the clinic-scoped record revision and Studio context. The upload double supplies the Studio context. All assertions and application safeguards are unchanged. The committed PatientWorkflowRoutingHttpTest passed 43 cases and 1,977 assertions on a fresh isolated MariaDB fixture after repository preflight, including EN/AR lost acknowledgement, audit persistence and upload rollback. PHP lint, SaaS guardrails and whitespace checks passed. The fixture server stopped cleanly. Local only.
+
 **December 27 · operator history and retry evidence.** Local follow-up to draft PR 38.
 
 - At `c4e2da9e` real logout and login in one Chromium tab exposed the prior operator’s price reason in both directions and 81.67 once. Transfer reset correctly. Both returns were ordinary history loads. No correction was submitted.
 - `95d6747a` disables autocomplete and resets correction forms together on history returns, including price-only pages. Cached compose pages reload hidden. Cached POST reviews return to the corrections GET to avoid repeating approval. Five offline JS cases and EN/AR template checks passed, including amount-only and price-only forms, retry defaults and hidden fields. PHP and JS syntax, guardrails and whitespace passed.
-- `c75ff31a` checks that neither language’s restricted warning appears after revocation on create, quick-create and edit. Offline TreatmentRecovery passed EN and AR. Independent routed QA at `2cc546b7` reported 42 passes including eight revocations, authorized guidance, rollback and corrected stock and expense of 8.00 twice. Quick-create JavaScript remains unverified.
+- `c75ff31a` checks that neither language’s restricted warning appears after revocation on create, quick-create and edit. Offline TreatmentRecovery passed EN and AR. Independent routed QA at `2cc546b7` reported 42 passes including eight revocations, authorized guidance, rollback and corrected stock and expense of 8.00 twice. That run excluded quick-create JavaScript.
 - **28A** Independent browser QA at `c4e2da9e` reported 65 passing assertions using test-client authentication and CSRF in EN desktop and AR mobile, both operator directions. Rejected stale selections left financial state unchanged. Clear confirmation and reselection passed. Native login and credit UI excluded.
 
-Next verify the fix across real session changes and actual back-forward cache restoration, then independently review the changes. This writer used offline checks only. No activation, publication or deployment.
+Independent review of `95d6747a` reported no findings. With synthetic users signing in and out through the application in both directions, native Back and Forward cleared the 81.67 price, reasons, transfer, destination and hidden edits. The only POSTs were five logins and five logouts. Price-only and preview reset passed. Treatment quick-create reopened an editable draft and focused the alert. Preview and treatment checks used synthetic component fixtures with application scripts.
+
+Next verify actual back-forward cache restoration. All nine observed history loads had `pageshow.persisted=false`. No activation, publication or deployment.
 
 **December 27 · treatment retry review and checkout evidence.** Draft PR 38 advanced from `d1607f5b` to `c4e2da9e` after review. The following two fixes remain local.
 
