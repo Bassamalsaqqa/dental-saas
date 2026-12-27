@@ -157,15 +157,15 @@ final class AppointmentCheckoutService
         }
 
         // Keep all historical IDs for settlement, including work on the corrected exam.
-        $inactive = array_column(array_filter($treatments, static fn($t) => !empty($t['entered_in_error'])), 'id', 'id');
-        $treatments = array_values(array_filter($treatments, static fn($t) => empty($t['entered_in_error'])));
+        $inactive = array_column(array_filter($treatments, static fn($t) => !empty($t['entered_in_error']) || !empty($t['deleted_at'])), 'id', 'id');
+        $treatments = array_values(array_filter($treatments, static fn($t) => !isset($inactive[$t['id']])));
         $procedures = array_values(array_filter($procedures, static fn($p) =>
             empty($p['entered_in_error']) && !isset($inactive[$p['treatment_id'] ?? 0])
         ));
 
         $chargeLineIds = [];
         if ($this->db->tableExists('clinical_charge_lines')) {
-            $chargeBuilder = $this->db->table('clinical_charge_lines')
+            $chargeBuilder = $this->db->table('clinical_charge_lines c')
                 ->select('id')
                 ->where('clinic_id', $clinicId)
                 ->where('patient_id', $patientId)
@@ -173,6 +173,7 @@ final class AppointmentCheckoutService
                 ->where('appointment_id', $appointmentId);
             if ($examinationIds !== []) {
                 $chargeBuilder->orWhereIn('examination_id', $examinationIds);
+                ExaminationError::orExamSource($chargeBuilder, $examinationIds);
             }
             if ($treatmentIds !== []) {
                 $chargeBuilder->orWhereIn('treatment_id', $treatmentIds);

@@ -47,6 +47,13 @@ final class ExaminationError
             . ' AS blocked')->getRow('blocked');
     }
 
+    /** Add the historical source alternative inside an already scoped charge group (alias c). */
+    public static function orExamSource(\CodeIgniter\Database\BaseBuilder $charges, array $examIds): void
+    {
+        $charges->orGroupStart()->where('c.source_entity_type', 'examination')
+            ->whereIn('c.source_entity_id', $examIds)->groupEnd();
+    }
+
     /** Review both direct documents and charges linked only through treatment. */
     public static function review(BaseConnection $db, int $clinic, int $exam, string $tip): array
     {
@@ -56,9 +63,9 @@ final class ExaminationError
         }
         $charges = $db->table('clinical_charge_lines c')->select('c.id,c.status,c.finance_id,c.currency,c.net_production_amount')
             ->join('treatments t', 't.clinic_id=c.clinic_id AND t.id=c.treatment_id AND t.patient_id=c.patient_id', 'left')
-            ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient])->groupStart()->where('c.examination_id', $exam)->orWhere('t.examination_id', $exam)
-            ->orGroupStart()->where('c.source_entity_type', 'examination')->where('c.source_entity_id', $exam)->groupEnd()
-            ->groupEnd()->orderBy('c.id')->get()->getResultArray();
+            ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient])->groupStart()->where('c.examination_id', $exam)->orWhere('t.examination_id', $exam);
+        self::orExamSource($charges, [$exam]);
+        $charges = $charges->groupEnd()->orderBy('c.id')->get()->getResultArray();
         $ids = array_filter(array_column($charges, 'finance_id'));
         $query = $db->table('finances')->select('id,payment_status,total_amount,amount_paid,balance_due,currency')
             ->where(['clinic_id'=>$clinic, 'patient_id'=>$patient])->groupStart()->where('examination_id', $exam);

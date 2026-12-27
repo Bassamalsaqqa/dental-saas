@@ -72,6 +72,12 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         self::assertFalse($charges->prepareInvoiceSelection($clinic,$patient,[$line])['success']);
         $checkout = new AppointmentCheckoutService($this->db);
         self::assertSame([], $checkout->review($clinic,$visit)['examinations']);
+        $this->db->table('treatments')->where('id',$treatment)->update(['deleted_at'=>date('Y-m-d H:i:s')]);
+        self::assertFalse($charges->prepareInvoiceSelection($clinic,$patient,[$line])['success']);
+        $archived = $checkout->review($clinic,$visit);
+        self::assertNotEmpty($archived['money_trail']['charge_lines'][0]['entered_in_error']);
+        self::assertSame([], $archived['invoiceable_charge_line_ids']);
+        $this->db->table('treatments')->where('id',$treatment)->update(['deleted_at'=>null]);
         $replacement = $this->createExamination($clinic,$patient,$visit);
         $valid = $this->createChargeLine($clinic,$patient,$visit,$replacement,null,'65.00','ILS');
         $result = $checkout->review($clinic,$visit);
@@ -129,6 +135,13 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         self::assertSame([], $trail['provider_payouts']);
         $checkout = new AppointmentCheckoutService($this->db);
         $before = $checkout->review($clinic,$visit);
+        self::assertCount(1, $before['money_trail']['payment_rows']);
+        $this->db->table('clinical_charge_lines')->where('id',$line)->update([
+            'appointment_id'=>null, 'treatment_id'=>null, 'source_entity_type'=>'examination', 'source_entity_id'=>$exam,
+        ]);
+        $sourceOnly = $checkout->review($clinic,$visit);
+        self::assertSame($before['money_trail']['payment_rows'], $sourceOnly['money_trail']['payment_rows']);
+        $current = $review();
         self::assertSame('needs_review',$before['clinical_state']);
         $note->markEnteredInError($clinic,$exam,901,'Doctor',$current['revision']);
         $after = $checkout->review($clinic,$visit);
@@ -143,6 +156,16 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         self::assertSame([$valid],array_map('intval',array_column($mixed['treatments'],'id')));
         self::assertSame('reviewed',$mixed['clinical_state']);
         self::assertSame($before['money_trail']['finance_rows'],$mixed['money_trail']['finance_rows']);
+        self::assertCount(1, $mixed['money_trail']['payment_rows']);
+        $other = $this->db->table('patients')->where('id',$patient)->get()->getRowArray();
+        unset($other['id']);
+        $other['patient_id'] = 'OTHER'.bin2hex(random_bytes(4));
+        self::assertTrue($this->db->table('patients')->insert($other));
+        $otherId = $this->patientIds[] = (int)$this->db->insertID();
+        $this->db->table('finances')->where('id',$invoice)->update(['patient_id'=>$otherId]);
+        $invalid = $checkout->review($clinic,$visit)['money_trail'];
+        foreach (['finance_rows','payment_rows','provider_payouts'] as $key) self::assertSame([], $invalid[$key]);
+        self::assertSame([], $review()['document_ids']);
     }
 
     public function testReviewAggregatesSameVisitClinicalWorkAndOpenCharges(): void

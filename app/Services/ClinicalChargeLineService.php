@@ -78,7 +78,8 @@ class ClinicalChargeLineService
     {
         $db = $this->chargeLineModel->db;
         $query = $this->unclaimedCharges($clinic, $patient, $lock)->select('c.*, t.status AS treatment_status')
-            ->join('treatments t', 't.id=c.treatment_id AND t.clinic_id=c.clinic_id AND t.patient_id=c.patient_id AND t.deleted_at IS NULL', 'left')
+            ->join('treatments t', 't.id=c.treatment_id AND t.clinic_id=c.clinic_id AND t.patient_id=c.patient_id', 'left')
+            ->where('t.deleted_at', null)
             ->where('c.status', 'completed');
         // Late charges and charges present at completion use the same evidence.
         // The locked claim compares these terms with the quote before creating any payout.

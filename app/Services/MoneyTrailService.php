@@ -112,10 +112,10 @@ class MoneyTrailService
             ->getRowArray();
 
         $financeRows = [];
-        $chargeLineRows = $this->chargeLineRows($clinicId, ['ccl.treatment_id' => $treatmentId]);
+        $chargeLineRows = $this->chargeLineRows($clinicId, ['ccl.treatment_id' => $treatmentId, 'ccl.patient_id' => $treatment['patient_id'] ?? 0]);
 
         if (!empty($treatment['examination_id'])) {
-            $financeRows = $this->financeRows($clinicId, ['f.examination_id' => (int) $treatment['examination_id']]);
+            $financeRows = $this->financeRows($clinicId, ['f.examination_id' => (int) $treatment['examination_id'], 'f.patient_id' => $treatment['patient_id']]);
             foreach ($financeRows as &$row) {
                 $row['context_note'] = 'examination';
             }
@@ -124,7 +124,7 @@ class MoneyTrailService
 
         $chargeLineFinanceIds = [];
         foreach ($chargeLineRows as $row) {
-            $financeId = (int) ($row['finance_id'] ?? 0);
+            $financeId = (int) ($row['matched_invoice'] ?? 0);
             if ($financeId > 0) {
                 $chargeLineFinanceIds[] = $financeId;
             }
@@ -158,7 +158,7 @@ class MoneyTrailService
 
         $chargeLineRows = $this->chargeLineRows($clinicId, ['ccl.id' => $chargeLineIds]);
         $financeIds = array_values(array_unique(array_filter(array_map(
-            static fn(array $row): int => (int) ($row['finance_id'] ?? 0),
+            static fn(array $row): int => (int) ($row['matched_invoice'] ?? 0),
             $chargeLineRows
         ))));
         $treatmentIds = array_values(array_unique(array_filter(array_map(
@@ -166,6 +166,7 @@ class MoneyTrailService
             $chargeLineRows
         ))));
         $financeRows = $financeIds ? $this->financeRows($clinicId, ['f.id' => $financeIds]) : [];
+        $financeIds = $this->ids($financeRows);
 
         return $this->buildTrail(
             $chargeLineRows,
@@ -241,12 +242,15 @@ class MoneyTrailService
 
         $liveExam = $this->db->fieldExists('deleted_at', 'examinations') ? ' AND e.deleted_at IS NULL' : '';
         $builder = $this->db->table('clinical_charge_lines ccl')
-            ->select('ccl.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, t.treatment_id AS treatment_number, t.treatment_name, t.status AS treatment_status, f.transaction_id')
+            ->select('ccl.*, f.id AS matched_invoice, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, f.transaction_id')
+            ->select('CASE WHEN t.deleted_at IS NULL THEN t.treatment_id END AS treatment_number,
+                CASE WHEN t.deleted_at IS NULL THEN t.treatment_name END AS treatment_name,
+                CASE WHEN t.deleted_at IS NULL THEN t.status END AS treatment_status', false)
             ->select('CASE WHEN p.deleted_at IS NULL AND f.id IS NOT NULL THEN e.id END AS linked_examination,
-                CASE WHEN p.deleted_at IS NULL AND f.id IS NOT NULL THEN t.id END AS linked_treatment', false)
+                CASE WHEN p.deleted_at IS NULL AND f.id IS NOT NULL AND t.deleted_at IS NULL THEN t.id END AS linked_treatment', false)
             ->join('patients p', 'p.id = ccl.patient_id AND p.clinic_id = ccl.clinic_id', 'left')
             ->join('examinations e', 'e.id = ccl.examination_id AND e.clinic_id = ccl.clinic_id AND e.patient_id = p.id'.$liveExam, 'left')
-            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id AND t.patient_id = p.id AND t.deleted_at IS NULL', 'left')
+            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id AND t.patient_id = p.id', 'left')
             ->join('finances f', 'f.id = ccl.finance_id AND f.clinic_id = ccl.clinic_id AND f.patient_id = ccl.patient_id', 'left')
             ->where('ccl.clinic_id', $clinicId);
 
@@ -255,8 +259,7 @@ class MoneyTrailService
         }
 
         if ($invoice) {
-            $rows = $builder->select('f.id AS matched_invoice')
-                ->select('u.first_name AS provider_first_name, u.last_name AS provider_last_name')
+            $rows = $builder->select('u.first_name AS provider_first_name, u.last_name AS provider_last_name')
                 ->join('users u', 'u.id = ccl.provider_user_id AND EXISTS (
                     SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = ccl.clinic_id AND cu.user_id = u.id
                 )', 'left', false)
@@ -324,7 +327,7 @@ class MoneyTrailService
         }
 
         if ($financeIds !== []) {
-            $builder->whereIn('pp.finance_id', $financeIds);
+            $builder->where('pp.patient_id = f.patient_id', null, false)->whereIn('pp.finance_id', $financeIds);
         } elseif ($where === []) {
             return [];
         }
