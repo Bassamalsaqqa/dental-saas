@@ -412,6 +412,20 @@ final class ActivityPresentation
             $amount = $meta['amount_base'] ?? $meta['amount']
                 ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
             self::amount($details, $amount, $meta['booked_currency'] ?? null);
+            if ($action === 'create' && is_array($meta['invoice_prices'] ?? null)) {
+                foreach ($meta['invoice_prices'] as $id => $change) {
+                    if (!self::id($id) || !is_array($change)) continue;
+                    $prices = [];
+                    foreach (['before', 'after'] as $side) {
+                        self::amount($prices, $change[$side] ?? null, $meta['invoice_currency'] ?? null, $side);
+                    }
+                    if (count($prices) === 2) {
+                        $details[lang('Finance.invoicePrice') . ' #' . $id] = implode(' · ', array_map(
+                            static fn($label, $value) => $label . ' ' . $value, array_keys($prices), $prices
+                        ));
+                    }
+                }
+            }
             if ($action === 'create' && \App\Services\FinanceWebMoney::valid($meta['invoice_discount_amount'] ?? null)
                 && (float) $meta['invoice_discount_amount'] > 0) {
                 self::amount($details, $meta['invoice_discount_amount'], $meta['booked_currency'] ?? null, 'invoiceDiscount');

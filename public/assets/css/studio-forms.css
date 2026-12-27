@@ -302,3 +302,12 @@ strong.booking-review-line { font-size:var(--studio-font-18,18px); font-weight:7
 .record-command p { margin: 0; }
 .record-command [hidden] { display: none; }
 .record-command footer { display: flex; flex-wrap: wrap; gap: 12px; justify-content: end; }
+
+.charge-heading,.charge-option label[data-line-editor]:not([hidden]){display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.charge-options{display:grid;gap:12px}
+.charge-option label[data-line-editor]{padding:6px 0 0;background:none;cursor:auto}
+.charge-option label[data-line-editor][hidden]{display:none}
+.charge-option label[data-line-editor]>span{display:block}
+.charge-options .charge-option label[data-line-editor] input[required]{width:8em;max-width:100%}
+.charge-option label:first-child{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;overflow-wrap:anywhere}
+.charge-option label:first-child>span:last-child{grid-column:auto}

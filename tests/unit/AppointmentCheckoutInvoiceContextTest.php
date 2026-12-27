@@ -11,7 +11,7 @@ use App\Models\PatientModel;
 use App\Services\ClinicalChargeLineService;
 use App\Services\PermissionService;
 use CodeIgniter\HTTP\IncomingRequest;
-use CodeIgniter\HTTP\URI;
+use CodeIgniter\HTTP\SiteURI;
 use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
@@ -156,7 +156,7 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
 
     private function makeGetRequest(array $query): IncomingRequest
     {
-        $uri = new URI('https://example.test/finance/create');
+        $uri = new SiteURI(new App(), 'finance/create');
         $uri->setQueryArray($query);
         $request = new IncomingRequest(new App(), $uri, null, new UserAgent());
         $request->setGlobal('get', $query);
@@ -295,6 +295,17 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
             self::assertSame([], $state['ids']);
         }
         $post = ['source_modal'=>'finance_create','patient_id'=>'263','transaction_type'=>'invoice'];
+        $priced = array_map(static fn($id) => ['id'=>$id,'currency'=>'ILS','net_production_amount'=>'60.00','invoice_price'=>null], [1,2]);
+        $draft = $post + ['clinical_charge_line_ids'=>['1','2'], 'line_prices'=>[
+            1=>['amount'=>'50.25','original'=>'60.00'], 2=>['amount'=>'80.755','original'=>'60.00']]];
+        $state = \App\Services\InvoicePickerState::resolve('finance_create',263,'invoice',$priced,[], $draft);
+        self::assertSame([1=>'50.25',2=>'80.755'], $state['draftPrices']);
+        self::assertFalse($state['blocked']);
+        self::assertNull($state['quote']);
+        $priced[1]['net_production_amount'] = '65.00';
+        $state = \App\Services\InvoicePickerState::resolve('finance_create',263,'invoice',$priced,[], $draft);
+        self::assertTrue($state['blocked']);
+        self::assertSame([], $state['draftPrices']);
         foreach (['finance_create', 'patientChargeDrawer'] as $form) {
             $marked = $form . '_reselect';
             self::assertSame($marked, $resolve([1], [], $form)['source']);

@@ -117,6 +117,64 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testInvoiceSellingPricesPreserveClinicalAmountsAndClaimOnce(): void
+    {
+        $db = $this->db;
+        if (!$db->fieldExists('invoice_price','clinical_charge_lines')) self::markTestSkipped('Optional line price schema');
+        $ids = $prices = [];
+        foreach (['50.25','80.75'] as $price) {
+            $db->table('clinical_charge_lines')->insert([
+                'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'procedure_name'=>'Care '.$price,
+                'unit_price'=>60, 'gross_amount'=>60, 'net_production_amount'=>60, 'currency'=>'ILS',
+                'charge_date'=>gmdate('Y-m-d'), 'status'=>'completed',
+            ]);
+            $ids[] = $id = (int)$db->insertID();
+            $prices[$id] = ['original'=>'60.00', 'amount'=>$price];
+        }
+        $terms = ['patient_id'=>$this->patient, 'transaction_type'=>'invoice', 'currency'=>'ILS','exchange_rate'=>'1',
+            'clinical_charge_line_ids'=>$ids, 'line_prices'=>$prices, 'service_type'=>'treatment', 'payment_method'=>'cash',
+            'transaction_date'=>gmdate('Y-m-d'), 'discount_mode'=>'percent','discount_amount'=>'10',
+            'request_key'=>bin2hex(random_bytes(24))];
+        $lines = fn() => $db->table('clinical_charge_lines')->whereIn('id',$ids)->orderBy('id')->get()->getResultArray();
+        $before = $lines();
+        foreach ([['original'=>'61.00'],['amount'=>'0.005'],['amount'=>'-1']] as $invalid) {
+            $bad = $terms;
+            $bad['line_prices'][$id] = $invalid + $prices[$id];
+            $this->postFinance('/finance/store', $bad)->assertRedirect();
+            self::assertSame($before, $lines());
+        }
+        $response = $this->postFinance('/finance/store', $terms);
+        $response->assertRedirect();
+        $issued = $lines();
+        if (!$issued[0]['finance_id']) self::fail($this->creationRejection($response, '/finance/create')['error'] ?? 'Rejected sale');
+        self::assertSame(['50.25','80.75'], array_column($issued,'invoice_price'));
+        self::assertSame(array_column($before,'net_production_amount'), array_column($issued,'net_production_amount'));
+        $invoice = (int)$issued[0]['finance_id'];
+        self::assertGreaterThan(0, $invoice);
+        self::assertSame($invoice, (int)$issued[1]['finance_id']);
+        $this->postFinance('/finance/store', $terms)->assertRedirect();
+        $documents = $db->table('finances')->where('clinic_id',$this->clinic)->get()->getResultArray();
+        self::assertCount(1,$documents);
+        self::assertSame('117.90', $documents[0]['total_amount']);
+        self::assertSame('13.10', $documents[0]['discount_amount']);
+        $trail = (new \App\Services\MoneyTrailService($db))->forChargeLines($this->clinic, $ids);
+        self::assertSame(131.0, (float)$trail['summary']['captured_charges']);
+        $audit = $db->table('activity_logs')->where(['clinic_id'=>$this->clinic, 'entity_type'=>'finance',
+            'entity_id'=>$invoice, 'action'=>'create'])->get()->getRowArray();
+        self::assertNotNull($audit);
+        $details = \App\Libraries\ActivityPresentation::present($audit, false, true)['details'];
+        foreach ($prices as $line => $price) {
+            $change = $details[lang('Finance.invoicePrice').' #'.$line];
+            self::assertStringContainsString('60.00 ILS', $change);
+            self::assertStringContainsString($price['amount'].' ILS', $change);
+        }
+        foreach (['','/invoice'] as $path) {
+            $page = $this->withSession(session()->get())->get("/finance/$invoice$path");
+            $page->assertOK();
+            foreach (['50.25','80.75','117.90'] as $amount) $page->assertSee($amount);
+        }
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith([false])]
     #[\PHPUnit\Framework\Attributes\TestWith([true])]
     public function testCrossVisitCheckoutPreservesBothSourcesAndOnlyOnePayment(bool $collect): void
@@ -3160,6 +3218,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     private function siblingPayouts(): array
     {
+        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) {
+            $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->providers[0]])
+                ->update(['earning_basis'=>'completed']);
+        }
         $response=$this->postFinance('/finance/store',[
             'patient_id'=>$this->patient,'transaction_type'=>'invoice','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','service_type'=>'treatment','transaction_date'=>'2026-11-01','description'=>'Synthetic provider invoice',
             'provider_split_enabled'=>'1','provider_type'=>['user','guest'],'provider_user_id'=>[$this->providers[0],''],'provider_name_snapshot'=>['','Synthetic outside provider'],'provider_split_mode'=>['percent','fixed'],'provider_split_value'=>['20','100'],'provider_mark_paid_now'=>['0','0']
@@ -3201,10 +3263,6 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     public function testDentistProfileOnlyShowsPersonalEarningsInTheActiveClinic(): void
     {
-        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) {
-            $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->providers[0]])
-                ->update(['earning_basis'=>'completed']);
-        }
         [$invoice, $rows] = $this->siblingPayouts();
         $this->db->table('provider_payouts')->where('id', $rows[0]['id'])->update(['provider_user_id'=>$this->actor]);
         $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);

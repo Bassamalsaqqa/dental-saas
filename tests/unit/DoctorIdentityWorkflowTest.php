@@ -42,7 +42,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         if (isset($this->payroll)) config('ClinicOperations')->employeeSalaryPayees = $this->payroll;
         if (isset($this->actor)) {
             $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)
-                ->whereIn('event_type', ['doctor_scheduling_settings_update', 'schedule_impact_bundle_part', 'clinic_room_create', 'clinic_room_retire'])->delete();
+                ->whereIn('event_type', ['doctor_scheduling_settings_update', 'schedule_impact_bundle_part', 'clinic_room_create', 'clinic_room_retire', 'clinic_room_preference'])->delete();
         }
         if (isset($this->clinic)) {
             foreach (['examinations','prescriptions','clinic_doctor_employees','clinic_employees'] as $table) {
@@ -294,10 +294,22 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
 
         // Retiring the booked room requires an explicit decision for this visit.
         $addRoom('Room B');
-        $addRoom('Room C');
+        $rooms = $addRoom('Room C');
+        $preference = "//form[.//select[@id='doctor-room-$id']]";
+        $revision = $rooms->evaluate("string($preference/input[@name='settings_revision']/@value)");
+        self::assertNotEmpty($revision);
+        $request = ['rendered_clinic_id'=>(string)$this->clinic, 'room_action'=>'preference',
+            'settings_revision'=>$revision, 'doctor_id'=>$id, 'room_id'=>$room];
+        $updated = $savedSettings($post('settings/rooms', $request), 'ClinicRooms.preferenceSaved', '#clinic-doctors');
+        self::assertSame($room, $updated->evaluate("string($preference//option[@selected]/@value)"));
+        $post('settings/rooms', ['room_id'=>''] + $request)->assertRedirect();
+        $doctorChoice = "//select[@name='provider_user_id']/option[@value='$id']/@data-preferred-room";
         $roomOptions = '//select[@name="room_id"]/option[@value!=""]';
         $multi = $page('appointment/create');
         self::assertSame(3, $multi->query($roomOptions)->length);
+        self::assertSame($room, $multi->evaluate("string($doctorChoice)"));
+        self::assertSame('', $fields($multi, 'appointment/store')['room_id']);
+        self::assertSame($saved, $visits());
         $roomB = $multi->evaluate("string({$roomOptions}[.='Room B']/@value)");
         $secondDoctor = ['provider_user_id' => $this->providers[0]];
         self::assertNotContains('10:15', $times($secondDoctor));
@@ -312,6 +324,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $post('settings/apply-schedule-impact', $apply)->assertRedirectTo(base_url('settings/schedule-impact-recheck'));
         $fresh = $page('appointment/create');
         self::assertSame(2, $fresh->query($roomOptions)->length);
+        self::assertSame(0, $fresh->query($doctorChoice)->length);
         self::assertSame(0, $fresh->query($roomOptions . "[@value='$room']")->length);
         self::assertSame($saved, $visits());
         self::assertSame($event, $calendar($date, $visit));

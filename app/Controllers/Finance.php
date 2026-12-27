@@ -1756,8 +1756,13 @@ class Finance extends BaseController
             }
 
         $clinicalChargeSelection = ['success' => true, 'rows' => [], 'total' => 0.0, 'currency' => null, 'service_details' => '', 'examination_id' => null];
+        if (!$usingClinicalChargeLines && $this->request->getPost('line_prices') !== null) {
+            return $this->retryCreate(lang('Finance.chargeSelectionUnavailable'));
+        }
         if ($usingClinicalChargeLines) {
-            $clinicalChargeSelection = $this->chargeLineService->prepareInvoiceSelection((int) $clinicId, $patientId, $selectedChargeLineIds);
+            $clinicalChargeSelection = $this->chargeLineService->prepareInvoiceSelection(
+                (int) $clinicId, $patientId, $selectedChargeLineIds, $this->request->getPost('line_prices') ?? []
+            );
             if (!$clinicalChargeSelection['success']) {
                 return $this->retryCreate($clinicalChargeSelection['message']);
             }
@@ -1897,7 +1902,9 @@ class Finance extends BaseController
                 $balanceDue = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance)['remaining_base'];
             }
 
-            if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced((int) $clinicId, $selectedChargeLineIds, (int) $financeId, $clinicalChargeSelection['rows'])) {
+            if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced(
+                (int) $clinicId, $selectedChargeLineIds, (int) $financeId, $clinicalChargeSelection['rows'], $clinicalChargeSelection['changes'] ?? []
+            )) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
                 return $this->retryCreate(lang('Finance.chargeSelectionUnavailable'));
@@ -1932,6 +1939,10 @@ class Finance extends BaseController
                 }
             }
             $audit = ['booked_currency' => $baseCurrency];
+            if (!empty($clinicalChargeSelection['changes'])) {
+                $audit['invoice_prices'] = $clinicalChargeSelection['changes'];
+                $audit['invoice_currency'] = $currency;
+            }
             if ($transactionType === 'invoice' && $discountAmount > 0) {
                 $audit['invoice_discount_amount'] = FinanceWebMoney::amount($discountAmount);
                 if ($this->request->getPost('discount_mode') === 'percent') {

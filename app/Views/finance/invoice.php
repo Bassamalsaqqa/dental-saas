@@ -78,31 +78,25 @@ if ($isConverted) {
 if (!empty($scanId)) {
     $details['Finance.checkScanLabel'] = '#' . $scanId;
 }
-$details['Finance.description'] = $finance['description'];
-if (trim((string) $finance['service_details']) !== '') {
-    $details['Finance.printDetails'] = $finance['service_details'];
-}
-if ($isInvoice && !empty($finance['service_type'])) {
+if (trim((string)($finance['description'] ?? '')) !== '') $details['Finance.description'] = $finance['description'];
+[$notes, $items] = \App\Services\FinanceDocumentSummary::clinicalDetails($finance, $billed_clinical_charge_lines ?? []);
+if ($notes !== '') $details['Finance.printDetails'] = $notes;
+if ($isInvoice && $items === '' && !empty($finance['service_type'])) {
     $details['Finance.serviceTypeLabel'] = $labelFor($finance['service_type']);
 }
 $sections[] = [lang('Finance.transactionDetails'), $details];
 if ($patient) {
-    $sections[] = [lang($isInvoice ? 'Finance.billTo' : 'Finance.patient'), [
+    $sections[] = [lang($isInvoice ? 'Finance.billTo' : 'Finance.patient'), array_filter([
         'Finance.patient' => trim($patient['first_name'] . ' ' . $patient['last_name']),
         'Finance.patientId' => $patient['patient_id'],
-        'Finance.phone' => $patient['phone'],
-        'Finance.email' => $patient['email'],
-    ]];
+        'Finance.phone' => $patient['phone'] ?? null,
+        'Finance.email' => $patient['email'] ?? null,
+    ], static fn($value) => trim((string)$value) !== '')];
 }
-if (!empty($billed_clinical_charge_lines)) {
-    foreach ($billed_clinical_charge_lines as $line) {
-        $sections[] = [lang('Finance.clinicalWorkBilled'), [
-            'Finance.description' => $line['procedure_name'] ?? lang('Finance.clinicalChargeLine'),
-            'Finance.amount' => \App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null),
-        ]];
-    }
+if ($items !== '') {
     $sections[] = [lang('Finance.clinicalWorkBilled'), [
-        'Finance.totalAmount' => \App\Services\FinanceDocumentSummary::totals($billed_clinical_charge_lines, 'net_production_amount', 'currency'),
+        'Finance.description' => $items,
+        'Finance.totalAmount' => \App\Services\FinanceDocumentSummary::totals($billed_clinical_charge_lines, 'invoice_price', 'currency'),
     ]];
 }
 if ($examination) {

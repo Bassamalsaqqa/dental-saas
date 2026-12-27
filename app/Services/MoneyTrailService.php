@@ -259,7 +259,7 @@ class MoneyTrailService
             // Retain billed values even when old patient references disagree. Never expose another chart.
             foreach ($rows as $key=>$row) {
                 if (!$row['matched_invoice']) {
-                    $rows[$key] = array_intersect_key($row, array_flip(['id','finance_id','net_production_amount','currency','service_date']));
+                    $rows[$key] = array_intersect_key($row, array_flip(['id','finance_id','net_production_amount','invoice_price','currency','service_date']));
                 }
             }
             return $rows;
@@ -450,7 +450,7 @@ class MoneyTrailService
         }
 
         foreach (['captured_charges' => $captured, 'open_charge_amount' => $open] as $key => $charges) {
-            $total = FinanceDocumentSummary::nativeTotals($charges);
+            $total = FinanceDocumentSummary::nativeTotals($charges, 'invoice_price');
             $summary[$key] = $total['amount'];
             $summary[$key . '_display'] = $total['display'];
         }

@@ -80,6 +80,13 @@ final class FinanceCreateRetry
         $draft['source_modal'] = $form . ($reselect ? '_reselect' : '');
         if ($type === 'invoice' && ClinicalChargeLineService::selectionIds($post['clinical_charge_line_ids'] ?? null)) {
             $draft['clinical_charge_line_ids'] = $post['clinical_charge_line_ids'];
+            foreach ($draft['clinical_charge_line_ids'] as $id) {
+                $price = $post['line_prices'][$id] ?? null;
+                if (is_array($price) && is_string($price['amount'] ?? null) && is_string($price['original'] ?? null)
+                    && strlen($price['amount']) <= 18 && strlen($price['original']) <= 18) {
+                    $draft['line_prices'][$id] = array_intersect_key($price, ['amount'=>1,'original'=>1]);
+                }
+            }
         }
         $key = $post['checkout_request_key'] ?? null;
         if (isset($post['request_key']) && \App\Services\FinanceSettlementRequestService::validCreationKey($post['request_key'])) {

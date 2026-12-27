@@ -5,6 +5,29 @@ namespace App\Services;
 /** Read-only presentation of recorded amounts. Never infer a unit from the current clinic. */
 final class FinanceDocumentSummary
 {
+    public static function clinicalDetails(array $finance, array $lines): array
+    {
+        $work = [];
+        $items = '';
+        foreach ($lines as $line) {
+            $work[] = ($line['procedure_name'] ?? lang('Finance.clinicalChargeLine')) . ' - '
+                . \App\Services\ProviderCurrencySummary::native($line['invoice_price'] ?? $line['net_production_amount'] ?? null, $line['currency'] ?? null);
+        }
+        $notes = str_replace("\r\n", "\n", trim((string)($finance['service_details'] ?? '')));
+        if ($work) {
+            // Older forms appended both the selected labels and the itemized list. Keep any other text.
+            $items = implode("\n", $work);
+            $labels = implode("\n", array_column($lines, 'procedure_name'));
+            foreach ([$labels . "\n" . $items, $items] as $suffix) {
+                if ($notes === $suffix || str_ends_with($notes, "\n" . $suffix)) {
+                    $notes = rtrim(substr($notes, 0, -strlen($suffix)));
+                    break;
+                }
+            }
+        }
+        return [$notes, $items];
+    }
+
     /** Only link live records joined on both patient and clinic. */
     public static function sources(array $lines, bool $treatments, bool $exams, ?string $returnTo = null): array
     {
@@ -21,7 +44,7 @@ final class FinanceDocumentSummary
                 'label'=>$label, 'url'=>$path ? workflow_context_url($path, $returnTo) : null,
                 'reference'=>$treatment ? ($line['treatment_number'] ?? '') : ($exam ? ($line['examination_number'] ?? '') : ''),
                 'icon'=>$treatment ? 'fas fa-tooth' : 'fas fa-stethoscope',
-                'amount'=>isset($line['net_production_amount']) ? (float)$line['net_production_amount'] : null,
+                'amount'=>isset($line['net_production_amount']) ? (float)($line['invoice_price'] ?? $line['net_production_amount']) : null,
                 'currency'=>(string)($line['currency'] ?? ''),
             ];
         }
@@ -48,7 +71,7 @@ final class FinanceDocumentSummary
         $unknown = [];
         foreach ($rows as $row) {
             $unit = ProviderCurrencySummary::currency($row[$currency] ?? null);
-            $value = $row[$amount] ?? null;
+            $value = $row[$amount] ?? ($amount === 'invoice_price' ? ($row['net_production_amount'] ?? null) : null);
             if ($unit === 'UNKNOWN' || !is_numeric($value)) {
                 // Two missing units are not evidence that the amounts can be added.
                 $unknown[] = ProviderCurrencySummary::native(is_numeric($value) ? $value : null, $unit);

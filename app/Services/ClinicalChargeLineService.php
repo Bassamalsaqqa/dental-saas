@@ -135,21 +135,51 @@ class ClinicalChargeLineService
     }
 
     /** Invoice amounts exclude negative contributions. History retains signed values. */
-    public static function invoiceQuote(array $rows): ?array
+    public static function invoiceQuote(array $rows, mixed $prices = []): ?array
     {
         $currency = self::invoiceCurrency($rows);
         if ($currency === null) {
             return null;
         }
-        $total = 0.0;
-        foreach ($rows as $row) {
-            $total += max(0, (float) ($row['net_production_amount'] ?? 0));
+        if (!is_array($prices) || ($prices && count($prices) !== count($rows))) return null;
+        $cents = 0;
+        $changes = [];
+        try {
+            foreach ($rows as $row) {
+                $amount = max(0, InvoiceCorrectionMoney::cents($row['net_production_amount'] ?? 0));
+                if ($prices) {
+                    $id = (int)$row['id'];
+                    $price = $prices[$id] ?? null;
+                    if (!array_key_exists('invoice_price', $row) || $row['invoice_price'] !== null
+                        || !is_array($price) || !FinanceWebMoney::valid($price['amount'] ?? null)
+                        || ($price['original'] ?? null) !== InvoiceCorrectionMoney::decimal($amount)) return null;
+                    $amount = InvoiceCorrectionMoney::nonNegative(str_starts_with((string)$price['amount'], '.') ? '0'.$price['amount'] : $price['amount']);
+                    $value = InvoiceCorrectionMoney::decimal($amount);
+                    if ($value !== $price['original']) $changes[$id] = ['before'=>$price['original'], 'after'=>$value];
+                }
+                $cents = InvoiceCorrectionMoney::sum($cents, $amount);
+            }
+        } catch (\DomainException) {
+            return null;
         }
-        $total = round($total, 2);
-        return $total > 0 ? compact('currency', 'total') : null;
+        $total = $cents / 100.0;
+        return $cents > 0 ? compact('currency', 'total') + ($changes ? ['changes'=>$changes] : []) : null;
     }
 
-    public function prepareInvoiceSelection(int $clinicId, int $patientId, array $ids): array
+    /** A typo can be repaired in place only if all of the source prices are still current. */
+    public static function recoverPrices(array $rows, mixed $prices): array
+    {
+        if (!is_array($prices) || !$prices || count($prices) !== count($rows)) return [];
+        $originals = $draft = [];
+        foreach ($prices as $id => $price) {
+            if (!is_string($price['amount'] ?? null) || !is_string($price['original'] ?? null)) return [];
+            $originals[$id] = ['original'=>$price['original'], 'amount'=>$price['original']];
+            $draft[$id] = $price['amount'];
+        }
+        return self::invoiceQuote($rows, $originals) ? $draft : [];
+    }
+
+    public function prepareInvoiceSelection(int $clinicId, int $patientId, array $ids, mixed $prices = []): array
     {
         $ids = self::selectionIds($ids);
         if ($ids === null) {
@@ -165,15 +195,17 @@ class ClinicalChargeLineService
             return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
         }
 
-        $quote = self::invoiceQuote($rows);
+        $quote = self::invoiceQuote($rows, $prices);
         if (!$quote) {
-            return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
+            return ['success' => false, 'message' => lang(self::recoverPrices($rows, $prices)
+                ? 'Finance.invalidInvoicePrice' : 'Finance.chargeSelectionUnavailable')];
         }
         $currency = $quote['currency'];
+        $changes = $quote['changes'] ?? [];
         $details = [];
         $examinationIds = [];
         foreach ($rows as $row) {
-            $amount = max(0, (float) ($row['net_production_amount'] ?? 0));
+            $amount = (float) ($changes[$row['id']]['after'] ?? $row['net_production_amount']);
 
             $label = (string) ($row['procedure_name'] ?? 'Clinical charge');
             $details[] = $label . ' - ' . number_format($amount, 2) . ' ' . $currency;
@@ -186,6 +218,7 @@ class ClinicalChargeLineService
             'success' => true,
             'rows' => $rows,
             'total' => $quote['total'],
+            'changes' => $changes,
             'currency' => $currency,
             'service_details' => implode("\n", $details),
             'examination_id' => count($examinationIds) === 1 && $examinationIds[0] ? $examinationIds[0] : null,
@@ -193,7 +226,7 @@ class ClinicalChargeLineService
     }
 
     /** The invoice creator owns the transaction; a stale selection must roll it back. */
-    public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null): bool
+    public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null, array $changes = []): bool
     {
         $db = $this->chargeLineModel->db;
         if ((int) $db->transDepth !== 1 || $db->transStatus() === false || $clinicId <= 0 || $financeId <= 0) {
@@ -228,6 +261,21 @@ class ClinicalChargeLineService
                 ksort($row); ksort($expected);
                 if ($row !== $expected) { return false; }
             }
+        }
+        if ($changes) {
+            // The rows above are locked. Claim and price them in one clinic-scoped statement.
+            if (array_diff_key($changes, $expectedById)) return false;
+            $updates = [];
+            $now = date('Y-m-d H:i:s');
+            foreach ($rows as $row) {
+                $change = $changes[$row['id']] ?? null;
+                if ($row['status'] !== 'completed' || $row['finance_id'] !== null
+                    || (array_key_exists($row['id'], $changes) && !FinanceWebMoney::valid($change['after'] ?? null))) return false;
+                $updates[] = ['id'=>$row['id'], 'clinic_id'=>$clinicId, 'patient_id'=>$invoice['patient_id'],
+                    'finance_id'=>$financeId, 'status'=>'invoiced', 'updated_at'=>$now,
+                    'invoice_price'=>$change['after'] ?? null];
+            }
+            return $db->table('clinical_charge_lines')->updateBatch($updates, ['clinic_id','patient_id','id']) === count($ids);
         }
         return (bool) $db->table('clinical_charge_lines')->where('clinic_id', $clinicId)
             ->where('patient_id', (int) $invoice['patient_id'])->whereIn('id', $ids)

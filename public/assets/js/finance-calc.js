@@ -155,7 +155,7 @@
   // Number fields can discard Arabic digits before input fires. A drawer can open
   // before the deferred Studio script or its lazy invoice lookup has loaded.
   const decimalInput = (field, requirePositive = false) => {
-    if (field?.type !== 'number') return;
+    if (!field || (field.type !== 'number' && !field.name?.startsWith('line_prices['))) return;
     field.type = 'text';
     field.dir = 'ltr';
     field.inputMode = 'decimal';
@@ -203,6 +203,12 @@
     const chargePicker = field('[data-clinical-charge-picker]');
     const chargeTotal = field('[data-clinical-charge-total]');
     const chargeCheckboxes = Array.from(form.querySelectorAll('[data-clinical-charge-line]'));
+    const prices = new Map();
+    for (const editor of form.querySelectorAll('[data-line-editor]')) {
+      const price = editor.querySelector('input[required]');
+      decimalInput(price);
+      prices.set(editor.dataset.lineEditor, {editor, price});
+    }
     const optionalToggle = field('[data-finance-optional-toggle]');
     const optionalSections = Array.from(form.querySelectorAll('[data-finance-optional]'));
     const optionalChevron = field('[data-finance-optional-chevron]');
@@ -365,7 +371,8 @@
     const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => !checkbox.disabled && checkbox.checked);
 
     let pickerLockedAmount = false;
-    let pickerDetails = null;
+    const chargeLabels = selected => selected.map(box => box.dataset.label || '').filter(Boolean).join('\n');
+    let pickerDetails = chargeLabels(selectedChargeLines());
     let discountDrafts = {};
     let invoiceMode = discountMode?.value;
     let previousMode;
@@ -403,6 +410,13 @@
       }
       chargeCheckboxes.forEach((checkbox) => {
         checkbox.disabled = !isInvoice || checkbox.hasAttribute('data-unsupported-unit');
+        const fields = prices.get(checkbox.value);
+        if (fields) {
+          const hide = checkbox.disabled || !checkbox.checked;
+          fields.editor.hidden = hide;
+          fields.price.setCustomValidity('');
+          for (const input of fields.editor.querySelectorAll('input')) input.disabled = hide;
+        }
         checkbox.setCustomValidity('');
       });
 
@@ -420,8 +434,22 @@
       const currencies = new Set(selected.map(checkbox => checkbox.dataset.currency));
       const unit = selected[0]?.dataset.currency;
       chargeCurrency = currencies.size === 1 && unit && currencyOptions.some(option => option.value === unit) ? unit : null;
-      const sum = selected.reduce((value, checkbox) => value + scaled(checkbox.dataset.amount, 2), 0n);
-      if (sum <= 0n) chargeCurrency = null;
+      let sum = 0n;
+      let invalidPrice;
+      for (const box of selected) {
+        const price = prices.get(box.value)?.price;
+        const amount = scaled(price?.value ?? box.dataset.amount, 2);
+        if (amount === null) invalidPrice ??= price;
+        else sum += amount;
+      }
+      if (sum <= 0n || sum > 999999999999n) {
+        invalidPrice ??= prices.get(selected[0]?.value)?.price;
+        chargeCurrency = null;
+      }
+      if (invalidPrice) {
+        invalidPrice.setCustomValidity(chargePicker.dataset.priceError);
+        chargeCurrency = null;
+      }
       if (selected.length && chargePicker && chargePicker.dataset.reselect !== '1') {
         chargePicker.dataset.reselect = '1';
         const source = field('[name="source_modal"]');
@@ -434,7 +462,7 @@
       }
       const needsSelection = isInvoice && chargePicker?.dataset.reselect === '1' && !selected.length;
       invalidSelection = needsSelection || (selected.length > 0 && !chargeCurrency);
-      if (invalidSelection && selected.length) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
+      if (invalidSelection && selected.length && !invalidPrice) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
       if (chargePicker?.dataset.reselect === '1') {
         amountInput.setCustomValidity(needsSelection ? chargePicker.dataset.currencyError : '');
         amountInput.required = !needsSelection;
@@ -447,7 +475,7 @@
         option.disabled = chargeCurrency !== null && option.value !== chargeCurrency;
       });
       if (chargeTotal) {
-        chargeTotal.textContent = needsSelection ? '' : invalidSelection ? chargePicker.dataset.currencyError
+        chargeTotal.textContent = needsSelection || invalidPrice ? '' : invalidSelection ? chargePicker.dataset.currencyError
           : chargeCurrency ? chargeCurrency + ' ' + total : '0.00';
       }
 
@@ -467,8 +495,8 @@
             window.jQuery(serviceTypeSelect).val('treatment').trigger('change');
           }
         }
-        if (serviceDetailsField && !serviceDetailsField.readOnly) {
-          pickerDetails = selected.map((checkbox) => checkbox.dataset.label || '').filter(Boolean).join('\n');
+        if (serviceDetailsField && !serviceDetailsField.readOnly && (!serviceDetailsField.value || serviceDetailsField.value === pickerDetails)) {
+          pickerDetails = chargeLabels(selected);
           serviceDetailsField.value = pickerDetails;
         }
       } else {
@@ -477,7 +505,7 @@
           amountInput.value = '';
           pickerLockedAmount = false;
         }
-        if (pickerDetails !== null && serviceDetailsField.value === pickerDetails) serviceDetailsField.value = '';
+        if (pickerDetails && serviceDetailsField?.value === pickerDetails) serviceDetailsField.value = '';
         pickerDetails = null;
       }
 
@@ -506,6 +534,7 @@
     });
     expenseStatusSelect?.addEventListener('change', toggleTransactionDates);
     chargeCheckboxes.forEach((checkbox) => checkbox.addEventListener('change', syncClinicalChargePicker));
+    for (const {price} of prices.values()) price.addEventListener('input', syncClinicalChargePicker);
 
     if (window.jQuery) {
       if (currencySelect) {

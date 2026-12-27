@@ -113,6 +113,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         && ($currentInvoice['eligible'] ?? ($balanceDue > 0));
     $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
+    [$serviceNotes] = \App\Services\FinanceDocumentSummary::clinicalDetails($finance, $billedClinicalChargeLines);
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
     $billedInventoryUsageByTreatmentId = [];
     foreach ($billedInventoryUsageRows as $usageRow) {
@@ -525,11 +526,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     </div>
                                 </div>
                                 <?php endif; ?>
-                                <?php if (!empty($finance['service_details'])): ?>
+                                <?php if ($serviceNotes !== ''): ?>
                                 <div class="fr-fact">
                                     <label class="fr-label"><?= lang('Finance.technicalDetails') ?></label>
                                     <div >
-                                        <?= nl2br(htmlspecialchars($finance['service_details'])) ?>
+                                        <?= nl2br(esc($serviceNotes)) ?>
                                     </div>
                                 </div>
                                 <?php endif; ?>
@@ -582,7 +583,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <section id="clinical-work" class="fr-panel">
                     <div class="fr-panel-heading">
                         <h2><?= esc(lang('Finance.clinicalWorkBilled')) ?></h2>
-                        <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'net_production_amount', 'currency')) ?></bdi>
+                        <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'invoice_price', 'currency')) ?></bdi>
                     </div>
                     <div class="fr-panel-body">
                         <?php if ($billedInventoryUsageRows): ?>
@@ -650,7 +651,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                     <?php endif; ?>
                                                 </td>
                                                 <?php endif ?>
-                                                <td  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></td>
+                                                <td  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['invoice_price'] ?? $line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></td>
                                             </tr>
                                         <?php endforeach; ?>
                             </tbody>

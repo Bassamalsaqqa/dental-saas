@@ -21,17 +21,20 @@ final class InvoicePickerState
         }
         $ids = ClinicalChargeLineService::selectionIds($requested) ?? [];
         $rows = array_intersect_key(array_column($lines, null, 'id'), array_flip($ids));
-        $quote = count($rows) === count($ids) ? ClinicalChargeLineService::invoiceQuote($rows) : null;
-        $blocked = !$quote && ($requested !== [] || ($restore && $retry && $type === 'invoice'));
+        $prices = $restore && $type === 'invoice' ? ($post['line_prices'] ?? []) : [];
+        $quote = count($rows) === count($ids) ? ClinicalChargeLineService::invoiceQuote($rows, $prices) : null;
+        $draftPrices = !$quote && count($rows) === count($ids)
+            ? ClinicalChargeLineService::recoverPrices($rows, $prices) : [];
+        $blocked = !$quote && !$draftPrices && ($requested !== [] || ($restore && $retry && $type === 'invoice'));
         if ($blocked) {
             $ids = [];
             $type = $type ?: 'invoice';
         }
         // A populated quote still needs its lines after validation or native Enter submission.
-        $requiresSelection = $blocked || ($restore && $retry) || ($type === 'invoice' && $quote !== null);
+        $requiresSelection = $blocked || ($restore && $retry) || ($type === 'invoice' && ($quote !== null || $draftPrices));
         $source = $form . ($requiresSelection ? '_reselect' : '');
         // A redirected quote may have changed units since the form was submitted.
         $restoreRate = $restore && (!$quote || ($post['currency'] ?? null) === $quote['currency']);
-        return compact('requiresSelection', 'restoreRate', 'ids', 'quote', 'blocked', 'source', 'restore', 'type');
+        return compact('draftPrices', 'requiresSelection', 'restoreRate', 'ids', 'quote', 'blocked', 'source', 'restore', 'type');
     }
 }

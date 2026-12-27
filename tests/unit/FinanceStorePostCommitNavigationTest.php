@@ -487,7 +487,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
                     ['id' => 1, 'clinic_id' => $clinicId, 'patient_id' => $patientId, 'net_production_amount' => '120.00', 'currency' => 'ILS', 'procedure_name' => 'Filling'],
                 ];
             }
-            public function prepareInvoiceSelection(int $clinicId, int $patientId, array $selectedIds): array
+            public function prepareInvoiceSelection(int $clinicId, int $patientId, array $selectedIds, mixed $prices = []): array
             {
                 return [
                     'success' => true,
@@ -498,7 +498,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
                     'examination_id' => 55,
                 ];
             }
-            public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null): bool
+            public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null, array $changes = []): bool
             {
                 $this->markInvoicedCalls[] = ['clinic_id' => $clinicId, 'ids' => $ids, 'finance_id' => $financeId];
                 return true;
