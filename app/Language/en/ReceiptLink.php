@@ -67,6 +67,7 @@ return [
     'contextRequired' => 'Reload the receipt page and start the correction again.',
     'noEligibleActions' => 'No correction actions are currently eligible for this receipt.',
     'apply' => 'Apply to an invoice',
+    'morePaymentActions' => 'More payment actions',
     'move' => 'Move to another invoice',
     'release' => 'Remove from invoice',
     'refund' => 'Refund patient',

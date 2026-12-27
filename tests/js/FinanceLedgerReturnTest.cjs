@@ -150,6 +150,41 @@ test('return targets the second event and exact action even if the first is hidd
     }
 });
 
+test('removed history reopens on a same-record return and respects hidden matches', async () => {
+    for (const hidden of [false,true]) {
+        const before = ledger();
+        const source = before.rows[1].links[0];
+        source.dataset.removedRow = 'finance-17';
+        source.closest = selector => selector.includes('data-removed-row') ? source
+            : selector.startsWith('a') || selector === '#finances-content' ? source : null;
+        await before.click();
+        const after = ledger({stored:before.stored});
+        const link = after.rows[1].links[0];
+        const details = {hidden,open:false};
+        link.dataset.removedRow = 'finance-17';
+        link.style = {display:hidden ? 'none' : ''};
+        link.closest = selector => selector.includes('details.ledger-removed') ? details : null;
+        link.getClientRects = () => details.open ? [{}] : [];
+        await after.back();
+        assert.equal(details.open,!hidden);
+        assert.deepEqual(after.focus,hidden ? [] : [[32,'view']]);
+    }
+});
+
+test('a secondary action reopens before visibility and focus checks', async () => {
+    const before = ledger();
+    await before.click(1);
+    const after = ledger({stored:before.stored});
+    const link = after.rows[1].links[1];
+    const details = {open:false};
+    link.style = {};
+    link.closest = selector => selector.includes('details.ledger-payment-actions') ? details : null;
+    link.getClientRects = () => details.open ? [{}] : [];
+    await after.back();
+    assert.equal(details.open,true);
+    assert.deepEqual(after.focus,[[32,'correct']]);
+});
+
 test('an invalid clinic date keeps the user on the ledger before saving a return reference', async () => {
     const page = ledger({send:()=>assert.fail('invalid dates must not be posted')});
     page.window.validateClinicDates = () => false;
@@ -431,6 +466,21 @@ test('unchanged restored draft uses its existing reference without POST and Sear
     assert.equal(page.navigated[1].searchParams.has('ledger_draft'),false);
 });
 
+test('local finance search excludes the action column', () => {
+    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
+    const source = history.slice(history.indexOf('function filterTable('), history.indexOf('function clearFilters('));
+    const row = {dataset:{}, style:{}, querySelectorAll:selector=>selector === ':scope > td:not(:last-child)'
+        ? [{textContent:'ACTIVE',dataset:{}}] : [{textContent:'Move',dataset:{}}]};
+    const sandbox = {document:{getElementById:()=>({dataset:{}}),querySelector:s=>s.endsWith('tbody') ? {querySelectorAll:()=>[row]} : null},
+        isBoundedHistoryTab:()=>false,historyFilters:()=>({q:sandbox.term})};
+    vm.runInNewContext(source,sandbox);
+    for (const term of ['Move','active']) {
+        sandbox.term = term;
+        sandbox.filterTable('finances');
+        assert.equal(row.style.display,term === 'Move' ? 'none' : '');
+    }
+});
+
 test('removed payments follow search and clinic dates independently of ordinary ledger paging', () => {
     const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
     const source = history.slice(history.indexOf('function filterTable('), history.indexOf('function clearFilters('));
@@ -448,6 +498,7 @@ test('removed payments follow search and clinic dates independently of ordinary 
             assert.deepEqual(rows.map(row=>row.style.display), expected);
             assert.equal(count.textContent, String(expected.filter(value=>!value).length));
             assert.equal(section.hidden, !expected.includes(''));
+            assert.equal(section.open, expected.includes('') && !!(filters.q || filters.start || filters.end));
         }
     }
 });

@@ -295,20 +295,24 @@
             const count = filterRows(removed.querySelectorAll('a[data-date]'));
             removed.querySelector('[data-removed-count]').textContent = String(count);
             removed.hidden = !count;
+            removed.open = !!(count && (term || start || end));
+            const empty = document.querySelector('#finances-content [data-ledger-empty]');
+            if (empty) empty.hidden = count > 0;
         }
         if (paged) return;
         const tableBody = document.querySelector(finance ? '#finances-content table[data-record-type="finances"] tbody' : `#${tabName}-content table tbody`);
         const cardList = document.querySelector(`#${tabName}-content [data-patient-record-list]`);
         if (!tableBody && !cardList) return;
-        const visibleCount = tableBody ? filterRows(tableBody.querySelectorAll('tr'), 'td')
+        const visibleCount = tableBody ? filterRows(tableBody.querySelectorAll('tr'), finance ? ':scope > td:not(:last-child)' : 'td')
             : filterRows(cardList.querySelectorAll('.patient-record-row'), '[data-filter-cell]');
 
         // Show/hide "no results" message
         const noResultsDiv = document.querySelector(`#${tabName}-content .patient-filter-empty`) || document.querySelector(`#${tabName}-content .text-center`);
         if (noResultsDiv) {
-            noResultsDiv.hidden = visibleCount !== 0;
-            noResultsDiv.classList.toggle('hidden', visibleCount !== 0);
-            noResultsDiv.style.display = visibleCount ? 'none' : 'block';
+            const matches = visibleCount > 0 || (removed && !removed.hidden && removed.open);
+            noResultsDiv.hidden = !!matches;
+            noResultsDiv.classList.toggle('hidden', !!matches);
+            noResultsDiv.style.display = matches ? 'none' : 'block';
         }
     }
 

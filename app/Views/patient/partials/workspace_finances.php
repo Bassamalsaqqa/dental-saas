@@ -171,18 +171,18 @@ if ($largeLedger) {
             </div>
         </div>
     <?php else: ?>
-    <div class="patient-empty">
+    <div class="patient-empty" data-ledger-empty>
 
         <p ><?= esc(lang($largeLedger ? 'Studio.emptyList' : 'UI.patientNoFinancialRecords')) ?></p>
     </div>
     <?php endif; ?>
     <?php if (!empty($removedReceipts)): ?>
-        <section class="patient-finance-trace ledger-removed">
-            <h3 class="section-heading"><?= esc(lang('Finance.removedPayments')) ?> (<span data-removed-count><?= count($removedReceipts) ?></span>)</h3>
+        <details class="patient-finance-trace ledger-removed">
+            <summary class="patient-table-action"><?= esc(lang('Finance.removedPayments')) ?> (<span data-removed-count><?= count($removedReceipts) ?></span>)</summary>
             <?php foreach ($removedReceipts as $removed):
                 $historyUrl = workflow_context_url('finance/'.$removed['finance_id'], $ledgerReturnTo)
                     . ($removed['payment_id'] ? '#receipt-'.$removed['payment_id'] : '#receipt-links'); ?>
-                <a class="patient-table-action" data-date="<?= esc($removed['document_date_iso'], 'attr') ?>" href="<?= esc($historyUrl, 'attr') ?>">
+                <a class="patient-table-action" data-removed-row="<?= esc($removed['row_id'], 'attr') ?>" data-date="<?= esc($removed['document_date_iso'], 'attr') ?>" href="<?= esc($historyUrl, 'attr') ?>">
                     <bdi><?= esc($removed['reference']) ?></bdi>
                     <bdi><?= esc($removed['method_label'] ?? '') ?></bdi>
                     <?= esc($removed['status_label']) ?>
@@ -190,7 +190,7 @@ if ($largeLedger) {
                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($removed['amount'], $removed['booked_unit'])) ?></bdi>
                 </a>
             <?php endforeach ?>
-        </section>
+        </details>
     <?php endif ?>
     <?php if (!empty($money_trail['has_records'])): ?>
         <div class="patient-finance-trace">

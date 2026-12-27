@@ -109,7 +109,14 @@ function receiptChecks(locale) {
         for (const field of ['historySearch','startDate','endDate']) assert(html.includes('id="'+field+'"'));
         const concealed = [...html.matchAll(/<details\b[^>]*>[\s\S]*?<\/details>/gi)]
             .flatMap(([panel]) => panel.match(/id="(?:historySearch|startDate|endDate)"|data-ledger-action="\w+"|ledger-removed|class="money-trail"/g) || []);
-        assert.deepEqual(concealed, [], locale+' '+role+' concealed workflows');
+        assert.deepEqual(concealed, role === 'receipt-editor'
+            ? ['move','release','transfer','refund','void'].map(op => 'data-ledger-action="'+op+'"').concat('ledger-removed')
+            : ['ledger-removed'], locale+' '+role+' concealed workflows');
+        assert.match(html, /<details class="patient-finance-trace ledger-removed">\s*<summary[^>]*>[^<]+<span data-removed-count>1<\/span>/);
+        if (role === 'receipt-editor') {
+            assert.match(ledger, /data-ledger-action="replace"[^>]*>[^<]+<\/a>\s*<details class="ledger-payment-actions">/);
+            assert(ledger.includes(locale === 'ar' ? 'إجراءات أخرى للدفعة' : 'More payment actions'));
+        } else assert(!ledger.includes('ledger-payment-actions'));
     }
     console.log('PASS', locale, 'direct patient history, receipt actions and view-only ledger');
 }
@@ -146,6 +153,24 @@ async function disclosureChecks(browser, locale) {
         el.lastElementChild.removeAttribute('data-ledger-action');
         el.lastElementChild.append(document.createElement('button'));
     });
+    assert.equal(await concealed(), true);
+    const payment = fixture()(new URL('/patient/101?tab=finances',origin),locale,'receipt-editor');
+    await page.route('**/*', route => route.fulfill({contentType:'text/html;charset=utf-8',
+        body:'<html lang="'+locale+'"><main><div class="patient-workspace">'
+            + '<div id="finances-content"><section class="patient-finance-workspace"><div class="patient-form-stack">'
+            + payment.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)[0]
+            + payment.match(/<details class="patient-finance-trace ledger-removed">[\s\S]*?<\/details>/)[0]
+            + '</div></section></div></div></main></html>'}));
+    await page.goto(origin+'/patient/101');
+    assert.equal(await concealed(), false);
+    for (const selector of ['.ledger-payment-actions','.ledger-removed']) {
+        const details = page.locator(selector);
+        await details.evaluate(node => node.append(document.createElement('button')));
+        assert.equal(await concealed(), true);
+        await details.evaluate(node => node.lastElementChild.remove());
+        assert.equal(await concealed(), false);
+    }
+    await page.locator('[data-ledger-action=move]').evaluate(node => node.dataset.ledgerAction = 'apply');
     assert.equal(await concealed(), true);
     await page.close();
 }
@@ -272,11 +297,17 @@ async function check(browser, locale, width, javaScriptEnabled) {
         role = 'receipt-editor';
         await page.goto(origin+'/patient/101?tab=finances');
         await selected('finances');
+        for (const selector of ['.ledger-payment-actions', '.ledger-removed']) {
+            const panel = page.locator('#finances-content '+selector).first();
+            assert.equal(await panel.evaluate(node => node.open), false);
+            await panel.locator('summary').press('Enter');
+            assert.equal(await panel.evaluate(node => node.open), true);
+        }
         for (const selector of ['[data-ledger-action=transfer]', '[data-ledger-action=move]', '[data-ledger-action=release]', '.ledger-removed a', '.money-trail a']) {
             const link = page.locator('#finances-content '+selector).first();
             assert(await link.isVisible(), selector);
             await link.focus();
-            assert(await link.evaluate(el => el === document.activeElement && !el.closest('details')), selector);
+            assert(await link.evaluate(el => el === document.activeElement && !el.closest('details:not([open])')), selector);
         }
     }
     role = '';

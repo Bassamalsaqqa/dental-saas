@@ -46,7 +46,7 @@ function savePosition(position) {
  try { sessionStorage.setItem(ledgerKey, JSON.stringify({...position, top:window.scrollY})); } catch {}
 }
 function ledgerDocument(row) {
- const url = new URL(row.dataset.href, location.href);
+ const url = new URL(row.dataset.href || row.href, location.href);
  return url.origin + url.pathname + url.hash;
 }
 function rememberLedger(row, action, target) {
@@ -54,6 +54,10 @@ function rememberLedger(row, action, target) {
  const ref = target ? new URL(target, location.href).searchParams.get('history_ref') || '' : source;
  if (['credit','collect'].includes(action)) {
   savePosition({patient:returnBase,action,ref,source});
+  return;
+ }
+ if (row?.dataset.removedRow) {
+  savePosition({patient:returnBase,row:row.dataset.removedRow,href:ledgerDocument(row),ref,source,action:'removed'});
   return;
  }
  if (!row?.dataset.ledgerRow || !action) return;
@@ -157,7 +161,7 @@ if (payment && financePanel && /^patient\/[1-9]\d*$/.test(returnBase)) {
 }
 
 async function followLedger(event, link, url, paging) {
- const row = paging ? null : link.closest('tr[data-ledger-row]');
+ const row = paging ? null : link.closest('tr[data-ledger-row],a[data-removed-row]');
  const previous = url.searchParams.get('return_to');
  if (url.origin !== location.origin || !/^patient\/[1-9]\d*$/.test(returnBase)) return;
  if (paging) {
@@ -221,13 +225,21 @@ window.addEventListener('pageshow', event => {
    chooser.dispatchEvent(new Event('change'));
   }
   const actions = row ? [...row.querySelectorAll('.patient-table-action')] : [];
+  // A cancelled standalone payment moves from its document to the receipt history anchor.
+  const removed = tab === 'finances' && sameLedger && saved.row && !row
+   ? contextLinks.find(node => node.dataset.removedRow === saved.row
+      && ledgerDocument(node) === (saved.row.startsWith('finance-') && saved.action !== 'removed'
+       ? saved.href + '#receipt-links' : saved.href)) : null;
   const link = tab === 'timeline'
    ? contextLinks.find(node=>node.matches('#timeline-content a.patient-timeline-link') && node.href===saved.timeline)
    : actions.find(node => node.dataset.ledgerAction === saved.action)
-     || actions.find(node => node.dataset.ledgerAction === 'view');
-  if (!link?.getClientRects().length) return;
+     || actions.find(node => node.dataset.ledgerAction === 'view') || removed;
+  if (!link) return;
   const active = document.activeElement;
   if (active !== document.body && active !== link && active !== document.getElementById(tab + '-tab')) return;
+  const disclosure = link.closest('details.ledger-payment-actions,details.ledger-removed');
+  if (disclosure && !disclosure.hidden && link.style.display !== 'none') disclosure.open = true;
+  if (!link.getClientRects().length) return;
   link.focus({preventScroll:true});
   window.scrollTo({top:saved.top,behavior:'instant'});
   link.scrollIntoView({block:'nearest',behavior:'instant'});

@@ -93,11 +93,19 @@ foreach ($financialLedgerRows as $ledgerRow):
                     <?php
                     $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                     $operations = $ledgerRow['operations'] ?? [];
-                    $destructive = array_intersect(['refund', 'void'], $operations);
-                    foreach (array_merge(array_diff($operations, $destructive), $destructive) ?: ['correct'] as $op):
+                    $secondary = array_intersect(['move','release','transfer','refund','void'], $operations);
+                    $primary = $operations ? array_intersect(['apply','replace'], $operations) : ['correct'];
+                    $paymentLink = static function (string $op) use ($correction): void {
                         $url = $correction . ($op === 'correct' ? '' : '&receipt_action='.$op) . '#receipt-links'; ?>
                         <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= esc($op) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
-                    <?php endforeach ?>
+                    <?php };
+                    foreach ($primary as $op) $paymentLink($op);
+                    if ($secondary): ?>
+                        <details class="ledger-payment-actions">
+                            <summary class="patient-table-action"><?= esc(lang('ReceiptLink.morePaymentActions')) ?></summary>
+                            <?php foreach ($secondary as $op) $paymentLink($op); ?>
+                        </details>
+                    <?php endif ?>
                 <?php endif; ?>
             </div>
             <?php if (!empty($ledgerRow['restriction_reason'])): ?>

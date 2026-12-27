@@ -205,6 +205,42 @@
         const tab = workspace?.querySelector('[role=tab][aria-selected=true]');
         const active = document.getElementById(tab?.getAttribute('aria-controls'));
         check(direct(tab) && shown(active), 'active patient section');
+        const finance = 'main .patient-workspace #finances-content ';
+        for (const panel of all(finance + 'details:is(.ledger-payment-actions,.ledger-removed)')) {
+            const removed = panel.matches('.patient-finance-workspace > .patient-form-stack > details.ledger-removed');
+            const row = panel.closest('table[data-record-type=finances] > tbody > tr[data-ledger-row^="finance-"]');
+            if (!removed && (!row || !panel.matches('.patient-table-actions > details.ledger-payment-actions'))) continue;
+            const [summary, ...links] = panel.children;
+            if (!summary?.matches('summary.patient-table-action') || !links.length
+                || panel.matches('[onclick],[role],[tabindex],[contenteditable],[data-href]')
+                || panel.querySelector('[onclick],[role],[form],[formaction],[popovertarget],[tabindex],[contenteditable],[data-href],[target],[download]')
+                || all(interactive, panel).some(node => !links.includes(node))
+                || (visible(panel) && !usable(summary))) continue;
+            const label = removed ? (locale === 'ar' ? 'الدفعات المحذوفة والمستبدلة' : 'Deleted and replaced payments')
+                : (locale === 'ar' ? 'إجراءات أخرى للدفعة' : 'More payment actions');
+            const count = links.filter(link => link.style.display !== 'none').length;
+            if (summary.textContent.trim() !== label + (removed ? ' (' + count + ')' : '')
+                || (removed ? !summary.matches(':has(> span[data-removed-count]:only-child)') : summary.children.length)) continue;
+            const unique = new Set();
+            if (links.every(link => {
+                if (!link.matches('a.patient-table-action[href]') || !link.textContent.trim()
+                    || (visible(panel) && panel.open && link.style.display !== 'none' && !usable(link))) return false;
+                const url = new URL(link.href);
+                if (url.origin !== location.origin || !/^\/finance\/[1-9]\d*$/.test(url.pathname)) return false;
+                const key = removed ? link.dataset.removedRow : link.dataset.ledgerAction;
+                if (!key || unique.has(key)) return false;
+                unique.add(key);
+                if (removed) return !link.hasAttribute('data-ledger-action') && link.hasAttribute('data-date')
+                    && all('*',link).every(node => node.matches('bdi'))
+                    && (key === 'finance-' + url.pathname.split('/').pop() ? url.hash === '#receipt-links'
+                        : /^settlement-[1-9]\d*$/.test(key) && url.hash === '#receipt-' + key.slice(11))
+                    && [...url.searchParams.keys()].every(name => name === 'return_to');
+                return !link.children.length && ['move','release','transfer','refund','void'].includes(key)
+                    && url.pathname === '/finance/' + row.dataset.ledgerRow.slice(8) && url.hash === '#receipt-links'
+                    && url.searchParams.get('correct') === '1' && url.searchParams.get('receipt_action') === key
+                    && [...url.searchParams.keys()].every(name => ['return_to','correct','receipt_action'].includes(name));
+            })) secondary.add(panel);
+        }
         if (tab && tab.id !== 'details-tab') {
             check(directControls(workspace.querySelector('#historyControls'), [
                 'input#historySearch[type=search]', 'input#startDate[data-clinic-date]', 'input#endDate[data-clinic-date]',
@@ -215,16 +251,14 @@
                     check(direct(active.querySelector('nav[data-history-ref] a[href]:not([rel=next])')), 'latest patient history');
                 }
                 const links = all('nav[data-history-ref] a,#ledger-pages a,.money-trail a', active);
-                links.push(...all('.ledger-removed a', active).filter(link => link.style.display !== 'none'));
                 check(links.every(link => direct(link) && link.matches('[href]:not([href="#"])')), 'direct patient history navigation');
                 for (const row of all('tr[data-ledger-row]', active).filter(visible)) {
                     check(direct(row.querySelector('a[data-ledger-action=view][href]'))
-                        && all('[data-ledger-action]', row).every(direct), 'direct patient ledger actions');
+                        && all('[data-ledger-action]', row).every(link => direct(link) || secondary.has(link.closest('details.ledger-payment-actions'))), 'direct patient ledger actions');
                 }
             }
         }
         // Inactive tabs and filtered rows remain in the DOM. Check their content too.
-        const finance = 'main .patient-workspace #finances-content ';
         const settlementCell = 'table[data-record-type=finances] > tbody > tr[data-ledger-row^="settlement-"] > td';
         for (const panel of all(finance + 'details')) {
             const summary = panel.firstElementChild;
