@@ -196,39 +196,8 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                         <input name="expected_status" type="hidden" value="<?= esc($currentVisitStage,'attr') ?>">
                         <input name="record_revision" type="hidden" value="<?= esc($stage_revision ?? '', 'attr') ?>">
                         <input name="return_to" type="hidden" value="<?= esc($visitDestination,'attr') ?>">
-                        <?php if ($targetStage === 'in_chair' && !empty($walk_in_resources)): ?>
-                            <input type="hidden" name="assign_walk_in" value="1">
-                            <fieldset id="assign-chair" class="form-section">
-                                <legend><?= esc(lang('Studio.chooseChair')) ?></legend>
-                                <?php if (($transition_retry['message'] ?? '') === 'Studio.walkInBusy'): ?>
-                                    <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.walkInBusy')) ?></p>
-                                <?php endif ?>
-                                <?php $refresh = false; foreach ([
-                                    ['provider_user_id', 'providers', 'user_id', 'DoctorScheduling.doctorRequired', 'DoctorScheduling.selectDoctor'],
-                                    ['room_id', 'rooms', 'id', 'ClinicRooms.required', 'ClinicRooms.select'],
-                                ] as [$field, $group, $key, $label, $prompt]):
-                                    $items = $walk_in_resources[$group] ?? [];
-                                    $busy = array_column($items, 'busy');
-                                    $free = count($busy) - count(array_filter($busy));
-                                    $refresh = $refresh || ($busy && $free < count($items));
-                                ?>
-                                    <div class="form-field">
-                                        <label for="<?= esc($field) ?>"><?= esc(lang($label)) ?></label>
-                                        <select id="<?= esc($field) ?>" name="<?= esc($field) ?>" required>
-                                            <option value=""><?= esc(lang($prompt)) ?><?= $busy ? ' · '.esc(lang('Studio.availableNow')).' ('.$free.')' : '' ?></option>
-                                            <?php foreach ($items as $item): ?>
-                                                <option value="<?= (int)$item[$key] ?>" <?= !empty($item['busy']) ? 'disabled' : '' ?>>
-                                                    <?= esc($item['name']) ?><?= isset($item['busy']) ? ' · '.esc(lang($item['busy'] ? 'Studio.busyNow' : 'Studio.availableNow')) : '' ?>
-                                                </option>
-                                            <?php endforeach ?>
-                                        </select>
-                                    </div>
-                                <?php endforeach ?>
-                                <?php if ($refresh): ?>
-                                    <a class="button secondary" href="<?= esc(base_url($visitDestination).'#assign-chair', 'attr') ?>"><?= esc(lang('Studio.refreshAvailability')) ?></a>
-                                <?php endif ?>
-                            </fieldset>
-                        <?php endif ?>
+                        <?php $assigning = $targetStage === 'in_chair' && $waiting;
+                        if ($assigning) include __DIR__.'/partials/walk_in_chair.php'; ?>
                         <?php if ($targetStage === 'completed' && !empty($checkoutCompletion['requires_override'])): ?>
                             <p><?= esc(lang($canViewFinance ? 'UI.checkoutCompletionNeedsReview' : 'UI.checkoutReviewRequired')) ?></p>
                             <?php if ($checkoutCompletionIssueCodes): ?>
@@ -248,7 +217,7 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                             </div>
                         <?php endif ?>
                         <?php $kind = $targetStage === $primary ? 'primary' : (in_array($targetStage, ['cancelled', 'no_show'], true) ? 'destructive' : 'secondary'); ?>
-                        <button class="button <?= $kind ?>" type="submit"><?= esc($visitActionLabels[$targetStage] ?? lang('UI.appointmentMoveToStage', ['stage'=>$visitStageLabels[$targetStage] ?? $targetStage])) ?></button>
+                        <button class="button <?= $kind ?>" type="submit"<?= $assigning && ($walk_in_resources['state'] ?? '') !== 'available' ? ' disabled' : '' ?>><?= esc($visitActionLabels[$targetStage] ?? lang('UI.appointmentMoveToStage', ['stage'=>$visitStageLabels[$targetStage] ?? $targetStage])) ?></button>
                     </form>
                 <?php endforeach ?>
                 <?php if ($secondary): ?>

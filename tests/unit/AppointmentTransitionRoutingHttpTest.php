@@ -1247,6 +1247,14 @@ PHP;
         $start = ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'arrived',
             'status'=>'in_chair', 'return_to'=>"appointment/$id"];
         if ($queue) {
+            foreach (['08:00'=>'walkInClosed', '16:50'=>'walkInShort'] as $time=>$message) {
+                \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . " $time:00", 'Asia/Hebron');
+                $review = $this->receptionPage("appointment/$id");
+                self::assertStringContainsString(lang('Studio.'.$message, [], $locale), $review->evaluate("string(//fieldset[@id='assign-chair'])"));
+                self::assertCount(0, $review->query("//fieldset[@id='assign-chair']//select"));
+                self::assertCount(1, $review->query("//form[fieldset[@id='assign-chair']]/button[@disabled]"));
+            }
+            \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:07:15', 'Asia/Hebron');
             $review = $this->receptionPage("appointment/$id");
             $busyOption = $review->query("//select[@name='room_id']/option[@value='$room' and @disabled]");
             self::assertCount(1, $busyOption);
@@ -1268,6 +1276,17 @@ PHP;
             } catch (\DomainException) {
             }
             \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:31:00', 'Asia/Hebron');
+            // The browser lost the room selection. Only the explicitly reviewed doctor may be restored.
+            $hash = csrf_hash();
+            $retry = $this->withSession(session()->get())->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash,
+                'X-CSRF-TOKEN'=>$hash])->post("appointment/$id/transition", [csrf_token()=>$hash, 'room_id'=>''] + $start);
+            $retry->assertStatus(302);
+            $query = parse_url($retry->response()->getHeaderLine('Location'), PHP_URL_QUERY);
+            self::assertStringStartsWith('retry=', $query);
+            $review = $this->receptionPage("appointment/$id?$query");
+            self::assertSame((string)$this->providers[0], $review->evaluate("string(//select[@name='provider_user_id']/option[@selected]/@value)"));
+            self::assertCount(0, $review->query("//select[@name='room_id']/option[@selected]"));
+            self::assertSame('arrived', $this->db->table('appointments')->where($visit)->get()->getRow('status'));
         }
         $this->postTransition($id, $start)->assertJSONFragment(['current_status'=>'in_chair']);
         if ($queue) {

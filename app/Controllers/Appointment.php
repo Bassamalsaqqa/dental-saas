@@ -783,22 +783,25 @@ class Appointment extends BaseController
         $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
         $head = $schedule->ready() ? $schedule->head((int) $clinicId, (int) $id) : null;
         $stageRevision = AppointmentStageReview::revision(AppointmentStageReview::effective($appointment, $head));
+        $walkIn = \App\Services\AppointmentEffectiveSchedule::needsChair($appointment)
+            && has_permission('appointments', 'edit')
+            && $this->visitStageService->canTransition($appointment['status'], 'in_chair')
+            ? $this->schedulingService->walkInResources((int) $clinicId, $appointment) : null;
         $transitionRetry = FormRetry::take(session(), $returnToContext, $this->request->getGet('retry'),
-            review: static function (array $retry) use ($appointment, $checkoutCompletion, $stageRevision): array {
+            review: static function (array $retry) use ($appointment, $checkoutCompletion, $stageRevision, $walkIn): array {
                 if (isset($retry['stage']) && ($retry['stage'] !== $appointment['status']
-                    || !$checkoutCompletion['requires_override'] || !has_permission('appointments', 'edit'))) {
-                    unset($retry['stage'], $retry['draft']);
+                    || (isset($retry['chair']) ? !$walkIn : !$checkoutCompletion['requires_override']) || !has_permission('appointments', 'edit'))) {
+                    unset($retry['stage'], $retry['draft'], $retry['chair']);
                     $retry['message'] = 'UI.appointmentStatusStale';
                 } elseif (isset($retry['stage']) && !RecordRevision::matches($retry['reviewed'] ?? null, $stageRevision)) {
-                    unset($retry['stage'], $retry['draft']);
+                    unset($retry['stage'], $retry['draft'], $retry['chair']);
                     $retry['message'] = 'Studio.recordNeedsReview';
                 }
                 return $retry;
             });
         $data = [
-            'walk_in_resources' => \App\Services\AppointmentEffectiveSchedule::needsChair($appointment)
-                && has_permission('appointments', 'edit')
-                ? $this->schedulingService->walkInResources((int) $clinicId, $appointment) : null,
+            'walk_in_resources' => $walkIn,
+            'walk_in_setup' => ($walkIn['state'] ?? '') === 'setup' && \App\Libraries\BookingDraft::canResume((int)session('user_id')),
             'transition_retry' => $transitionRetry,
             'languageRetry' => $transitionRetry['languageRetry'] ?? null,
             'title' => 'Appointment Details - ' . $appointment['appointment_id'],
@@ -1127,7 +1130,7 @@ class Appointment extends BaseController
         return $this->transitionAppointment($id, $rawStatus);
     }
 
-    private function transitionFailure(int $id, string $message, ?string $stage = null)
+    private function transitionFailure(int $id, string $message, ?string $stage = null, bool $walkIn = false)
     {
         if (!has_permission('appointments', 'view')) {
             return redirect()->to(base_url('dashboard'))->with('error', lang($message));
@@ -1135,9 +1138,13 @@ class Appointment extends BaseController
         $path = 'appointment/' . $id;
         // Show current issues and require a fresh acknowledgement. Never replay a
         // decision or expose a reason on another visit or after a stage change.
-        $draft = $stage === null ? [] : FormRetry::fields($this->request, ['checkout_override_reason']);
+        $chair = $walkIn && $stage !== null ? array_filter(array_map(
+            [\App\Services\ClinicSchedulingSettings::class, 'positiveInt'],
+            FormRetry::fields($this->request, ['provider_user_id','room_id'])
+        )) : null;
+        $draft = $stage === null || $walkIn ? [] : FormRetry::fields($this->request, ['checkout_override_reason']);
         $reviewed = $stage === null ? null : $this->request->getPost('record_revision');
-        $token = FormRetry::issue(session(), $path, compact('message', 'draft', 'stage', 'reviewed'));
+        $token = FormRetry::issue(session(), $path, compact('message', 'draft', 'stage', 'reviewed', 'chair'));
         $target = $this->request->getPost('return_to');
         $today = $target === 'dashboard' || $target === $path . '?return_to=dashboard';
         return redirect()->to(base_url($path . '?retry=' . $token . ($today ? '&return_to=dashboard' : '')));
@@ -1190,7 +1197,7 @@ class Appointment extends BaseController
                 $this->request->getPost());
             if (empty($result['success'])) {
                 if (!$this->request->isAJAX()) {
-                    return $this->transitionFailure((int) $id, $result['message_key'] ?? 'Appointment.stageFailed');
+                    return $this->transitionFailure((int) $id, $result['message_key'] ?? 'Appointment.stageFailed', $expectedStatus, true);
                 }
                 return $this->response->setStatusCode($result['code'] === 'RECORD_CHANGED' ? 409 : 422)->setJSON([
                     'success'=>false, 'code'=>$result['code'], 'message'=>$result['message'], 'csrf_token'=>csrf_hash(),

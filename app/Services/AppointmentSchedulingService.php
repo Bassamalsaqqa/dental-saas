@@ -676,23 +676,13 @@ class AppointmentSchedulingService
 
                 // 16. Clinic working hours validation
                 $clinicHours = $this->clinicSettings->hours($validClinicId);
-                $dayOfWeek = strtolower(date('l', strtotime($date)));
-                if (!in_array($dayOfWeek, $clinicHours['days'], true)) {
+                $window = self::clinicWindow($date, $time, $duration, $clinicHours);
+                if ($window !== 'open') {
                     $this->db->transRollback();
-                    return ['success' => false, 'code' => 'NON_WORKING_DAY', 'message' => 'Appointments cannot be scheduled on non-working days.'];
-                }
-
-                $startMinutes = ((int) substr($time, 0, 2) * 60) + (int) substr($time, 3, 2);
-                $endMinutes = $startMinutes + $duration;
-                $endTimeStr = sprintf('%02d:%02d', intdiv($endMinutes, 60), $endMinutes % 60);
-
-                if ($time < $clinicHours['start'] || $endTimeStr > $clinicHours['end']) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'OUTSIDE_WORKING_HOURS',
-                        'message' => "Appointments can only be scheduled during clinic working hours ({$clinicHours['start']} - {$clinicHours['end']}).",
-                    ];
+                    return $window === 'day_off'
+                        ? ['success'=>false, 'code'=>'NON_WORKING_DAY', 'message'=>'Appointments cannot be scheduled on non-working days.']
+                        : ['success'=>false, 'code'=>'OUTSIDE_WORKING_HOURS',
+                            'message'=>"Appointments can only be scheduled during clinic working hours ({$clinicHours['start']} - {$clinicHours['end']})."];
                 }
 
                 // 17. Validate the doctor and room against clinic hours
@@ -751,33 +741,6 @@ class AppointmentSchedulingService
                 }
                 $roomNameSnapshot = ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null) === $roomId
                     ? ($existing['room_name_snapshot'] ?? null) : mb_substr((string)$room['name'], 0, 100);
-
-                $effectiveWindows = ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $clinicHours, null, true)[0];
-                if (empty($effectiveWindows)) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'PROVIDER_NOT_WORKING',
-                        'message' => 'The clinic is closed on this date.',
-                    ];
-                }
-
-                $fitsWindow = false;
-                foreach ($effectiveWindows as $w) {
-                    if ($time >= $w['start'] && $endTimeStr <= $w['end']) {
-                        $fitsWindow = true;
-                        break;
-                    }
-                }
-
-                if (!$fitsWindow) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'OUTSIDE_WORKING_HOURS',
-                        'message' => 'The requested appointment time falls outside clinic hours.',
-                    ];
-                }
 
                 $hasConflict = $reservesSlot && $this->checkDynamicOverlapsForUpdate($validClinicId, $date, $time, $duration, $providerUserId, $id, $roomId);
                 if ($hasConflict) {
@@ -1140,16 +1103,31 @@ class AppointmentSchedulingService
         return min(count($context['providers']), count($context['rooms']));
     }
 
+    private static function clinicWindow(string $day, string $time, int $duration, array $hours): string
+    {
+        [$windows] = ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($day, $hours, null, true);
+        if ($windows === null) throw new \DomainException('Invalid clinic hours.');
+        if (!$windows) return 'day_off';
+        $window = $windows[0];
+        if ($time < $window['start'] || $time >= $window['end']) return 'closed';
+        $end = (int)substr($window['end'], 0, 2) * 60 + (int)substr($window['end'], 3);
+        $start = (int)substr($time, 0, 2) * 60 + (int)substr($time, 3);
+        return $start + $duration <= $end ? 'open' : 'short';
+    }
+
     /** Advisory only. Starting a visit repeats the check under the clinic lock. */
     public function walkInResources(int $clinic, array $visit): array
     {
-        $context = $this->directoryService->getBookingContextForPresentation($clinic);
-        if (empty($context['queue_ready'])) return $context;
         try {
+            $context = $this->directoryService->getBookingContextForPresentation($clinic);
+            if (!empty($context['unavailable']) || empty($context['queue_ready'])) return ['state'=>'failed'];
+            if (!$context['providers'] || !$context['rooms']) {
+                return ['state'=>'setup', 'doctor_missing'=>!$context['providers'], 'room_missing'=>!$context['rooms']];
+            }
             return $this->withAvailability($context, $clinic, $visit);
         } catch (\Throwable $error) {
             log_message('warning', 'Walk-in availability unavailable: {type}', ['type'=>get_class($error)]);
-            return $context;
+            return ['state'=>'failed'];
         }
     }
 
@@ -1158,20 +1136,28 @@ class AppointmentSchedulingService
         $zone = $this->clinicSettings->timezone($clinic);
         $now = ClinicTemporalPolicyService::now($zone);
         $day = $now->format('Y-m-d');
-        $hours = $this->clinicSettings->hours($clinic);
-        $open = in_array(strtolower($now->format('l')), $hours['days'], true)
-            && $now->format('H:i') >= $hours['start']
-            && $now->modify('+'.(int)$visit['duration'].' minutes')->format('H:i') <= $hours['end'];
+        $time = $now->format('H:i');
+        $duration = ClinicSchedulingSettings::positiveInt($visit['duration'] ?? null, 480);
+        if (!$duration) return ['state'=>'failed'];
+        $window = self::clinicWindow($day, $time, $duration, $this->clinicSettings->hours($clinic));
+        if ($window !== 'open') return ['state'=>$window === 'short' ? 'short' : 'closed'];
+        if (ClinicScheduleAvailabilityService::validateAppointmentInterval($day, $time, $duration, $zone)) {
+            return ['state'=>'failed'];
+        }
         $rows = $this->reservations($clinic, $day, (int)$visit['id'], false);
         $capacity = min(count($context['providers']), count($context['rooms']));
+        $context['state'] = 'available';
         foreach (['providers'=>'user_id', 'rooms'=>'id'] as $group=>$field) {
+            $context['free'][$group] = 0;
             foreach ($context[$group] as $index=>$item) {
                 $id = (int)$item[$field];
-                $context[$group][$index]['busy'] = !$open || ClinicScheduleAvailabilityService::conflicts(
-                    $rows, $day, $now->format('H:i'), (int)$visit['duration'], $zone,
+                $context[$group][$index]['busy'] = ClinicScheduleAvailabilityService::conflicts(
+                    $rows, $day, $time, $duration, $zone,
                     $group === 'providers' ? $id : -1, $group === 'rooms' ? $id : -1, $capacity
                 );
+                if (!$context[$group][$index]['busy']) $context['free'][$group]++;
             }
+            if (!$context['free'][$group]) $context['state'] = 'busy';
         }
         return $context;
     }

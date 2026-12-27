@@ -20,6 +20,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
     private array $settings;
     private bool $commitFails = false;
     private bool $eligible = true;
+    private bool $failReservations = false;
     private bool $schemaReady = true;
     private array $rooms;
 
@@ -96,6 +97,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
             $builder->method('orWhere')->willReturnCallback(function ($key,$value=null) use ($builder,&$resourceIds) { $resourceIds[$key]=$value; return $builder; });
             $builder->method('whereNotIn')->willReturnCallback(function ($key,$value) use ($builder,&$filters) { $filters['not_'.$key]=$value; return $builder; });
             $builder->method('get')->willReturnCallback(function () use ($table,&$filters,&$resourceIds) {
+                if ($table==='appointments' && $this->failReservations) throw new \RuntimeException('Unavailable');
                 if ($table==='settings') {
                     $key=$filters['setting_key'];
                     if (!array_key_exists($key,$this->settings)) return $this->rowsResult([]);
@@ -154,6 +156,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         $directory=$this->createMock(ProviderDirectoryService::class);
         $directory->method('isSchemaReady')->willReturn(true); $directory->method('bookingSchemaReady')->willReturnCallback(fn () => $this->schemaReady);
         $directory->method('findBookable')->willReturnCallback(fn($clinic,$user)=>$this->eligible && $clinic===7 && $user===11 ? ['user_id'=>11,'name'=>'Doctor original','is_bookable'=>true] : null);
+        $directory->method('getBookingContextForPresentation')->willReturnCallback(fn()=>['queue_ready'=>$this->schemaReady] + $directory->getBookingContext(7));
         $directory->method('getBookingContext')->willReturnCallback(fn()=>[
             'schema_ready'=>$this->schemaReady,
             'providers'=>$this->eligible ? [['user_id'=>11,'name'=>'Doctor original'],['user_id'=>13,'name'=>'Other']] : [],
@@ -166,6 +169,78 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
     }
     private function input(array $changes=[]): array { return array_replace(['patient_id'=>5,'appointment_date'=>'2026-12-02','appointment_time'=>'10:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>11,'room_id'=>31],$changes); }
     private function booked(array $changes=[]): array { return array_replace($this->input(),['id'=>40,'clinic_id'=>7,'status'=>'scheduled','chair_name'=>'Doctor snapshot','room_name_snapshot'=>'Room snapshot','notes'=>'','created_by'=>99,'signed_by'=>98],$changes); }
+
+    public function testWalkInRequiresVerifiedAvailabilityAndTimeToFinish(): void
+    {
+        $service = $this->service();
+        $read = fn() => $service->walkInResources(7, ['id'=>77, 'duration'=>30]);
+        foreach (['08:59'=>'closed', '16:30'=>'available', '16:31'=>'short', '17:00'=>'closed'] as $time=>$state) {
+            Time::setTestNow("2026-12-02 $time:00", 'UTC');
+            self::assertSame($state, $read()['state']);
+        }
+        Time::setTestNow('2026-12-02 23:45:00', 'UTC');
+        $this->settings['working_hours_end'] = '23:59';
+        self::assertSame(['state'=>'short'], $read());
+        Time::setTestNow('2026-12-02 10:00:00', 'UTC');
+        $this->rows = [$this->booked()];
+        self::assertSame('busy', $read()['state']);
+        self::assertSame(['providers'=>0,'rooms'=>0], $read()['free']);
+        $this->failReservations = true;
+        self::assertSame(['state'=>'failed'], $read());
+        $this->failReservations = false;
+        $this->settings['working_hours_end'] = 'bad';
+        self::assertSame(['state'=>'failed'], $read());
+        $this->settings['working_hours_end'] = '17:00';
+        $this->eligible = false;
+        self::assertSame(['state'=>'setup','doctor_missing'=>true,'room_missing'=>false], $read());
+        $this->rooms = [];
+        self::assertSame(['state'=>'setup','doctor_missing'=>true,'room_missing'=>true], $read());
+        $this->schemaReady = false;
+        self::assertSame(['state'=>'failed'], $read());
+        self::assertSame([], $this->writes);
+    }
+
+    public function testWalkInChoicesAndRecoveryInBothLanguages(): void
+    {
+        $render = static function (array $walk_in_resources, array $grants = [], array $chair = []): string {
+            $walk_in_setup = true;
+            $v4Can = static fn($module, $action) => in_array("$module.$action", $grants, true);
+            $visitDestination = 'appointment/77?return_to=dashboard';
+            $transition_retry = compact('chair');
+            ob_start();
+            include APPPATH.'Views/appointment/partials/walk_in_chair.php';
+            return html_entity_decode(ob_get_clean());
+        };
+        Time::setTestNow('2026-12-02 10:00:00', 'UTC');
+        $resources = $this->service()->walkInResources(7, ['id'=>77, 'duration'=>30]);
+        foreach (['en','ar'] as $locale) {
+            \Config\Services::language()->setLocale($locale);
+            foreach (['failed'=>'Failed','short'=>'Short','closed'=>'Closed'] as $state=>$label) {
+                $html = $render(compact('state'));
+                self::assertStringContainsString(lang('Studio.walkIn'.$label), $html);
+                self::assertStringNotContainsString('<select', $html);
+                self::assertStringContainsString('return_to=dashboard#assign-chair', $html);
+            }
+            $missing = ['state'=>'setup','doctor_missing'=>true,'room_missing'=>true];
+            self::assertStringContainsString(lang('DoctorScheduling.askManager'), $render($missing));
+            $html = $render($missing, ['settings.view','users.create']);
+            self::assertStringContainsString('users/create?from=hours', $html);
+            self::assertStringNotContainsString('setting-room-name-new', $html);
+            self::assertStringNotContainsString('resume_booking', $html);
+            $html = $render($resources);
+            self::assertSame(2, substr_count($html, ' required'));
+            self::assertStringNotContainsString(' selected', $html);
+            $busy = $resources;
+            $busy['rooms'][0]['busy'] = true;
+            $busy['free']['rooms'] = 0;
+            $busy['state'] = 'busy';
+            $html = $render($busy, [], ['provider_user_id'=>11, 'room_id'=>31]);
+            self::assertStringContainsString('value="11" selected', $html);
+            self::assertStringContainsString('value="31" disabled', $html);
+            self::assertStringContainsString(lang('Studio.walkInOccupied'), $html);
+        }
+        \Config\Services::language()->setLocale('en');
+    }
 
     public function testWebEditComparesTheLockedVisitBeforeNotesOrSchedulingWrites(): void
     {
