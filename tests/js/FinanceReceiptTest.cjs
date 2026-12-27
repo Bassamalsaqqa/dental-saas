@@ -254,10 +254,15 @@ for (const locale of ['en', 'ar']) {
             const record = render(locale, mode);
             const confirmation = record.split('id="settlement-result"')[1].split('</section>')[0];
             const review = record.split('data-review-entry')[1].split('</button>')[0];
+            if (mode === 'converted') {
+                assert.ok(text(confirmation).includes(after + ' 90.00 ILS'));
+            } else {
+                assert.ok(!text(confirmation).includes(after) && !text(confirmation).includes(unavailable));
+            }
+            assert.ok(text(review).includes(after + ' ' + (mode === 'converted' ? '90.00 ILS' : unavailable)));
             for (const summary of [text(confirmation), text(review)]) {
                 assert.ok(summary.includes('F-42') && summary.includes('SYN-17'));
                 assert.ok(summary.includes(remaining + ' 80.00 ILS'));
-                assert.ok(summary.includes(after + ' ' + (mode === 'converted' ? '90.00 ILS' : unavailable)));
                 if (mode === 'same-unit') {
                     assert.ok(summary.includes(received + ' 10.00 ILS') && !summary.includes(equivalent));
                 } else {
@@ -268,6 +273,13 @@ for (const locale of ['en', 'ar']) {
                 }
             }
         }
+    });
+    test(locale + ' replay and reprint preserve unavailable posting history', () => {
+        const replay = text(render(locale, 'replay').split('id="settlement-result"')[1].split('</section>')[0]);
+        assert.ok(replay.includes(after + ' ' + unavailable));
+        assert.ok(replay.includes(received + ' 10.00 ILS') && replay.includes(remaining + ' 80.00 ILS'));
+        const copy = JSON.parse(render(locale, 'copy31'));
+        assert.equal(copy.sections[1][1]['Finance.dueAfterPayment'], unavailable);
     });
     test(locale + ' shows the remaining invoice amount only from current, cent-exact receipt facts', () => {
         const {form, amount, preview, left, currency, rate} = fixture(html, locale);

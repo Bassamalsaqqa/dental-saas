@@ -248,15 +248,15 @@ class ReceiptView
             $correctable = [31=>$payments[0]];
             $reversible = [31=>['amount'=>'10.00']];
         }
-        if (in_array($mode, ['converted', 'same-unit', 'legacy', 'unknown-unit', 'expense'], true)) {
+        if (in_array($mode, ['converted', 'same-unit', 'legacy', 'unknown-unit', 'expense', 'replay'], true)) {
             $patient = ['id'=>42, 'first_name'=>'نور', 'last_name'=>'Test & Co', 'patient_id'=>'F-42'];
             $finance['counterparty_name'] = 'Supplier';
-            $settlementNotice = ['key'=>'paymentRecordedNotice', 'receipt'=>31];
+            $settlementNotice = ['key'=>$mode === 'replay' ? 'replayNotice' : 'paymentRecordedNotice', 'receipt'=>31];
             $settlementReview = ['payment'=>['receipt'=>31, 'token'=>'synthetic']];
             if ($mode === 'converted') {
                 $payments[0] += ['amount_original'=>'2.75', 'currency'=>'USD'];
                 $receipt_balances = [31=>'90.00'];
-            } elseif ($mode === 'same-unit') {
+            } elseif ($mode === 'same-unit' || $mode === 'replay') {
                 $payments[0] += ['amount_original'=>'10.00', 'currency'=>'ILS'];
             } elseif ($mode === 'unknown-unit') {
                 $payments[0]['amount_original'] = '2.75';

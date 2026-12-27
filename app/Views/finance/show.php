@@ -316,7 +316,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             : lang('Finance.unknown');
         return [$received, $booked, $received !== $booked || ProviderCurrencySummary::currency($unit) === 'UNKNOWN'];
     };
-    $receiptSummary = static function (array $entry) use ($receiptAmounts, $receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
+    $receiptSummary = static function (array $entry, bool $fresh = false) use ($receiptAmounts, $receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
         [$received, $booked, $showBooked] = $receiptAmounts($entry);
         $unit = $entry['booked_unit'] ?? null;
         $after = isset($receipt_balances[$entry['id']])
@@ -332,7 +332,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             <?php if ($showBooked): ?>
                 <div><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></div>
             <?php endif ?>
-            <?php if ($after !== $dueText): ?>
+            <?php if ($after !== $dueText && (!$fresh || isset($receipt_balances[$entry['id']]))): ?>
                 <div><?= esc(lang('Finance.dueAfterPayment')) ?> <bdi dir="ltr"><?= esc($after) ?></bdi></div>
             <?php endif ?>
             <div><?= esc(lang('Finance.remainingNow')) ?> <b><bdi dir="ltr"><?= esc($dueText) ?></bdi></b></div>
@@ -469,7 +469,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <div>
             <h2><?= esc(lang('Finance.' . $settlementNotice['key'])) ?></h2>
             <?php if ($posted && $posted['type'] === 'payment'): ?>
-                <?php $receiptSummary($posted); ?>
+                <?php $receiptSummary($posted, $settlementNotice['key'] === 'paymentRecordedNotice'); ?>
             <?php else: ?>
                 <p><?= esc(lang($isInvoice ? 'Finance.remainingNow' : 'Finance.balanceDue')) ?> <strong><bdi dir="ltr"><?= esc($dueText) ?></bdi></strong></p>
             <?php endif ?>
