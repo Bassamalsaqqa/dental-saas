@@ -92,11 +92,11 @@ final class BookingCurrencyReviewTest extends TestCase
         }
         $created = ['action'=>'create','metadata'=>'{"booked_currency":"ILS","receipt_id":1}'] + $audit;
         self::assertSame('unresolved', $run([], [$setting], [$created])['decision']);
-        self::assertSame([0=>['ILS'],1=>['ILS']], \App\Services\FinanceBookedCurrency::bookingProof([$created], 'expense'));
+        self::assertSame([0=>['ILS'],1=>['ILS']], \App\Services\FinanceBookedCurrency::bookingProof([$created], 'expense', [1=>$receipt]));
         self::assertSame('unresolved', $run([], [$setting], [['metadata'=>'{"booked_currency":null}'] + $audit])['decision']);
         $edit = ['action'=>'update','metadata'=>'{"booked_currency":null,"receipt_id":null}'] + $audit;
         self::assertSame('unresolved', $run([], [$setting], [$edit])['decision']);
-        self::assertSame([], \App\Services\FinanceBookedCurrency::bookingProof([$edit], 'expense'));
+        self::assertSame([], \App\Services\FinanceBookedCurrency::bookingProof([$edit], 'expense', []));
         foreach (['1x', true, 1.0, '01', '9999999999999999999999'] as $invalid) {
             try {
                 $run(['finance_id'=>$invalid]);
@@ -109,6 +109,57 @@ final class BookingCurrencyReviewTest extends TestCase
         self::assertSame(['attested_history','audit'], array_column($proof['rows'],'evidence'));
         self::assertSame('contradictory', $run([], [], [['metadata'=>'{"booked_currency":"EUR"}'] + $audit])['decision']);
         self::assertSame('unresolved', $run([], [], [['metadata'=>'{'] + $audit])['decision']);
+    }
+
+    public function testBookingEventsMustIdentifyTheActualSettlementType(): void
+    {
+        $base = ['clinic_id'=>7,'entity_id'=>1,'entity_type'=>'finance','metadata'=>'{"booked_currency":"ILS","receipt_id":1}'];
+        $zone = new \DateTimeZone('UTC');
+        $parent = ['id'=>1,'created_at'=>'2026-09-18 10:00:00'] + self::RECEIPT;
+        $payment = ['finance_id'=>1] + $parent;
+        foreach ([
+            ['expense','create','payment'], ['expense','update','payment'], ['invoice','payment','payment'],
+            ['payment','refund','refund'], ['payment','void','void'], ['invoice','write_off','adjustment'],
+            ['invoice','currency_evidence','payment'], ['invoice','currency_evidence','refund'],
+            ['invoice','currency_evidence','void'], ['invoice','currency_evidence','adjustment'],
+        ] as [$document,$action,$type]) {
+            $event = compact('action') + $base;
+            $proof = \App\Services\FinanceBookedCurrency::bookingProof([$event,$event], $document, [1=>compact('type')]);
+            self::assertSame(['ILS','ILS'], $proof[1]);
+            self::assertSame($action === 'create', isset($proof[0]));
+        }
+        foreach ([
+            ['invoice','update','payment'], ['expense','create','refund'], ['expense','update','refund'],
+            ['invoice','refund','payment'], ['payment','void','refund'], ['invoice','payment','adjustment'],
+            ['invoice','write_off','payment'],
+        ] as [$document,$action,$type]) {
+            $report = BookingCurrencyReview::group(7, [self::HISTORY], $zone, $zone,
+                ['transaction_type'=>$document] + $parent, [compact('type') + $payment], [], [compact('action') + $base]);
+            self::assertSame(['unresolved'=>2], $report['counts'], "$document $action $type");
+            self::assertSame([], $report['totals_cents']);
+        }
+    }
+
+    public function testAuditAndDatedSiblingConflictExcludesTheEntireGroup(): void
+    {
+        $zone = new \DateTimeZone('UTC');
+        $parent = ['id'=>1,'transaction_type'=>'invoice','created_at'=>'2026-09-18 10:00:00',
+            'currency'=>'USD','amount_original'=>'200.00','exchange_rate'=>'4.000000'] + self::RECEIPT;
+        $payment = ['finance_id'=>1,'type'=>'payment'] + $parent;
+        $event = ['clinic_id'=>7,'entity_id'=>1,'entity_type'=>'finance','action'=>'currency_evidence'];
+        $setting = ['clinic_id'=>7,'setting_key'=>'currency','setting_value'=>'ILS','created_at'=>'2026-09-19 00:00:00'];
+        $run = static fn(array $extra) => BookingCurrencyReview::group(7, [], $zone, $zone, $parent,
+            [$payment, ['id'=>2,'created_at'=>'2026-09-20 10:00:00'] + $payment], [$setting], [
+                ['metadata'=>'{"booked_currency":"EUR"}'] + $event,
+                ['metadata'=>'{"booked_currency":"EUR","receipt_id":1}'] + $event, ...$extra]);
+        foreach ([[], [['metadata'=>'{"booked_currency":"ILS","receipt_id":2}'] + $event]] as $extra) {
+            $report = $run($extra);
+            self::assertSame(['contradictory'=>3], $report['counts']);
+            self::assertSame([], $report['totals_cents']);
+        }
+        $recorded = $run([['metadata'=>'{"booked_currency":"EUR","receipt_id":2}'] + $event]);
+        self::assertSame(['verified'=>3], $recorded['counts']);
+        self::assertSame('foreign', $recorded['decision']);
     }
 
     public function testConflictingVerifiedSiblingsAndAmbiguousLocalTimeAreExcluded(): void

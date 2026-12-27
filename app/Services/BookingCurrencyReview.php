@@ -174,7 +174,7 @@ final class BookingCurrencyReview
                 throw new \InvalidArgumentException('Wrong booking event scope.');
             }
         }
-        $proof = FinanceBookedCurrency::bookingProof($events, $parent['transaction_type'] ?? null);
+        $proof = FinanceBookedCurrency::bookingProof($events, $parent['transaction_type'] ?? null, array_column($payments, null, 'id'));
         $malformed = $proof === null;
         $proof ??= [];
         $setting = $settings[0] ?? [];
@@ -216,7 +216,6 @@ final class BookingCurrencyReview
                 'currency'=>$entry['currency'] ?? null, 'amount_original'=>$entry['amount_original'] ?? null,
                 'exchange_rate'=>$entry['exchange_rate'] ?? null];
         }
-        $malformed = $malformed || array_diff_key($proof, $seen);
         foreach ($records as $index=>$record) {
             $related = array_keys($units);
             if ($malformed) $related[] = null;

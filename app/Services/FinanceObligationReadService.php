@@ -72,10 +72,7 @@ final class FinanceObligationReadService
         $settled = "COALESCE(p.settled,0) + {$legacyPaid}";
         $currency = new FinanceBookedCurrency($this->db);
         $bookedCurrency = $currency->document($clinic, 'f.id', 'f.created_at');
-        $paidCurrency = $currency->receipt($clinic, 'fp');
-        $currencyGap = "EXISTS (SELECT 1 FROM {$payments} fp
-            WHERE fp.clinic_id={$clinic} AND fp.finance_id=f.id AND fp.payment_date<={$date} AND fp.amount<>0
-                AND NOT ({$paidCurrency} <=> {$bookedCurrency}))";
+        $currencyGap = $currency->paymentGap($clinic, $date);
         return "SELECT f.id, f.transaction_id, f.supplier_id, f.counterparty_name, f.expense_category,
                     f.due_date, f.transaction_date, f.created_at, f.updated_at, f.payment_status, f.amount_paid, p.n receipt_count,
                     {$bookedCurrency} booked_currency,

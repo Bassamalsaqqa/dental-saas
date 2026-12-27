@@ -87,11 +87,7 @@ final class InvoiceCorrectionReadService
         $currencyGap = '0';
         if ($aging && $cut !== null) {
             $currency = new FinanceBookedCurrency($this->db);
-            $documentCurrency = $currency->document($clinic, 'f.id', 'f.created_at');
-            $paidCurrency = $currency->receipt($clinic, 'fp');
-            $currencyGap = "EXISTS (SELECT 1 FROM {$p} fp
-                WHERE fp.clinic_id={$clinic} AND fp.finance_id=f.id AND fp.payment_date<={$cut} AND fp.amount<>0
-                    AND NOT ({$paidCurrency} <=> {$documentCurrency}))";
+            $currencyGap = $currency->paymentGap($clinic, $cut);
             $audit = $this->table('activity_logs');
             $changed = FinanceHistoryAudit::receivableChanged('audit');
             $editedAfterCutoff = "EXISTS (SELECT 1 FROM {$audit} audit

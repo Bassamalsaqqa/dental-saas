@@ -8785,6 +8785,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ['payment', '{"booked_currency":"ILS","receipt_id":"'.$receipt.' "}'],
             ['payment', '{"booked_currency":"ILS","receipt_id":9223372036854775808}'],
             ['create', '{"booked_currency":"ILS","receipt_id":'.$receipt.'}'],
+            ['update', '{"booked_currency":"ILS","receipt_id":'.$receipt.'}'],
+            ['refund', '{"booked_currency":"ILS","receipt_id":'.$receipt.'}'],
+            ['void', '{"booked_currency":"ILS","receipt_id":'.$receipt.'}'],
+            ['write_off', '{"booked_currency":"ILS","receipt_id":'.$receipt.'}'],
             ['currency_evidence', '{"booked_currency":null}'],
         ] as [$action,$metadata]) {
             $db->table('activity_logs')->insert(compact('action','metadata') + $event +
@@ -8800,6 +8804,75 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('UNKNOWN', $units->documentUnit($this->clinic, $id));
         self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$before[0]], 'ILS'));
         self::assertSame('contradictory', $recover($range));
+    }
+
+    public function testBookingConflictIncludesSettlementsBeyondTheReportDate(): void
+    {
+        $db = $this->db;
+        $common = ['clinic_id'=>$this->clinic,'created_by'=>$this->actor,'currency'=>'USD',
+            'amount'=>100,'amount_original'=>25,'exchange_rate'=>4,'payment_method'=>'cash'];
+        $db->table('finances')->insert(['transaction_id'=>'ST'.bin2hex(random_bytes(6)),
+            'patient_id'=>$this->patient,'transaction_type'=>'invoice','service_type'=>'other',
+            'payment_status'=>'paid','amount'=>200,'amount_original'=>50,'total_amount'=>200,'amount_paid'=>200,
+            'balance_due'=>0,'transaction_date'=>'2025-12-30','created_at'=>'2025-12-30 10:00:00'] + $common);
+        $id = (int)$db->insertID();
+        $parent = $db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$id])->get()->getRowArray();
+        $add = function (string $day, string $stamp) use ($db,$id,$common): int {
+            $db->table('finance_payments')->insert(['finance_id'=>$id,'type'=>'payment',
+                'payment_date'=>$day,'created_at'=>$stamp] + $common);
+            return (int)$db->insertID();
+        };
+        $first = $add('2025-12-31','2026-01-01 00:00:00'); // Exactly the setting timestamp.
+        $units = new \App\Services\FinanceBookedCurrency($db);
+        $record = function (string $unit, ?int $receipt = null) use ($db,$id): void {
+            $db->table('activity_logs')->insert(['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,
+                'action'=>$receipt ? 'payment' : 'create','user_id'=>$this->actor,'created_at'=>date('Y-m-d H:i:s'),
+                'metadata'=>json_encode(['booked_currency'=>$unit,'receipt_id'=>$receipt], JSON_THROW_ON_ERROR)]);
+        };
+        $visible = fn() => $db->table('finance_payments fp')->select($units->receipt($this->clinic, 'fp').' AS unit', false)
+            ->where(['fp.clinic_id'=>$this->clinic,'fp.finance_id'=>$id,'fp.payment_date <='=>'2025-12-31'])->get()->getRow('unit');
+        $read = fn() => [$units->documentUnit($this->clinic,$id), $visible()];
+        $record('EUR');
+        self::assertSame(['EUR',null], $read());
+        self::assertTrue($db->transBegin());
+        try {
+            $record('ILS',$first);
+            self::assertSame(['UNKNOWN','UNKNOWN'], $read());
+        } finally {
+            $db->transRollback();
+        }
+        $record('EUR',$first);
+        $record('EUR',$first);
+        self::assertSame(['EUR','EUR'], $read());
+        self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$parent], 'ILS'));
+        $later = $add('2026-01-02','2026-01-02 10:00:00');
+        $zone = new \DateTimeZone('UTC');
+        $review = fn() => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id,
+            [], $zone, $zone, previewOnly: true);
+        foreach (['dated_setting','audit'] as $source) {
+            if ($source === 'audit') $record('ILS',$later);
+            self::assertSame(['UNKNOWN','UNKNOWN'], $read());
+            $projection = (new \App\Services\InvoiceCorrectionReadService($db))->datedReceivableProjection(
+                $this->clinic, '2025-12-31', [$id]);
+            $row = $db->query($projection)->getRowArray();
+            self::assertSame('UNKNOWN', $row['booked_currency']);
+            self::assertSame(1, (int)$row['currency_gap']);
+            self::assertSame(100.0, (float)$row['cash']);
+            $report = $review();
+            self::assertSame($source, $report['rows'][2]['evidence']);
+            self::assertSame(['contradictory'=>3], $report['counts']);
+            self::assertSame([], $report['totals_cents']);
+            self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$parent], 'ILS'));
+            self::assertTrue($db->transBegin());
+            try {
+                $units->requireCompatible($this->clinic, $id, 'ILS');
+                self::fail('Accepted inconsistent booking evidence.');
+            } catch (\DomainException $error) {
+                self::assertSame(lang('Finance.settlementConflictHelp'), $error->getMessage());
+            } finally {
+                $db->transRollback();
+            }
+        }
     }
 
     public function testCashConsumersUseDatedLegacyReceiptsRefundVoidAndExcludeNoncashAndTransfers(): void
