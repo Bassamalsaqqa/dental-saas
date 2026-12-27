@@ -4,6 +4,8 @@
 
 ## Everyday clinic work · December 26 · [draft PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) · issue 36
 
+**December 27 · [49 decisions and remaining acceptance](#december-27--owner-decisions-and-acceptance) · release on hold.** [Workflow evidence](ui-evidence/everyday/review-38/README.md) covers selected revisions through `c690c4dd`. Adam and Huda reviewed `6b3999ac..c690c4dd`. Combined browser verification and final candidate acceptance remain open. See the [blocked release sequence](#proposed-release-sequence--blocked-pending-acceptance-and-separate-approval).
+
 **December 27 · [Finance overview loading and print](ui-evidence/everyday/review-38/README.md#finance-overview-loading-and-print).** Transactions defers offscreen overview reads where supported. Keyboard focus requests survive a pending search and app Print waits for the overview. Offline status, export and provider recovery passed together. Next, verify native print media and pagination in EN and AR, then measure routed search separately. No new timing claim.
 
 **December 27 · [Receivables and provider recovery](ui-evidence/everyday/review-38/README.md#receivables-and-provider-recovery).** Reports now checks booked currency for positive balances and invoices in the billing period. Saved comparisons at `9f1fe6f4` matched 32 cases and 128 HTTP responses. Median Reports latency changed by +0.5% small and −11.9% large under elevated host I/O. Offline EN/AR provider recovery passed with the corrected permission fixture. Next, check the integrated Reports and provider workflows with restricted roles on an isolated fixture.
@@ -384,12 +386,20 @@ The later serial runs supersede the pending focused checkout, print, family look
 
 ### December 27 · Owner decisions and acceptance
 
-This index supersedes earlier pending checks only for the cases and revisions named. Implementation record through `b70311b3`. No final candidate acceptance. B denotes browser evidence, S synthetic SQL or routed persistence, O offline checks. R numbers refer to register lines at 945d6d02. Capture commits preserve artifacts. They do not identify the running build. Historical results do not certify later changes.
+**39 observed · 7 conditional · 3 partial.** These classifications carry forward the evidence at `f5e05e6b` across multiple revisions. Later checks through `c690c4dd` supersede only the cases they exercised. Every row still has acceptance work.
+
+- **Conditional** — 2A, 5A, 14A, 15A, 16A, 19A and 28A depend on compatible storage, configuration or approval. Synthetic success does not authorize activation.
+- **Partial** — 44A needs product-wide interaction checks, 47A needs return and recovery across workflows and 48A needs complete mobile journeys.
+- **Observed** — the other 39 rows have evidence of a core outcome. Use the last column for the remaining checks. See [appointment return](ui-evidence/everyday/review-38/README.md#return-to-an-edited-appointment), [expense editing](ui-evidence/everyday/review-38/README.md#expense-editing) and [enlarged collections](ui-evidence/everyday/review-38/README.md#monthly-collections-at-200-text) for examples of bounded coverage.
+
+Compared with `beb41075`, `c690c4dd` adds **2,400 net lines** across 411 files in `app` (+1,444) and `public` (+956). Reproduce with `git diff --shortstat beb41075 c690c4dd -- app public`. Overall size reduction and performance recovery remain unproven.
+
+B denotes browser evidence, S synthetic SQL or routed persistence, O offline checks. R numbers refer to lines in the [945d6d02 register](https://github.com/Bassamalsaqqa/dental-saas/blob/945d6d02debb977dae723939e9bc2c1e893a081f/docs/WORK_PROGRAM.md). Capture commits preserve artifacts. They do not identify the running build. Historical results do not certify later changes.
 
 - P = 5cd1bfca, EN/AR desktop, verified support via Clinics, manager and same-day editor, separate sign-ins, statement return and SQL checks. C = bbc0b638, separate care and finance fixtures.
 - K = c7f8f472. E = ef12ec68, targeted checks of bb78890f only. Browser widths are CSS pixels. Mobile touch was emulated.
-- [Recorded installation](PROJECT_STATE.md) at beb41075 used PHP 8.3.38 and MariaDB 12.3.4, 75 tables, 88 applied migrations and 11 deferred. Receipt links enabled, combined checkout and invoice replacement disabled. No current inspection. P included optional membership and provider fields. Selected later SQL runs used PHP 8.4.29. Verify PHP 8.3 compatibility separately.
-- OptionalPatientDetails and WalkInArrival remain proposals outside discovery. Branch migration files for grace, periods, provider basis, issued line prices, provider differences, scoped permissions, clinical versions, treatment terms and membership roles are distinct from the historical deferrals. Check absent and partial schemas, dependencies, retained records and recovery before activation.
+- [Recorded installation](PROJECT_STATE.md) at beb41075 used PHP 8.3.38 and MariaDB 12.3.4, 75 tables, 88 applied migrations and 11 deferred. Receipt links enabled, combined checkout and invoice replacement disabled. No current inspection. P included optional membership and provider fields. Selected later SQL runs used PHP 8.4.29. Repeat lint and affected workflows on PHP 8.3 and 8.4. Verify web and CLI versions, extensions, SQL mode and collation before release.
+- OptionalPatientDetails and WalkInArrival remain proposals outside discovery. Branch migration files for grace, periods, provider basis, issued line prices, provider differences, scoped permissions, clinical versions, treatment terms and membership roles are distinct from the historical deferrals. Compare installed, missing, partial and expanded synthetic schemas. Require safe fallback or refusal without partial writes. Check dependencies, retained records and recovery before activation.
 
 | ID | Implementation and bounded evidence | Remaining acceptance |
 |---|---|---|
