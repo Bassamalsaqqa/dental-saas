@@ -238,6 +238,7 @@
     }
 
     function applyHistoryFilters() {
+        if (window.validateClinicDates?.([document.getElementById('startDate'), document.getElementById('endDate')]) === false) return;
         document.dispatchEvent(new Event('studio:history-navigation'));
         if (currentTab !== 'finances' && !isBoundedHistoryTab(currentTab)) { filterHistory(); return; }
         const url = new URL(window.location.href);

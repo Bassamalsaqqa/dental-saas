@@ -777,7 +777,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <?php include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
-<?php include APPPATH.'Views/patient/partials/field_widgets.php'; ?>
+<?php include APPPATH.'Views/components/clinic_dates.php'; ?>
 <?= view('patient/partials/create_form_script', ['contextOnly'=>!$v4Can('patients', 'edit')]) ?>
 <?php if ($v4Can('treatments', 'create')): ?>
 <script data-manual-init src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>"></script>

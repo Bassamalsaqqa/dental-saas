@@ -83,8 +83,8 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
         Option: function(text, value, _, selected) { Object.assign(this, {text, value, selected, dataset:{}}); },
         document: {
             readyState: 'complete', documentElement: {getAttribute: () => locale === 'ar' ? 'rtl' : 'ltr'},
-            getElementById: key => key === id ? form : key === 'studio-finance-fields-config'
-                ? {textContent: JSON.stringify({value0: format})} : null,
+            getElementById: key => key === id ? form : key === 'clinic-dates-config'
+                ? {textContent: JSON.stringify({...JSON.parse(html.split('id="clinic-dates-config">')[1].split('</script>')[0]), format})} : null,
             querySelector: () => null,
             querySelectorAll: key => key === 'form' || (provider && key === '.provider-payout-payment-form')
                 ? [form] : key.includes('clinic-date') ? [date] : [],
@@ -97,8 +97,8 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     context.window = context;
     vm.runInContext(asset('finance-calc'), context);
     vm.runInContext(html.match(/<script>(\s*const financeBaseCurrency[^]*?)<\/script>/)[1], context);
-    vm.runInContext(asset('studio-finance-fields'), context);
-    return {form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left, receipt, refundAccount, sync: data => context.syncSettlementForm(form, data)};
+    vm.runInContext(asset('studio-clinic-dates'), context);
+    return {dates: context, form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left, receipt, refundAccount, sync: data => context.syncSettlementForm(form, data)};
 }
 
 for (const locale of ['en', 'ar']) {
@@ -369,6 +369,25 @@ for (const locale of ['en', 'ar']) {
         currency.emit('change');
         assert.equal(rate.value, '');
     });
+    test(locale + ' shared history and finance dates preserve invalid input and normalize together', () => {
+        const {dates, date} = fixture(html, locale);
+        const start = control('29/02/2024');
+        date.value = '2026-02-30';
+        date.emit('click');
+        assert.equal(date.type, 'text');
+        assert.equal(dates.validateClinicDates([start, date], true), false);
+        assert.equal(start.value, '29/02/2024');
+        assert.equal(date.value, '2026-02-30');
+        assert.match(date.message, language);
+        date.value = '28/02/2026';
+        date.emit('input');
+        assert.equal(dates.validateClinicDates([start, date]), true);
+        assert.equal(date.value, '28/02/2026');
+        assert.equal(dates.validateClinicDates([start, date], true), true);
+        assert.equal(start.value, '2024-02-29');
+        assert.equal(date.value, '2026-02-28');
+    });
+
     test(locale + ' clinic date formats and discard clear stale validation', () => {
         for (const [format, invalid, valid] of [['m/d/Y', '02/30/2026', '02/28/2026'], ['Y-m-d', '2026-02-30', '2026-02-28']]) {
             const {form, date, rate, currency, submitted} = fixture(html, locale, 'invoicePaymentForm', format);

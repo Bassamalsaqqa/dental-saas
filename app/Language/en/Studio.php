@@ -1,5 +1,6 @@
 <?php
 return [
+    'invalidClinicDate' => 'Enter a valid date.',
     'reloadPage' => 'Reload this page',
     'opensNewTab' => 'Opens in a new tab',
     'chooseClinicAgain' => 'This clinic is no longer available. Choose a clinic from the list.',

@@ -1,8 +1,6 @@
 <script>
 const financeBaseCurrency = '<?= esc($baseCurrency) ?>';
 const financeFieldLabels = <?= json_encode([
-    'invalidDate' => lang('Finance.invalidSettlementDate'),
-    'datePicker' => lang('Finance.datePickerHint'),
     'invalidRate' => lang('Finance.invalidDocumentRate'),
     'invalidAmount' => lang('Finance.twoDecimalAmount'),
     'excess' => lang('Finance.invalidPaymentAmount'),

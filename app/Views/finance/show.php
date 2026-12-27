@@ -1235,7 +1235,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<?php include APPPATH.'Views/finance/partials/field_widgets.php'; ?>
+<?php include APPPATH.'Views/components/clinic_dates.php'; ?>
 <?php if($showFinanceForms||$showProviderPayoutForms): ?><?= view('components/studio_finance_task_assets') ?><?php endif; ?>
 <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php include APPPATH.'Views/finance/partials/record_runtime.php'; ?>

@@ -1,5 +1,6 @@
 <?php
 return [
+    'invalidClinicDate' => 'أدخل تاريخًا صحيحًا.',
     'reloadPage' => 'إعادة تحميل الصفحة',
     'opensNewTab' => 'يفتح في علامة تبويب جديدة',
     'chooseClinicAgain' => 'لم تعد هذه العيادة متاحة. اختر عيادة من القائمة.',
