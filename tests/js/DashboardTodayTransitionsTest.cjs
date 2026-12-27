@@ -342,7 +342,7 @@ function setupHarness(fetchHandler, options = {}) {
       actionArrival: 'Arrival',
       actionReady: 'Ready',
       actionStartVisit: 'Start visit',
-      actionReadyForReception: 'Ready for reception',
+      finishCare: 'Finish care',
       actionView: 'View',
       statusUpdating: 'Updating...',
       reviewChanged: 'Reopen this booking',
@@ -1174,7 +1174,7 @@ async function runTests() {
     // Confirm badge updated to In chair
     assert.equal(harness.row.dataset.stage, 'in_chair');
 
-    // Confirm both encounter link and Ready for reception button are rendered
+    // Confirm both encounter link and Finish care button are rendered
     const encounterLink = harness.actionCell.querySelector('a.encounter-btn');
     assert.ok(encounterLink, 'Encounter action link must be rendered for in_chair visit');
     assert.equal(encounterLink.href, '/examination/777?return_to=dashboard');
@@ -1182,13 +1182,14 @@ async function runTests() {
     assert.equal(encounterLink.getAttribute('aria-label'), 'Open examination - Maya Haddad');
 
     const checkoutForm = harness.actionCell.querySelector('form[data-appointment-transition]');
-    assert.ok(checkoutForm, 'Ready for reception transition form must be rendered');
+    assert.ok(checkoutForm, 'Finish care transition form must be rendered');
+    assert.equal(checkoutForm.querySelector('input[name="finish_if_clear"]').value, '1');
     const checkoutBtn = checkoutForm.querySelector('button[type="submit"]');
     assert.ok(checkoutBtn);
-    assert.equal(checkoutBtn.textContent, 'Ready for reception');
-    assert.equal(checkoutBtn.getAttribute('aria-label'), 'Ready for reception - Maya Haddad');
+    assert.equal(checkoutBtn.textContent, 'Finish care');
+    assert.equal(checkoutBtn.getAttribute('aria-label'), 'Finish care - Maya Haddad');
 
-    // Submit 'Ready for reception' -> transitions to checkout
+    // Submit 'Finish care' -> transitions to checkout
     harness.submitForm(checkoutBtn);
     await new Promise(resolve => setTimeout(resolve, 20));
 
@@ -1233,8 +1234,8 @@ async function runTests() {
     assert.equal(encounterLink.textContent, 'Open examination');
 
     const checkoutBtn = harness.actionCell.querySelector('form button[type="submit"]');
-    assert.ok(checkoutBtn, '409 reconciliation to in_chair must render Ready for reception button');
-    assert.equal(checkoutBtn.textContent, 'Ready for reception');
+    assert.ok(checkoutBtn, '409 reconciliation to in_chair must render Finish care button');
+    assert.equal(checkoutBtn.textContent, 'Finish care');
 
     const staleNotice = harness.actionCell.querySelector('.visit-stale-notice');
     assert.ok(staleNotice, 'Stale notice must be displayed');
@@ -1318,10 +1319,10 @@ async function runTests() {
     const encounterLink = harness.actionCell.querySelector('a.encounter-btn');
     assert.equal(encounterLink, null, 'Must NOT render misleading Open examination when user lacks exam permission');
 
-    // Must render stage control (Ready for reception)
+    // Must render stage control (Finish care)
     const checkoutBtn = harness.actionCell.querySelector('form button[type="submit"]');
-    assert.ok(checkoutBtn, 'Must render Ready for reception button for canEdit=1');
-    assert.equal(checkoutBtn.textContent, 'Ready for reception');
+    assert.ok(checkoutBtn, 'Must render Finish care button for canEdit=1');
+    assert.equal(checkoutBtn.textContent, 'Finish care');
 
     // Must render detail link (View)
     const allLinks = harness.actionCell.querySelectorAll('a');
@@ -1362,10 +1363,10 @@ async function runTests() {
     const encounterLink = harness.actionCell.querySelector('a.encounter-btn');
     assert.equal(encounterLink, null, '409 reconciliation must NOT auto-create or invent exam link without exam permissions');
 
-    // Must render Ready for reception button
+    // Must render Finish care button
     const checkoutBtn = harness.actionCell.querySelector('form button[type="submit"]');
     assert.ok(checkoutBtn);
-    assert.equal(checkoutBtn.textContent, 'Ready for reception');
+    assert.equal(checkoutBtn.textContent, 'Finish care');
 
     // Must render View detail link
     const allLinks = harness.actionCell.querySelectorAll('a');
@@ -1465,6 +1466,19 @@ async function runTests() {
     assert.equal(thirdRow.hidden, false);
   }
 
+  for (const ok of [true, false]) {
+    const desk = setupHarness(async () => ({
+      ok, status: ok ? 200 : 422,
+      json: async () => ok ? {success:true, status:'completed', record_revision:freshRevision}
+        : {success:false, message:'Open the examination first'}
+    }), {initialStage:'in_chair', initialTargetStatus:'checkout', initialButtonText:'Finish care'});
+    desk.submitForm();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(desk.row.dataset.stage, ok ? 'completed' : 'in_chair');
+    if (ok) assert.match(desk.handoff.textContent, /Completed/);
+    else assert.equal(desk.actionCell.querySelector('.visit-stale-notice').textContent,'Open the examination first');
+  }
+
   // Test 16: Dynamic count badge update and 'Other' button unhiding after transition to checkout
   {
     const harness = setupHarness(async () => ({
@@ -1479,7 +1493,7 @@ async function runTests() {
     }), {
       initialStage: 'in_chair',
       initialTargetStatus: 'checkout',
-      initialButtonText: 'Ready for reception',
+      initialButtonText: 'Finish care',
     });
 
     harness.context.window.StudioFilterVisits();
@@ -1491,6 +1505,9 @@ async function runTests() {
     await new Promise(resolve => setTimeout(resolve, 20));
 
     assert.equal(harness.row.dataset.stage, 'checkout');
+
+    assert.equal(harness.handoff.hidden, false);
+    assert.match(harness.handoff.textContent, /Checkout/);
 
     // Check counts dynamically refreshed from confirmed DOM row
     const inChairBtn = harness.container.querySelector('.filter-btn[data-filter="in_chair"]');

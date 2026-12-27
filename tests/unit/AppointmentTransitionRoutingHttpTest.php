@@ -956,11 +956,9 @@ PHP;
             if ($exception) {
                 self::assertCount(1, $dom->query("{$form}[ancestor::details]/button[contains(@class, 'destructive')]"));
             }
-            $alternate = ['arrived' => 'ready', 'in_chair' => 'completed'][$stage] ?? null;
-            if ($alternate !== null) {
-                $direct = $forms . "[input[@name='status' and @value='$alternate'] and not(ancestor::details)]";
-                self::assertCount(1, $dom->query("$direct/button[contains(@class,'secondary')]"));
-                self::assertSame($stage, $dom->evaluate("string($direct/input[@name='expected_status']/@value)"));
+            self::assertCount(0, $dom->query("{$forms}//input[@name='status' and @value='ready']"));
+            if ($stage === 'in_chair' && !$review) {
+                self::assertCount(0, $dom->query("{$forms}//input[@name='status' and @value='checkout']"));
             }
             self::assertCount(0, $dom->query("{$forms}[ancestor::details]//*[@required]"));
             self::assertSame($stage, $dom->evaluate("string($form//input[@name='expected_status']/@value)"));
@@ -1288,7 +1286,7 @@ PHP;
         self::assertCount(1, $expected);
         $audit = [];
         foreach (['scheduled' => 'arrived', 'arrived' => 'in_chair',
-            'in_chair' => 'checkout', 'checkout' => 'completed'] as $from => $to) {
+            'in_chair' => 'completed'] as $from => $to) {
             $dom = $this->reopenVisit($id, $locale, $from, $to);
             $context = $dom->evaluate('string(//dl[@class="record-visit-context"])');
             self::assertStringContainsString('#' . $this->providers[0] . ' - Duplicate Doctor', $context);
@@ -1337,7 +1335,7 @@ PHP;
     public function testCheckoutPreservesLinkedInvoiceAndReceipt(string $locale, bool $paid): void
     {
         self::assertFalse(config('FinanceCheckout')->enabled);
-        $id = $this->createAppointment('checkout');
+        $id = $this->createAppointment($paid ? 'checkout' : 'in_chair');
         $this->saveExam($id);
         $now = date('Y-m-d H:i:s');
         $today = substr($now, 0, 10);
@@ -1379,6 +1377,13 @@ PHP;
         self::assertSame($paid ? 0.0 : (float) $amount, $review['summary']['balance_due']);
         $status = fn () => $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'id' => $id])
             ->get()->getRow('status');
+        if (!$paid) {
+            $finish = ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'in_chair',
+                'status'=>'checkout', 'finish_if_clear'=>'1', 'return_to'=>'dashboard'];
+            $this->postTransition($id,$finish)->assertJSONFragment(['success'=>true,'current_status'=>'checkout']);
+        }
+        $handoff = $this->statusAudits($id);
+        self::assertSame($paid ? [] : ['Appointment visit stage changed from in_chair to checkout'], array_column($handoff,'description'));
         $dom = $this->reopenVisit($id, $locale, 'checkout', 'completed', !$paid);
         $input = ['record_revision' => $this->stageRevision($id, $dom), 'expected_status' => 'checkout', 'status' => 'completed', 'return_to' => "appointment/$id"];
         if (!$paid) {
@@ -1392,7 +1397,7 @@ PHP;
                 self::assertSame([], $body['checkout_issues']);
                 self::assertSame(lang('UI.checkoutReviewRequired', [], $locale), $body['message']);
                 self::assertSame('checkout', $status());
-                self::assertSame([], $this->statusAudits($id));
+                self::assertSame($handoff, $this->statusAudits($id));
                 self::assertSame($before, $ledger());
             }
             $input += $acknowledgement + $reason;
@@ -1405,7 +1410,7 @@ PHP;
         self::assertSame('completed', $status());
         self::assertSame($before, $ledger());
         self::assertFalse(config('FinanceCheckout')->enabled);
-        $audit = $this->statusAudits($id);
+        $audit = array_slice($this->statusAudits($id), count($handoff));
         self::assertCount(1, $audit);
         self::assertSame($this->actor, (int) $audit[0]['user_id']);
         if ($paid) {
@@ -1437,6 +1442,41 @@ PHP;
             'updated_at' => date('Y-m-d H:i:s'),
         ]);
         return (int) $this->db->insertID();
+    }
+
+    public function testFinishCareRequiresExamAndSkipsOnlyAnEmptyHandoff(): void
+    {
+        $id = $this->createAppointment('in_chair');
+        $row = $this->db->table('appointments')->where('id',$id)->get()->getRowArray();
+        $input = ['record_revision'=>\App\Services\AppointmentStageReview::revision($row), 'expected_status'=>'in_chair',
+            'status'=>'checkout','finish_if_clear'=>'1','return_to'=>'dashboard'];
+        $this->postTransition($id,$input)->assertStatus(422);
+        self::assertSame([], $this->statusAudits($id));
+        $exam = $this->saveExam($id);
+        $other = \Config\Database::connect('tests', false);
+        $other->transException(true);
+        $blocked = false;
+        $probe = function ($query) use ($other,$exam,&$blocked) {
+            if (!preg_match('/^UPDATE appointments\s/i',str_replace(chr(96),'',(string)$query))) return;
+            $other->transBegin();
+            try {
+                $other->query('SELECT id FROM examinations WHERE clinic_id=? AND id=? FOR UPDATE NOWAIT', [$this->clinic,$exam]);
+            } catch (\Throwable $e) {
+                $blocked = (int)$e->getCode() === 1205 || (int)$other->error()['code'] === 1205;
+            } finally {
+                $other->transRollback();
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$probe);
+        try {
+            $this->postTransition($id,$input)->assertJSONFragment(['success'=>true,'current_status'=>'completed']);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$probe);
+            $other->close();
+        }
+        self::assertTrue($blocked, 'The reviewed examination must remain locked through the visit write.');
+        $this->postTransition($id,$input)->assertStatus(409);
+        self::assertSame(['Appointment visit stage changed from in_chair to completed'],array_column($this->statusAudits($id),'description'));
     }
 
     public function testCompletionGuardRequiresCheckoutOverride(): void

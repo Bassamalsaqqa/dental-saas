@@ -34,17 +34,15 @@ $studioCanEditVisits = $studioCanVisits && $v4Can('appointments', 'edit');
 $studioStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 
 $studioActionArrival = lang('UI.appointmentActionArrival');
-$studioActionReady = lang('UI.appointmentActionReady');
 $studioActionStartVisit = lang('UI.appointmentActionStartVisit');
-$studioActionReadyForReception = lang('UI.appointmentActionReadyForReception');
+$finishCare = lang('Studio.finishCare');
 $studioActionView = lang('UI.appointmentActionView');
 
 // Only these stages have a one-step action. Checkout needs the existing completion review.
 $nextActions = [
     'arrived' => $studioActionArrival,
-    'ready' => $studioActionReady,
     'in_chair' => $studioActionStartVisit,
-    'checkout' => $studioActionReadyForReception,
+    'checkout' => $finishCare,
 ];
 $day = new DateTimeImmutable($clinic_today ?? 'today');
 $arabic = ($locale ?? '') === 'ar';
@@ -335,6 +333,7 @@ $renderUnavailable = static function (): void { ?>
                           <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
                             <?= csrf_field() ?>
                             <input type="hidden" name="status" value="<?= esc($target, 'attr') ?>">
+                            <?php if ($target === 'checkout'): ?><input type="hidden" name="finish_if_clear" value="1"><?php endif ?>
                             <input type="hidden" name="expected_status" value="<?= esc($stage, 'attr') ?>">
                             <input type="hidden" name="record_revision" value="<?= esc($stageRevision, 'attr') ?>">
                             <input type="hidden" name="return_to" value="dashboard">
@@ -476,9 +475,8 @@ $renderUnavailable = static function (): void { ?>
   data-visit-started="<?= esc(lang('Studio.visitStarted'), 'attr') ?>"
   data-visit-details="<?= esc(lang('Studio.visitDetails'), 'attr') ?>"
   data-action-arrival="<?= esc($studioActionArrival, 'attr') ?>"
-  data-action-ready="<?= esc($studioActionReady, 'attr') ?>"
   data-action-start-visit="<?= esc($studioActionStartVisit, 'attr') ?>"
-  data-action-ready-for-reception="<?= esc($studioActionReadyForReception, 'attr') ?>"
+  data-finish-care="<?= esc($finishCare, 'attr') ?>"
   data-action-view="<?= esc($studioActionView, 'attr') ?>"
   data-status-updating="<?= esc(lang('UI.appointmentUpdating'), 'attr') ?>"
   data-status-stale="<?= esc(lang('UI.appointmentStatusStale'), 'attr') ?>"

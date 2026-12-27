@@ -745,6 +745,7 @@ class Appointment extends BaseController
         $canViewFinance = $this->canViewCheckoutFinance();
         $presentation = ['clinical_state' => $checkout['clinical_state']];
         if ($canViewFinance) {
+            $presentation['has_records'] = !empty($checkout['money_trail']['has_records']);
             $presentation += array_intersect_key($checkout, array_flip([
                 'billing_state', 'settlement_state', 'has_mixed_invoiceable_currencies',
             ]));
@@ -817,6 +818,7 @@ class Appointment extends BaseController
             'appointment_checkout' => $presentation,
             'appointment_checkout_completion' => [
                 'requires_examination' => $checkoutCompletion['requires_examination'],
+                'can_skip_reception' => $checkoutCompletion['can_skip_reception'],
                 'requires_override' => $checkoutCompletion['requires_override'],
                 'issue_codes' => $canViewFinance ? $checkoutCompletion['issue_codes'] : [],
             ],
@@ -1198,18 +1200,13 @@ class Appointment extends BaseController
         }
 
         $db = $this->db ?? $this->appointmentModel->db ?? \Config\Database::connect();
-        if (!$db->transBegin()) {
-            if (!$this->request->isAJAX()) {
-                return $this->transitionFailure((int) $id, 'Appointment.stageFailed');
-            }
-            return $this->response->setStatusCode(500)->setJSON([
-                'success' => false,
-                'message' => 'Database transaction start failed.',
-                'csrf_token' => csrf_hash(),
-            ]);
-        }
-
+        $finish = $targetStage === 'checkout' && $this->request->getPost('finish_if_clear') === '1';
         try {
+            if (($finish || $targetStage === 'completed') && ($db->DBDriver ?? '') === 'MySQLi') {
+                AppointmentCheckoutCompletionService::beginReview($db);
+            } elseif (!$db->transBegin()) {
+                throw new \RuntimeException('Database transaction start failed.');
+            }
             $appointment = $this->appointmentModel->findForUpdateByClinic((int) $clinicId, (int) $id);
 
             if (!$appointment) {
@@ -1285,8 +1282,15 @@ class Appointment extends BaseController
             }
 
             $completionDecision = null;
-            if ($targetStage === 'completed') {
+            // A desk finish can skip an empty handoff. Legacy checkout stays explicit.
+            if ($targetStage === 'completed' || $finish) {
                 $assessment = $this->assessCheckoutCompletion((int) $clinicId, (int) $id);
+                if ($finish && $assessment['can_skip_reception']
+                    && $this->visitStageService->canTransition($actualCurrentStage, 'completed')) {
+                    $targetStage = 'completed';
+                }
+            }
+            if ($targetStage === 'completed' || ($finish && $assessment['requires_examination'])) {
                 try {
                     $completionDecision = $this->authorizeCheckoutCompletion(
                         $assessment,

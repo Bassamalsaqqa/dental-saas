@@ -26,7 +26,7 @@ foreach (['ClinicRooms', 'DoctorScheduling', 'DoctorScheduleSettings', 'Studio',
 }
 
 function lang($key, $args = []) {
-    if (isset($GLOBALS['labelReads']) && (str_starts_with($key, 'UI.appointmentStage') || str_starts_with($key, 'UI.appointmentAction'))) {
+    if (isset($GLOBALS['labelReads']) && (str_starts_with($key, 'UI.appointmentStage') || $key === 'Studio.finishCare' || str_starts_with($key, 'UI.appointmentAction'))) {
         $GLOBALS['labelReads'][$key] = ($GLOBALS['labelReads'][$key] ?? 0) + 1;
     }
     [$group, $name] = explode('.', $key, 2);

@@ -20,32 +20,24 @@ $hasMixedInvoiceableCurrencies = !empty($checkout['has_mixed_invoiceable_currenc
 $checkoutClinicalState = (string) ($checkout['clinical_state'] ?? 'not_recorded');
 $checkoutBillingState = (string) ($checkout['billing_state'] ?? 'not_captured');
 $checkoutSettlementState = (string) ($checkout['settlement_state'] ?? 'no_invoice');
-$checkoutStatePresentation = [
-    'clinical' => [
-        'not_recorded' => ['label' => lang('UI.checkoutClinicalNotRecorded')],
-        'needs_review' => ['label' => lang('UI.checkoutClinicalNeedsReview')],
-        'reviewed' => ['label' => lang('UI.checkoutClinicalReviewed')],
-    ],
-    'billing' => [
-        'needs_review' => ['label' => lang('UI.checkoutClinicalNeedsReview')],
-        'captured' => ['label' => lang('UI.checkoutBillingCaptured')],
-        'not_captured' => ['label' => lang('UI.checkoutBillingNotCaptured')],
-        'ready_to_invoice' => ['label' => lang('UI.checkoutBillingReady')],
-        'invoiced' => ['label' => lang('UI.checkoutBillingInvoiced')],
-    ],
-    'settlement' => [
-        'no_invoice' => ['label' => lang('UI.checkoutSettlementNoInvoice')],
-        'balance_due' => ['label' => lang('UI.checkoutSettlementBalanceDue')],
-        'settled' => ['label' => lang('UI.checkoutSettlementSettled')],
-        'needs_review' => ['label' => lang('UI.checkoutClinicalNeedsReview')],
-    ],
-];
-$clinicalPresentation = $checkoutStatePresentation['clinical'][$checkoutClinicalState]
-    ?? $checkoutStatePresentation['clinical']['not_recorded'];
-$billingPresentation = $checkoutStatePresentation['billing'][$checkoutBillingState]
-    ?? $checkoutStatePresentation['billing']['not_captured'];
-$settlementPresentation = $checkoutStatePresentation['settlement'][$checkoutSettlementState]
-    ?? $checkoutStatePresentation['settlement']['no_invoice'];
+$clinicalLabel = match ($checkoutClinicalState) {
+    'needs_review' => 'UI.checkoutClinicalNeedsReview',
+    'reviewed' => 'UI.checkoutClinicalReviewed',
+    default => null,
+};
+$billingLabel = match ($checkoutBillingState) {
+    'needs_review' => 'UI.checkoutClinicalNeedsReview',
+    'captured' => 'UI.checkoutBillingCaptured',
+    'ready_to_invoice' => 'UI.checkoutBillingReady',
+    'invoiced' => 'UI.checkoutBillingInvoiced',
+    default => null,
+};
+$settlementLabel = match ($checkoutSettlementState) {
+    'balance_due' => 'UI.checkoutSettlementBalanceDue',
+    'settled' => 'UI.checkoutSettlementSettled',
+    'needs_review' => 'UI.checkoutClinicalNeedsReview',
+    default => null,
+};
 $checkoutCompletionIssueLabels = [
     'clinical_work_unresolved' => lang('UI.checkoutIssueClinicalWork'),
     'charges_uninvoiced' => lang('UI.checkoutIssueUninvoicedCharges'),
@@ -63,7 +55,6 @@ $canDeleteVisit = empty($deletion_protected) && $v4Can('appointments','delete');
 $currentVisitStage = (string) ($appointment['status'] ?? 'scheduled');
 $visitActionLabels = [
     'arrived' => lang('UI.appointmentActionArrival'),
-    'ready' => lang('UI.appointmentActionReady'),
     'in_chair' => lang('UI.appointmentActionStartVisit'),
     'checkout' => lang('UI.appointmentActionReadyForReception'),
     'completed' => lang('Studio.completeVisit'),
@@ -159,7 +150,11 @@ $visitFacts = [
 <?php endif ?>
 <?php
 $primary = $primary_visit_stage ?? null;
-$stageChoices = $v4Can('appointments','edit') ? array_diff($allowedVisitStages, ['confirmed']) : [];
+$stageChoices = $v4Can('appointments','edit') ? array_diff($allowedVisitStages, ['confirmed','ready']) : [];
+if ($currentVisitStage === 'in_chair' && !empty($checkoutCompletion['can_skip_reception'])) {
+    $stageChoices = array_diff($stageChoices, ['checkout']);
+    $primary = 'completed';
+}
 // Keep every permitted care step and any required completion review visible.
 $otherStages = array_intersect($stageChoices, ['cancelled', 'no_show']);
 $directStages = array_diff($stageChoices, $otherStages);
@@ -314,8 +309,10 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
         </div>
     </section>
 <?php endif ?>
+<?php $showAmounts = $canViewFinance && ($billingLabel || $settlementLabel || ($checkout['has_records'] ?? !empty($moneySummary))); ?>
+<?php if ($clinicalLabel || $showAmounts || $quote || $hasMixedInvoiceableCurrencies): ?>
 <section class="record-panel">
-<?php if ($canViewFinance): ?>
+<?php if ($showAmounts): ?>
 <?php
 $displayVisitMoney = static function (string $key) use ($moneySummary): string {
     if (isset($moneySummary[$key . '_display']) && is_string($moneySummary[$key . '_display']) && $moneySummary[$key . '_display'] !== '') {
@@ -347,11 +344,27 @@ if ($displayVisitMoney('credit_applied_in') !== '—') {
     $visitSettlement['credit_applied_in'] = 'Finance.creditAppliedHere';
 }
 ?>
-<h2><?= esc(lang('UI.appointmentFinancialTrace')) ?></h2><div class="record-checks"><?php foreach([['UI.checkoutClinicalReview',$clinicalPresentation['label'],$checkoutClinicalState==='needs_review'],['UI.checkoutBillingReview',$billingPresentation['label'],in_array($checkoutBillingState,['ready_to_invoice','needs_review'],true)],['UI.checkoutPaymentReview',$settlementPresentation['label'],in_array($checkoutSettlementState,['balance_due','needs_review'],true)]] as [$label,$value,$attention]): ?><div class="<?= $attention?'needs-attention':'' ?>"><span><?= esc(lang($label)) ?></span><strong><?= esc($value) ?></strong></div><?php endforeach; ?></div><dl class="record-money-summary"><?php foreach(['captured_charges'=>'UI.moneyTrailCapturedWork','charged'=>'UI.moneyTrailCharged',...$visitSettlement,'balance_due'=>'UI.moneyTrailBalanceDue'] as $key=>$label): ?><div><dt><?= esc(lang($label)) ?></dt><dd><bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi></dd></div><?php endforeach; ?></dl>
+<h2><?= esc(lang('UI.appointmentFinancialTrace')) ?></h2>
+<div class="record-checks">
+    <?php foreach ([
+        ['UI.checkoutClinicalReview',$clinicalLabel,$checkoutClinicalState==='needs_review'],
+        ['UI.checkoutBillingReview',$billingLabel,in_array($checkoutBillingState,['ready_to_invoice','needs_review','captured'],true)],
+        ['UI.checkoutPaymentReview',$settlementLabel,in_array($checkoutSettlementState,['balance_due','needs_review'],true)],
+    ] as [$label,$value,$attention]): if (!$value) continue; ?>
+        <div class="<?= $attention?'needs-attention':'' ?>"><span><?= esc(lang($label)) ?></span><strong><?= esc(lang($value)) ?></strong></div>
+    <?php endforeach ?>
+</div>
+<dl class="record-money-summary">
+    <?php foreach (['captured_charges'=>'UI.moneyTrailCapturedWork','charged'=>'UI.moneyTrailCharged',...$visitSettlement,'balance_due'=>'UI.moneyTrailBalanceDue'] as $key=>$label): ?>
+        <div><dt><?= esc(lang($label)) ?></dt><dd><bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi></dd></div>
+    <?php endforeach ?>
+</dl>
 <?php if (!empty($moneySummary['currency_mismatch'])): ?><p class="booking-warning"><?= esc(lang('Finance.providerCurrencyWarning')) ?></p><?php endif; ?>
-<?php else: ?>
+<?php elseif ($clinicalLabel): ?>
 <h2><?= esc(lang('UI.checkoutClinicalReview')) ?></h2>
-<p><?= esc($clinicalPresentation['label']) ?></p>
+<p><?= esc(lang($clinicalLabel)) ?></p>
+<?php elseif ($quote): ?>
+<h2><?= esc(lang('UI.checkoutBillingReady')) ?></h2>
 <?php endif; ?>
 <div class="care-actions">
 <?php if($v4Can('finance','create')&&$invoiceableChargeLineIds&&$quote): ?><a class="button primary" href="<?= esc(base_url('finance/create?'.http_build_query(['patient_id'=>(int)$appointment['patient_id'],'transaction_type'=>'invoice','clinical_charge_line_ids'=>$invoiceableChargeLineIds,'return_to'=>$returnToContext])),'attr') ?>"><?= esc(lang('UI.appointmentCreateInvoiceFromWork')) ?> <?= esc($invoiceableChargeTotal) ?></a><?php endif; ?>
@@ -367,6 +380,7 @@ if ($displayVisitMoney('credit_applied_in') !== '—') {
 <?php endif ?>
 </div>
 <?php if($canViewFinance && $hasMixedInvoiceableCurrencies): ?><p class="booking-warning"><?= esc(lang('UI.checkoutIssueMixedCurrencies')) ?></p><?php endif; ?></section>
+<?php endif ?>
 </div></div>
 <?php if (!empty($appointment['created_at'])): ?>
     <small><?= esc(lang('Inventory.created')) ?> · <bdi><?= esc(formatDateTime($appointment['created_at'])) ?></bdi></small>

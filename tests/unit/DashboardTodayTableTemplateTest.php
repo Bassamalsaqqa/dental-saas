@@ -19,7 +19,7 @@ use DOMXPath;
  * - Arrival form for scheduled/confirmed
  * - Start visit form for arrived
  * - Start visit form for ready ('بدء الزيارة / Start visit')
- * - In-chair actions: direct clinical encounter link + Ready for reception form ('جاهز للاستقبال / Ready for reception')
+ * - In-chair actions: direct clinical encounter link + Finish care form ('إنهاء الزيارة عند الطبيب / Finish care')
  * - Direct clinical encounter action variations (single, multiple, none)
  * - View action for terminal stages and non-permitted roles
  * - No nested buttons inside anchors
@@ -59,7 +59,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
                 $this->assertSame(100, substr_count($html, 'data-visit-id="'));
                 $this->assertStringContainsString('data-can-edit="' . (int) $edit . '"', $html);
                 $this->assertSame($edit, str_contains($html, 'data-appointment-transition'));
-                $this->assertStringContainsString('<!-- unique labels 13, reads 13 -->', $html);
+                $this->assertStringContainsString('<!-- unique labels 12, reads 12 -->', $html);
             }
         }
     }
@@ -189,7 +189,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $this->assertSame('Start visit - Ready Patient', $button->item(0)->getAttribute('aria-label'));
     }
 
-    public function testInChairRendersEncounterLinkAndReadyForReceptionForm(): void
+    public function testInChairRendersEncounterLinkAndFinishCareForm(): void
     {
         [$html, $dom, $xpath] = $this->renderDashboardView('all_stages', true, 'en');
 
@@ -204,18 +204,19 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $this->assertStringContainsString('return_to=dashboard', $encounterLink->item(0)->getAttribute('href'));
         $this->assertSame('Open examination - InChair Patient', $encounterLink->item(0)->getAttribute('aria-label'));
 
-        // Transition form for checkout (Ready for reception)
+        // Transition form for checkout (Finish care)
         $form = $xpath->query('.//*[contains(@class,"visit-action")]//form[@data-appointment-transition]', $row105->item(0));
-        $this->assertSame(1, $form->length, 'In-chair row must render Ready for reception transition form.');
+        $this->assertSame(1, $form->length, 'In-chair row must render Finish care transition form.');
         $statusInput = $xpath->query('.//input[@name="status"]', $form->item(0));
         $this->assertSame('checkout', $statusInput->item(0)->getAttribute('value'));
+        $this->assertSame('1', $xpath->evaluate('string(.//input[@name="finish_if_clear"]/@value)', $form->item(0)));
         $expectedInput = $xpath->query('.//input[@name="expected_status"]', $form->item(0));
         $this->assertSame('in_chair', $expectedInput->item(0)->getAttribute('value'));
 
         $btn = $xpath->query('.//button[@type="submit"]', $form->item(0));
         $this->assertSame(1, $btn->length);
-        $this->assertSame('Ready for reception', trim($btn->item(0)->textContent));
-        $this->assertSame('Ready for reception - InChair Patient', $btn->item(0)->getAttribute('aria-label'));
+        $this->assertSame('Finish care', trim($btn->item(0)->textContent));
+        $this->assertSame('Finish care - InChair Patient', $btn->item(0)->getAttribute('aria-label'));
     }
 
     public function testEncounterMultipleRoutesToPatientWorkspace(): void
@@ -317,10 +318,10 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $row105 = $xpath->query('//*[@data-visit-id="105"]');
         $this->assertSame(1, $row105->length);
 
-        // Must see stage control: Ready for reception
+        // Must see stage control: Finish care
         $transitionBtn = $xpath->query('.//*[contains(@class,"visit-action")]//form[@data-appointment-transition]//button[@type="submit"]', $row105->item(0));
         $this->assertSame(1, $transitionBtn->length, 'User with appointments.edit must see stage control.');
-        $this->assertSame('Ready for reception', trim($transitionBtn->item(0)->textContent));
+        $this->assertSame('Finish care', trim($transitionBtn->item(0)->textContent));
 
         // Must see detail link: View
         $viewLink = $xpath->query('.//*[contains(@class,"visit-action")]//a', $row105->item(0));
@@ -350,9 +351,8 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $configEl = $xpath->query('//div[@id="today-transitions-config"]');
         $this->assertSame(1, $configEl->length, '#today-transitions-config element must exist.');
         $this->assertTrue($configEl->item(0)->hasAttribute('data-action-arrival'));
-        $this->assertTrue($configEl->item(0)->hasAttribute('data-action-ready'));
         $this->assertTrue($configEl->item(0)->hasAttribute('data-action-start-visit'));
-        $this->assertTrue($configEl->item(0)->hasAttribute('data-action-ready-for-reception'));
+        $this->assertTrue($configEl->item(0)->hasAttribute('data-finish-care'));
         $this->assertTrue($configEl->item(0)->hasAttribute('data-action-view'));
         $this->assertSame('1', $configEl->item(0)->getAttribute('data-can-edit'));
 
@@ -433,7 +433,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
 
         $btn105 = $xpath->query('.//button[@type="submit"]', $row105->item(0));
         $this->assertSame(1, $btn105->length);
-        $this->assertSame('جاهز للاستقبال', trim($btn105->item(0)->textContent));
+        $this->assertSame('إنهاء الزيارة عند الطبيب', trim($btn105->item(0)->textContent));
 
         // Check checkout row in Arabic (view action)
         $link106 = $xpath->query('//*[@data-visit-id="106"]//*[contains(@class,"visit-action")]//a');

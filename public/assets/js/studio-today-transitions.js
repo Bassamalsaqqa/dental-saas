@@ -184,9 +184,8 @@
 
     const config = {
       actionArrival: configEl.dataset.actionArrival || 'Arrival',
-      actionReady: configEl.dataset.actionReady || 'Ready',
       actionStartVisit: configEl.dataset.actionStartVisit || 'Start visit',
-      actionReadyForReception: configEl.dataset.actionReadyForReception || 'Ready for reception',
+      finishCare: configEl.dataset.finishCare || configEl.dataset.actionReadyForReception || 'Finish care',
       actionView: configEl.dataset.actionView || 'View',
       statusUpdating: configEl.dataset.statusUpdating || 'Updating...',
       reviewChanged: configEl.dataset.reviewChanged || 'The appointment has changed. Open the visit to review it.',
@@ -251,6 +250,7 @@
         { name: 'return_to', value: 'dashboard' }
       ];
 
+      if (targetStatus === 'checkout') fields.push({ name: 'finish_if_clear', value: '1' });
       fields.forEach(function (field) {
         const input = document.createElement('input');
         input.type = 'hidden';
@@ -303,7 +303,7 @@
         }
 
         if (config.canEdit) {
-          group.appendChild(buildTransitionForm(visitId, 'checkout', 'in_chair', 'button primary transition-btn', config.actionReadyForReception, patientName, row.dataset.recordRevision));
+          group.appendChild(buildTransitionForm(visitId, 'checkout', 'in_chair', 'button primary transition-btn', config.finishCare, patientName, row.dataset.recordRevision));
         }
 
         if (!hasEncounter) {
@@ -680,6 +680,10 @@
             const confirmedStatus = data.status;
             const actionCell = reconcile(row, confirmedStatus, data);
 
+            if (handoff && version === handoffVersion && startingStage === 'in_chair' && ['checkout', 'completed'].includes(confirmedStatus)) {
+              handoff.textContent = getScopedAriaLabel(config.labels[confirmedStatus], getRowIdentity(row));
+              handoff.hidden = false;
+            }
             if (!follow) return;
             if (['arrived', 'ready'].includes(startingStage) && confirmedStatus === 'in_chair' && row.dataset.recordRevision
                 && typeof data.encounter_url === 'string' && data.encounter_url.startsWith(window.location.origin + '/')) {

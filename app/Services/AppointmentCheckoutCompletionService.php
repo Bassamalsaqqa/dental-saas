@@ -11,6 +11,17 @@ final class AppointmentCheckoutCompletionService
         $this->checkout ??= new AppointmentCheckoutService();
     }
 
+    /** An appointment lock alone cannot stop a concurrent exam, treatment or charge change.
+     * InnoDB holds shared locks on the rows and ranges used in the review until the visit write commits.
+     * SET TRANSACTION applies only to the immediately following transaction.
+     */
+    public static function beginReview(\CodeIgniter\Database\BaseConnection $db): void
+    {
+        if ($db->transDepth !== 0 || !$db->query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE') || !$db->transBegin()) {
+            throw new \RuntimeException('Cannot protect checkout review.');
+        }
+    }
+
     public function assess(int $clinicId, int $appointmentId): array
     {
         return $this->assessReview($this->checkout->review($clinicId, $appointmentId));
@@ -53,6 +64,12 @@ final class AppointmentCheckoutCompletionService
             'requires_examination' => $needsExam,
             'requires_override' => !$needsExam && $issues !== [],
             'can_complete_without_override' => !$needsExam && $issues === [],
+            // Preserve manual review policy. Only an unambiguous handoff may be skipped.
+            'can_skip_reception' => !$needsExam && !$issues
+                && empty($review['summary']['invoice_currency_mismatch'])
+                && empty($review['summary']['currency_mismatch'])
+                && in_array($review['billing_state'] ?? '', ['not_captured','invoiced'], true)
+                && in_array($review['settlement_state'] ?? '', ['no_invoice','settled'], true),
         ];
     }
 

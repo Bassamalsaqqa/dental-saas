@@ -389,6 +389,7 @@ return [
     'askToReconcile' => 'Save unconfirmed. Ask a colleague with access to check the record before trying again.',
     'backToToday' => 'Back to Today',
     'confirmVisit' => 'Confirm appointment',
+    'finishCare' => 'Finish care',
     'completeVisit' => 'Complete visit',
     'cancelVisit' => 'Cancel appointment',
     'visitNoShow' => 'Mark as missed',
