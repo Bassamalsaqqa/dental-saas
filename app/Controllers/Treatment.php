@@ -641,7 +641,9 @@ class Treatment extends BaseController
             }
         }
         $careMode = $this->careMode($treatment, $procedure);
+        $canRecordMaterials = TreatmentStock::canRecord($this->db);
         $data = [
+            'canRecordMaterials' => $canRecordMaterials,
             'versions' => (new \App\Services\ClinicalVersions($this->db))->page('treatment', $treatment, $this->request->getGet('versions')),
             'title' => lang('Treatment.treatment_details'),
             'conflictDraft' => $comparison['comparison'] ?? [],
@@ -655,7 +657,7 @@ class Treatment extends BaseController
             'appointment_target' => $appointmentTarget,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
-            'completionStock' => TreatmentStock::canRecord($this->db) && $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
+            'completionStock' => $canRecordMaterials && $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
                 ? \App\Services\TreatmentStock::completion((int)$clinicId, (int)session('user_id'), $treatment, !empty($usageRecords)) : null,
             'enteredInError' => \App\Services\ExaminationError::blocked($this->db, (int)$clinicId, $examId, false),
             'ownPrice' => (new \App\Services\TreatingDoctorPrice($this->db))
@@ -1151,6 +1153,7 @@ class Treatment extends BaseController
                 $locked = $this->lockTreatment($clinicId, $id, $treatment, $treatment['patient_id']);
                 $procedure = $this->treatmentProcedureService->lockedForTreatment($clinicId, $id);
                 $usage = $this->verifyTreatmentReview($revision, $locked, $procedure);
+                if ($usage === null) return null;
                 if (!$this->removable($locked, $procedure, $usage, true)) return false;
 
                 $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
@@ -1171,7 +1174,7 @@ class Treatment extends BaseController
             return $this->clinicalCommandFailure('treatment/'.$id, 422, 'deleteFailed');
         }
         if (!$deleted) {
-            return $this->clinicalCommandFailure('treatment/'.$id, 422, 'recordNeedsReview');
+            return $this->clinicalCommandFailure('treatment/'.$id, 422, $deleted === null ? 'treatmentUsageUnknown' : 'recordNeedsReview');
         }
 
         $message = lang('Treatment.deleted');

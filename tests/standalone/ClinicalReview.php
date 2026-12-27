@@ -108,6 +108,27 @@ clinicalHtml($completed->edit(301), [
     'not(//*[@name="description" or @name="treatment_type" or @name="tooth_number" or @name="treating_user_id"])',
     '//input[@data-charge-toggle]', '//input[@name="usage_enabled"]',
 ]);
+$untracked = new class([], true) extends ReviewTreatment {
+    public function reviewedUsage($clinic, $id, $lock) {
+        return in_array('inventory_usage', $this->missing, true) ? null : parent::reviewedUsage($clinic, $id, $lock);
+    }
+    protected function clinicalCommandFailure($path, $status = 409, $key = 'recordNeedsReview') {
+        return [$status, $key];
+    }
+};
+$untracked->missing = ['inventory_usage'];
+$untracked->ajax = true;
+$untracked->post['record_revision'] = App\Services\ClinicalActionRevision::forRecord('treatment', $untracked->find(301), null, null);
+clinicalCheck($untracked->delete(301) === [422, 'treatmentUsageUnknown'], 'Cannot delete without usage evidence');
+$untracked->missing = [];
+clinicalCheck($untracked->delete(301) === [409, 'recordNeedsReview'], 'Restored tracking invalidates stale review');
+$untracked->missing = ['inventory_usage'];
+$untracked->status = 'completed';
+clinicalHtml($untracked->edit(301), [
+    '//h1[.="'.lang('ClinicalReview.reviewCharge').'"]',
+    '//button[@type="submit" and .="'.lang('ClinicalReview.saveCharge').'"]',
+    'not(//input[@name="usage_enabled"])',
+]);
 $completed->ajax = true;
 $corrections = 0;
 foreach (['0','1'] as $supplement) {
@@ -161,7 +182,10 @@ foreach (['proposed','accepted','in_progress','completed','referred','rejected',
 $data = ['treatment'=>$completed->find(301) + ['patient_number'=>'P-101', 'first_name'=>'Pat'],
     'careMode'=>'supplement', 'charge_line'=>['id'=>2, 'status'=>'planned', 'currency'=>'ILS',
         'net_production_amount'=>'35.10', 'finance_id'=>null, 'provider_name_snapshot'=>'Charge provider']];
-clinicalHtml(view('treatment/show', $data), ['not(//a[contains(@href,"finance/create")])']);
+clinicalHtml(view('treatment/show', $data), ['not(//a[contains(@href,"finance/create")])',
+    '//a[normalize-space(.)="'.lang('ClinicalReview.reviewCharge').'"]']);
+clinicalHtml(view('treatment/show', ['canRecordMaterials'=>true] + $data),
+    ['//a[normalize-space(.)="'.lang('ClinicalReview.supplement').'"]']);
 $data['charge_line']['status'] = 'completed';
 clinicalHtml(view('treatment/show', $data), [
     '//a[contains(@href,"patient_id=101") and contains(@href,"appointment_type=follow_up")]',

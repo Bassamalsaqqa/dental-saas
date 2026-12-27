@@ -30,6 +30,8 @@ return [
     'original' => 'Signed original',
     'linked' => 'This record has linked history. Keep it with the original patient and ask the responsible clinician to review it.',
     'locked' => 'The clinical details are locked. Ask the responsible clinician to review any correction with the original record.',
+    'reviewCharge' => 'Review charge',
+    'saveCharge' => 'Save charge',
     'supplement' => 'Review materials and charge',
     'saveSupplement' => 'Save materials and charge',
     'review' => 'Review cancellation or reopening',

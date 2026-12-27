@@ -10,6 +10,7 @@ return [
     'commandAccountDisabled' => 'This account is disabled. Contact your administrator.',
     'recordUnavailable' => 'This record is no longer available. Return to your list to check its status.',
     'commandSession' => 'Sign in again, then review the record before continuing.',
+    'treatmentUsageUnknown' => 'We could not verify stock usage for this treatment. It cannot be deleted.',
     'recordNeedsReview' => 'This record has changed. Review the latest version before continuing.',
     'recordReviewNow' => 'Review current record',
     'commandForbidden' => 'You no longer have permission to do this. Reload to check your access.',

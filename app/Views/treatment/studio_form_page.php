@@ -21,7 +21,7 @@ if ($reselectPatient) {
     $errors['treatment-patient'] = $tr('reselect_patient');
 }
 ?>
-<div class="clinical-form-workspace"><header class="record-heading"><h1><?= esc(!empty($amending) ? lang('ClinicalReview.amendText') : ($supplementOnly ? lang('ClinicalReview.supplement') : $tr($editing?'edit_treatment':'create_new_treatment'))) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
+<div class="clinical-form-workspace"><header class="record-heading"><h1><?= esc(!empty($amending) ? lang('ClinicalReview.amendText') : ($supplementOnly ? lang(isset($inventory_items) ? 'ClinicalReview.supplement' : 'ClinicalReview.reviewCharge') : $tr($editing?'edit_treatment':'create_new_treatment'))) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
 <?php if ($editing && (!empty($reviewRequired) || session('error') === lang('Studio.recordNeedsReview'))): ?>
 <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.recordNeedsReview')) ?></section>
 <?php elseif($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $name=>$message): ?><li><a href="#<?= esc($name,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
@@ -82,7 +82,7 @@ if ($reselectPatient) {
 <?php endif ?>
 <?php if ($canSubmit): ?>
 <footer class="form-actions task-actions">
-<button type="submit" class="button primary"><?= esc(!empty($amending) ? lang('ClinicalReview.amendText') : ($supplementOnly ? lang('ClinicalReview.saveSupplement') : $tr($editing?'update_treatment':'create_treatment'))) ?></button>
+<button type="submit" class="button primary"><?= esc(!empty($amending) ? lang('ClinicalReview.amendText') : ($supplementOnly ? lang(isset($inventory_items) ? 'ClinicalReview.saveSupplement' : 'ClinicalReview.saveCharge') : $tr($editing?'update_treatment':'create_treatment'))) ?></button>
 <a class="button secondary" data-form-cancel href="<?= esc($back,'attr') ?>"><?= esc($tr('cancel')) ?></a>
 </footer></form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>

@@ -50,7 +50,7 @@ $careMode = empty($enteredInError) ? ($careMode ?? 'review') : 'review';
 $canEdit = $v4Can('treatments', 'edit') && $careMode !== 'review';
 $canDelete = empty($enteredInError) && !empty($removable) && $v4Can('treatments', 'delete');
 $canComplete = $statusRaw === 'active' && $canEdit && $careMode === 'edit';
-$editLabel = $careMode === 'supplement' ? lang('ClinicalReview.supplement') : $tr('edit_treatment');
+$editLabel = $careMode === 'supplement' ? lang(!empty($canRecordMaterials) ? 'ClinicalReview.supplement' : 'ClinicalReview.reviewCharge') : $tr('edit_treatment');
 $tooth = trim((string) ($treatment['tooth_number'] ?? ''));
 $recordName = \App\Libraries\TreatmentCatalog::recordName($treatment) ?: $tr('treatment_details');
 $careIdentity = [
