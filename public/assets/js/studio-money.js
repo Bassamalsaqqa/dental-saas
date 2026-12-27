@@ -201,6 +201,7 @@ function hideRetry(button,destination){
 }
 function cancelList(){
     clearTimeout(timer);
+    timer=undefined;
     version++;
     readAbort?.abort();
     readAbort=null;
@@ -304,16 +305,43 @@ async function load(target=requested){
             table.removeAttribute('aria-busy');
             readAbort=null;
             navigation();
+            maybeLoadOverview();
         }
     }
 }
-async function stats(){
+let overviewObserver,overviewVisible=false,overviewFocusRequested=false,statsRequest;
+const overview=c.mode==='ledger' && c.statsUrl ? document.querySelector('.money-summary-panel') : null;
+function maybeLoadOverview(){
+    if(overviewObserver && (overviewVisible || overviewFocusRequested) && timer===undefined && !readAbort)refreshStats();
+}
+function stats(){
+    if(!overview)return fetchStats();
+    preparePrint=()=>overviewObserver ? refreshStats() : statsRequest;
+    if(!window.IntersectionObserver)return refreshStats();
+    // Search focus can bring the overview into view while a filter is still debouncing.
+    overviewObserver=new window.IntersectionObserver(entries=>{
+        overviewVisible=entries[entries.length-1].isIntersecting;
+        maybeLoadOverview();
+    });
+    overviewObserver.observe(overview);
+    overview.addEventListener('focusin',()=>{
+        overviewFocusRequested=true;
+        maybeLoadOverview();
+    },{once:true});
+}
+function refreshStats(){
+    overviewObserver?.disconnect();
+    overviewObserver=null;
+    return statsRequest=fetchStats();
+}
+async function fetchStats(){
     if(!c.statsUrl||retired)return;
+    overview?.removeAttribute('data-stats-ready');
     statsAbort?.abort();
     const controller=statsAbort=new AbortController();
     const error=document.querySelector('.money-stats-feedback'),button=document.querySelector('.money-stats-retry');
     const nodes=document.querySelectorAll('[data-money-stat]');
-    hideRetry(button,document.querySelector('.money-partner-summary dl')||search);
+    hideRetry(button,document.querySelector('.money-partner-summary dl')||overview?.querySelector('input')||search);
     error.textContent=L.loading;
     nodes.forEach(node=>node.textContent='—');
     try{
@@ -322,6 +350,7 @@ async function stats(){
         if(c.mode==='partners'&&Array.from(nodes).some(node=>data[node.dataset.moneyStat]==null))throw Error();
         nodes.forEach(node=>node.textContent=data[node.dataset.moneyStat]??'—');
         error.textContent='';
+        overview?.setAttribute('data-stats-ready','true');
     }catch(reason){
         if(controller!==statsAbort)return;
         if(reason.denied)return retire(true,reason.message);
@@ -374,7 +403,7 @@ async function ask(button,message,fn,valid=()=>!retired){if(drawer.matches('[dat
     drawer.close();
     if(['payouts','payables'].includes(c.mode)){location.reload();return;}
     await load();
-    await stats();
+    await refreshStats();
 });
 function printInvoice(id){
     const form=document.getElementById('money-invoice-print').content.firstElementChild.cloneNode(true);
@@ -416,6 +445,9 @@ function retire(denied, reason) {
     scopeVersion++;
     payoutGeneration++;
     cancelList();
+    overviewObserver?.disconnect();
+    overviewObserver=null;
+    overview?.removeAttribute('data-stats-ready');
     statsAbort?.abort();
     statsAbort = null;
     // The provider presentation script runs after this file and needs an intact table.
@@ -786,7 +818,7 @@ filters.forEach(button=>button.addEventListener('click',()=>{
 prev.addEventListener('click',()=>{if(prev.getAttribute('aria-disabled')==='false')load(page-1);});
 next.addEventListener('click',()=>{if(next.getAttribute('aria-disabled')==='false')load(page+1);});
 retry.addEventListener('click',()=>load());
-document.querySelector('.money-stats-retry')?.addEventListener('click',stats);
+document.querySelector('.money-stats-retry')?.addEventListener('click',refreshStats);
 const supplier=document.getElementById('money-supplier-form');
 supplier?.addEventListener('submit',async event=>{
     event.preventDefault();
@@ -803,7 +835,7 @@ supplier?.addEventListener('submit',async event=>{
         document.getElementById('money-supplier-dialog').close();
         supplier.reset();
         button.disabled=false;
-        await Promise.all([stats(),load()]);
+        await Promise.all([refreshStats(),load()]);
     }catch(e){
         if(retired)return;
         if(e.denied)return retire(true,e.message);
@@ -813,8 +845,10 @@ supplier?.addEventListener('submit',async event=>{
     }
 });
 if (!window.StudioHeaders?.['X-Studio-Context']) return retire(true);
-document.querySelector('[data-money-print]')?.addEventListener('click',()=>{
-    if(rows && c.permissions?.export === true) print();
+document.querySelector('[data-money-print]')?.addEventListener('click',async ()=>{
+    if(!rows || c.permissions?.export !== true)return;
+    if(preparePrint)await preparePrint();
+    if(rows && c.permissions?.export === true)print();
 });
 document.querySelector('[data-money-export]')?.addEventListener('click',()=>{
     if(!rows || c.permissions?.export !== true)return;
@@ -831,4 +865,5 @@ document.querySelector('[data-money-export]')?.addEventListener('click',()=>{
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
+let preparePrint;
 load();stats();})();

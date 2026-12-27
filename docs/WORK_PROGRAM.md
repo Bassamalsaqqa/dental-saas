@@ -4,6 +4,8 @@
 
 ## Everyday clinic work · December 26 · [draft PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) · issue 36
 
+**December 27 · [Finance overview loading and print](ui-evidence/everyday/review-38/README.md#finance-overview-loading-and-print).** Transactions defers offscreen overview reads where supported. Keyboard focus requests survive a pending search and app Print waits for the overview. Offline status, export and provider recovery passed together. Next, verify native print media and pagination in EN and AR, then measure routed search separately. No new timing claim.
+
 **December 27 · [Receivables and provider recovery](ui-evidence/everyday/review-38/README.md#receivables-and-provider-recovery).** Reports now checks booked currency for positive balances and invoices in the billing period. Saved comparisons at `9f1fe6f4` matched 32 cases and 128 HTTP responses. Median Reports latency changed by +0.5% small and −11.9% large under elevated host I/O. Offline EN/AR provider recovery passed with the corrected permission fixture. Next, check the integrated Reports and provider workflows with restricted roles on an isolated fixture.
 
 **December 27 · [Appointment board and Hours](ui-evidence/everyday/review-38/README.md#appointment-board-and-hours).** Populated stages share spare desktop space from 1351 px. Paired EN/AR renders and routed acceptance on `004a2bb0` plus the CSS passed. The stricter Hours probe passed 25 valid and 18 negative offline cases. Next, exercise restricted roles and rooms-only return with that probe on an isolated routed fixture.

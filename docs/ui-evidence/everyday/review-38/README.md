@@ -2,6 +2,16 @@
 
 These checks used synthetic records at the revisions shown.
 
+### Finance overview loading and print
+
+The revised patch matches the four files tested against `004a2bb0`. With IntersectionObserver, an offscreen overview waits until visible or focused and lets the pending search and ledger read finish first. Focus still requests the figures if the panel moves offscreen. Without observer support it loads immediately. The print stylesheet hides the panel until a successful response and during refresh or loss of access.
+
+The prior candidate failed the pending focus test. On the combined checkout, PHP and JavaScript syntax checks, StudioMoneyStatusTest, StudioMoneyExportStandalone and EN/AR provider recovery passed offline. These checks exercised mocked responses. No SQL, browser or performance runs were repeated during integration.
+
+Saved Chromium 159 checks at 1280 × 800 used the real presenter, a mocked ledger and synthetic dates in English and Arabic RTL. Enter on Retry returned focus to the date field. App Print waited for the held response. The request kept December 1–25 despite an unsubmitted December 23 start. Five figures appeared after success with print rules temporarily applied to all media.
+
+The fixture called window.print(), but the browser reported no active print media during either print event. Native print rendering, keyboard print shortcuts, the printer dialog, PDF pagination, touch and smaller viewports remain unverified for this change.
+
 ### Receivables and provider recovery
 
 On December 27, the saved experiment paired `9f1fe6f4` with the same source plus the receivables guard. The integrated service matches the candidate byte for byte. Positive balances still require currency evidence even on cancelled invoices. Period billing also checks settled invoices. Payables are unchanged.
