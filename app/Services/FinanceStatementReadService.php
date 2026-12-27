@@ -317,8 +317,10 @@ final class FinanceStatementReadService
                 $statement = ['open_invoices' => $open, 'rows_count' => $open['count'], 'rows_page' => $open['page']];
                 return compact('account', 'scope', 'base', 'statement');
             }
-            $base = ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
             $currentPatient = $kind === 'patient' && !$explicitEnd && $end === '9999-12-31';
+            $base = $currentPatient
+                ? ((new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN')
+                : ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
             $statement = $this->readStatement($clinic, $kind, $scope, $start, $end, $base,
                 $withSettlements, $page, $eventPage, $currency, $emit, $currentPatient);
             if ($kind === 'patient') {

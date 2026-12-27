@@ -1844,6 +1844,36 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         fwrite(STDERR, "\n[EXPLAIN latestClassificationId] " . json_encode($plan) . "\n");
     }
 
+    public function testEmptyPatientStatementRequiresOneSupportedClinicCurrency(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\FinanceStatementReadService($this->db);
+        $balance = fn() => $service->selectedStatement($this->clinic, 'patient', $this->patient, null,
+            '', '9999-12-31', true, 1, 1, '', null)['statement']['patient_balance'];
+        // Model legacy duplicates without changing the fixture's unique index or other connections.
+        $this->db->query('CREATE TEMPORARY TABLE settings AS SELECT clinic_id, setting_key, setting_value, setting_type, created_at, updated_at FROM settings WHERE 1=0');
+        try {
+            $setting = ['setting_key'=>'currency', 'setting_type'=>'string', 'setting_value'=>'ILS'];
+            $this->db->table('settings')->insert(['clinic_id'=>$this->clinic + 1] + $setting);
+            foreach ([[], ['ZZZ'], ['ILS','ILS'], ['ILS']] as $values) {
+                $this->db->table('settings')->where('clinic_id', $this->clinic)->delete();
+                foreach ($values as $value) {
+                    $this->db->table('settings')->insert(['clinic_id'=>$this->clinic, 'setting_value'=>$value] + $setting);
+                }
+                $result = $balance();
+                if ($values === ['ILS']) {
+                    self::assertSame(['ILS','0.00','0.00','0.00'],
+                        [$result['unit'], $result['net'], $result['gross'], $result['credit']]);
+                } else {
+                    self::assertArrayHasKey('notice', $result);
+                    self::assertArrayNotHasKey('net', $result);
+                }
+            }
+        } finally {
+            $this->db->query('DROP TEMPORARY TABLE settings');
+        }
+    }
+
     public function testNullableLegacyRefundRestrictsAccountAndStatementUnlessCancelled(): void
     {
         $this->ensureLinkSchema();
