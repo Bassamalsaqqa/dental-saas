@@ -396,6 +396,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('(:num)/receipt-link', 'Finance::receiptLink/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments', 'Finance::addInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/refund', 'Finance::refundInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('(:num)/payments/(:num)/correct', 'Finance::correctInvoicePayment/$1/$2', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/(:num)/void', 'Finance::voidInvoicePayment/$1/$2', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/close-balance', 'Finance::closeInvoiceBalance/$1', ['filter' => 'permission:finance,edit']);
     $routes->get('stats', 'Finance::getFinanceStats', ['filter' => 'permission:finance,view']);

@@ -348,10 +348,19 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <?php
     };
     $voidable ??= [];
+    $correctable = $showFinanceForms && !empty($can_reverse) ? ($correctable ?? []) : [];
     $return_to ??= '';
-    $paymentActions = static function (int $id) use ($voidable, $refundAvailable, $priorRefund, $isInvoice, $selectedReceiptId, $finance, $return_to): void {
+    $paymentActions = static function (int $id) use ($voidable, $correctable, $refundAvailable, $priorRefund, $isInvoice, $selectedReceiptId, $finance, $return_to): void {
         ?>
         <div class="rl-actions">
+            <?php if ($row = $correctable[$id] ?? null): ?>
+                <?php foreach (['replace','transfer'] as $action): ?>
+                    <button type="button" class="button <?= $action === 'replace' ? 'primary' : 'secondary' ?>"
+                        data-correct-payment="<?= $id ?>" data-kind="<?= $action ?>" aria-controls="invoice-correction"
+                        data-amount="<?= esc($row['amount'], 'attr') ?>" data-date="<?= esc($row['payment_date'], 'attr') ?>"
+                        data-method="<?= esc($row['payment_method'], 'attr') ?>"><?= esc(lang('ReceiptLink.'.$action)) ?></button>
+                <?php endforeach ?>
+            <?php endif ?>
             <?php if ($isInvoice && $refundAvailable): ?>
                 <?php if ($selectedReceiptId && $selectedReceiptId !== $id): ?>
                     <?php $url = workflow_context_url('finance/'.(int)$finance['id'].'?receipt_action=refund&correct_receipt='.$id, $return_to); ?>
@@ -1060,6 +1069,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     </div>
                 </div>
             </div>
+            <?php if ($correctable) include APPPATH.'Views/finance/partials/invoice_correction.php'; ?>
             <?php if ($selectedReceiptId > 0): ?>
                 <div class="receipt-links">
                     <section class="rl-notice <?= $canReverseSelected ? 'rl-notice--status' : 'rl-notice--restricted' ?>"
@@ -1090,7 +1100,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     <?= esc(lang('ReceiptLink.returnMoneyToPatientHelp')) ?>
                                 <?php endif ?>
                             </p>
-                            <?php if (isset($voidable[$selectedReceiptId])): ?><p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p><?php endif ?>
+                            <?php if (isset($voidable[$selectedReceiptId]) && !isset($correctable[$selectedReceiptId])): ?><p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p><?php endif ?>
+                        <?php elseif ($selectedVoid && !empty($corrected)): ?>
+                            <p><?= esc(lang('Finance.correct_paymentRecordedNotice')) ?></p>
+                            <?php if (isset($corrected['payment'])): ?>
+                                <a class="button secondary" href="#receipt-<?= (int)$corrected['payment'] ?>"><?= esc(lang('Finance.paymentRecordReference')) ?> #<?= (int)$corrected['payment'] ?></a>
+                            <?php elseif ($v4Can('patients', 'view')): ?>
+                                <a class="button secondary" href="<?= esc(workflow_context_url('finance/'.$corrected['advance'], $return_to), 'attr') ?>"><?= esc(lang('Finance.openReceipt')) ?></a>
+                            <?php endif ?>
                         <?php elseif ($selectedVoid): ?>
                             <p><strong><?= esc(lang('ReceiptLink.reasonPriorVoidEvent')) ?></strong> <?= esc(lang('ReceiptLink.voidDuplicate')) ?></p>
                             <p><?= esc(lang('ReceiptLink.voidDetails')) ?></p>
@@ -1246,7 +1263,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php if($showFinanceForms||$showProviderPayoutForms): ?><?= view('components/studio_finance_task_assets') ?><?php endif; ?>
 <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php include APPPATH.'Views/finance/partials/record_runtime.php'; ?>
-<?php if (!empty($receipt_panel['can_replace'])): ?>
+<?php if ($correctable): ?>
+<script src="<?= base_url('assets/js/studio-invoice-correction.js') ?>?v=<?= asset_version('assets/js/studio-invoice-correction.js') ?>" defer></script>
+<?php endif ?>
+<?php if ($correctable || !empty($receipt_panel['can_replace'])): ?>
 <script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= asset_version('assets/js/studio-patient-picker.js') ?>" defer></script>
 <?php endif ?>
 <script src="<?= base_url('assets/js/studio-finance-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-finance-controls.js')) ?>" defer></script>

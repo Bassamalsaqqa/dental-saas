@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'correct_paymentRecordedNotice' => 'Payment corrected. The original remains in history. No money changed hands.',
+    'reviewLinkedPayment' => 'Check the patient and both amounts. Saving replaces the original entry without collecting or returning money.',
+    'reviewLinkedTransfer' => 'The source invoice loses this payment. The other patient receives it as unapplied credit.',
     'paymentRecordReference' => 'Payment record reference',
     'difference_repayment' => 'Doctor repayment',
     'difference_cash' => 'Record cash the doctor returned to the drawer',

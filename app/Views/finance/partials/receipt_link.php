@@ -680,7 +680,7 @@ $jsConfig = [
             <h2 tabindex="-1" autofocus<?= $showChoices ? ' id="receipt-correction-heading"' : '' ?>>
                 <?= $t($tasks === ['refund'] ? 'returnMoneyToPatient' : 'correct') ?>
                 <?php if ($showChoices): ?>
-                    <bdi dir="ltr"><?= esc($record['transaction_id'] ?? lang('Finance.unknown')) ?></bdi>
+                    <bdi dir="ltr"><?= isset($record['transaction_id']) ? '#'.esc($record['transaction_id']) : esc(lang('Finance.unknown')) ?></bdi>
                     <?php if ($totalCents > 0): ?>
                         <span><?= $t('netBacked') ?> <bdi dir="ltr"><?= esc(Money::decimal($netBacked) . ' ' . $unit) ?></bdi></span>
                     <?php endif ?>
@@ -904,16 +904,7 @@ $jsConfig = [
 
                     <?php if ($op === 'replace'): ?>
                         <?php $values = ($isDraftOp ? $draft : []) + ['new_amount'=>$record['total_amount'], 'new_method'=>$record['payment_method'], 'new_date'=>$record['paid_date']]; ?>
-                        <label class="rl-field"><?= esc(lang('Finance.amount')) ?>
-                            <input required name="new_amount" inputmode="decimal" dir="ltr" value="<?= esc($values['new_amount'], 'attr') ?>"></label>
-                        <label class="rl-field"><?= esc(lang('Finance.paymentDate')) ?>
-                            <input required type="date" name="new_date" <?= empty($panel['manager']) ? 'readonly' : '' ?> max="<?= esc($panel['clinic_today'], 'attr') ?>" value="<?= esc($values['new_date'], 'attr') ?>"></label>
-                        <label class="rl-field"><?= esc(lang('Finance.paymentMethod')) ?>
-                            <select required name="new_method">
-                            <?php foreach (['cash','card','bank_transfer'] as $method): ?>
-                                <option value="<?= $method ?>" <?= $values['new_method'] === $method ? 'selected' : '' ?>><?= esc(lang('Finance.'.($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
-                            <?php endforeach ?>
-                            </select></label>
+                        <?= view('finance/partials/replacement_terms', ['values'=>$values, 'panel'=>$panel]) ?>
                     <?php elseif ($op === 'transfer'): ?>
                         <label for="replacementPatient"><?= $t('transfer') ?></label>
                         <?= view('finance/partials/destination_patient', ['isDraftOp'=>$isDraftOp, 'panel'=>$panel]) ?>

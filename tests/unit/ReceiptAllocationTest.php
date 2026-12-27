@@ -394,6 +394,95 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertTrue(\App\Services\ExaminationError::blocked($this->db,$this->clinic,$id,false));
     }
 
+    public function testLinkedCorrectionReviewsReplaysRollsBackAndTransfersOnlyTheSelectedPayment(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(500);
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $headers = ['X-Requested-With'=>'XMLHttpRequest','Accept'=>'application/json'];
+        $post = fn(string $path, array $fields) => json_decode(
+            $this->postFinance("finance/$invoice/payments".$path, $fields, $headers)->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        $pay = function (string $amount) use ($requests, $invoice, $post): int {
+            $context = $requests->issue($this->clinic, $this->actor, 'payment', [$invoice]);
+            $result = $post('', [
+                'amount'=>$amount, 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash',
+                'liquidity_account'=>'safe_cash', 'payment_date'=>$this->day(),
+                'request_key'=>$context['request_key'], 'settlement_revision'=>$context['settlement_revision'],
+            ]);
+            self::assertTrue($result['success'], json_encode($result));
+            return (int) $result['settlement_result']['receipts']['finance'][0]['id'];
+        };
+        $read = fn() => $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$invoice])
+            ->orderBy('id')->get()->getResultArray();
+        $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding'];
+        $id = $pay('200.00');
+        $path = "/$id/correct";
+        $terms = ['operation'=>'replace','new_date'=>$this->day(),'new_amount'=>'150.01','new_method'=>'card','notes'=>'Wrong amount'];
+        $review = fn() => $post($path, ['stage'=>'review'] + $terms);
+        $confirm = fn($wire) => ['stage'=>'confirm'] + $wire + $terms;
+        $initial = $review();
+        self::assertTrue($initial['success'], json_encode($initial));
+        self::assertSame('349.99', $initial['preview']['due_after']);
+        $pay('50.00');
+        self::assertSame('SETTLEMENT_STALE', $post($path, $confirm($initial['wire']))['error']);
+        $before = $read();
+        $reviewed = $review();
+        self::assertSame('250.00', $reviewed['preview']['due_before']);
+        self::assertSame('299.99', $reviewed['preview']['due_after']);
+        $save = $confirm($reviewed['wire']);
+        self::assertFalse($post($path, ['new_amount'=>'101.00'] + $save)['success']);
+        self::assertFalse($post($path, ['stage'=>'review','new_amount'=>'450.01'] + $terms)['success']);
+        self::assertFalse($post($path, ['stage'=>'review','new_amount'=>'150.010'] + $terms)['success']);
+        $this->setReceiptLinksEnabled(false);
+        self::assertFalse($post($path, $save)['success']);
+        $this->setReceiptLinksEnabled(true);
+        $this->withFailureTrigger('fail_linked_payment', 'finance_payments', "NEW.type='payment' AND NEW.finance_id=$invoice",
+            function () use ($post, $path, $save): void {
+                self::assertFalse($post($path, $save)['success']);
+                self::assertSame(0, $this->db->transDepth);
+                $this->db->resetTransStatus();
+            });
+        self::assertSame($before, $read());
+        self::assertSame('250.00', $due());
+        self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key',$save['request_key'])->countAllResults());
+        $result = $post($path, $save);
+        self::assertTrue($result['success'], json_encode($result));
+        self::assertSame('299.99', $due());
+        $replay = $post($path, $save);
+        self::assertTrue($replay['request_replayed']);
+        self::assertSame($result['settlement_result'], $replay['settlement_result']);
+        self::assertSame('SETTLEMENT_IDENTITY_CONFLICT', $post($path, ['notes'=>'different'] + $save)['error']);
+        $rows = $read();
+        self::assertSame($before, array_slice($rows,0,2));
+        self::assertSame(['payment','payment','void','payment'], array_column($rows,'type'));
+        self::assertSame($id, (int)$rows[2]['related_payment_id']);
+        self::assertSame('bank', $rows[3]['liquidity_account']);
+        self::assertCount(4, $requests->completedReceipts($this->clinic,$invoice,$rows));
+        $next = (int)$rows[3]['id'];
+        $move = "/$next/correct";
+        $target = $this->createPatient('destination');
+        $transfer = ['operation'=>'transfer','destination_patient'=>(string)$target,'notes'=>'Wrong patient'];
+        $preview = $post($move, ['stage'=>'review'] + $transfer);
+        self::assertSame('450.00', $preview['preview']['due_after']);
+        self::assertSame('150.01', $preview['preview']['new']['amount']);
+        $save = ['stage'=>'confirm'] + $transfer + $preview['wire'];
+        $this->db->table('patients')->where(['clinic_id'=>$this->clinic,'id'=>$target])->update(['last_name'=>'Changed']);
+        self::assertSame('SETTLEMENT_STALE', $post($move, $save)['error']);
+        self::assertSame($rows, $read());
+        $save = ['stage'=>'confirm'] + $transfer + $post($move, ['stage'=>'review'] + $transfer)['wire'];
+        $result = $post($move, $save);
+        self::assertTrue($result['success'], json_encode($result));
+        self::assertTrue($post($move, $save)['request_replayed']);
+        self::assertSame('450.00', $due());
+        $advance = $result['settlement_result']['outcome']['advance_id'];
+        $credits = $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'patient_id'=>$target])->get()->getResultArray();
+        self::assertCount(1, $credits);
+        self::assertSame($advance, (int)$credits[0]['id']);
+        self::assertSame('150.01', $credits[0]['amount_paid']);
+        self::assertSame('card', $credits[0]['payment_method']);
+        self::assertCount(5, $requests->completedReceipts($this->clinic,$invoice,$read()));
+    }
+
     public function testMethodCorrectionRetainsSplitAndRollsBackIfReapplicationFails(): void
     {
         $this->ensureLinkSchema();

@@ -115,6 +115,38 @@ final class ReceiptAllocationContractTest extends TestCase
         }
     }
 
+    public function testInvoiceCorrectionPreservesOtherFundingAndBindsItsReview(): void
+    {
+        $position = \App\Services\InvoiceCorrectionPosition::calculate(50000, 5000, 25000, 1000, 0, 2000);
+        $class = \App\Services\InvoicePaymentCorrection::class;
+        $edit = $class::balances($position, 20000, 15001);
+        self::assertSame('170.00', $edit['due_before']);
+        self::assertSame('219.99', $edit['due_after']);
+        self::assertSame('370.00', $class::balances($position, 20000, 0)['due_after']);
+        $credit = \App\Services\InvoiceCorrectionPosition::calculate(50000, 30000, 25000, 0);
+        self::assertSame('150.00', $class::balances($credit, 20000, 0)['due_after']);
+        $proof = $class::proof($edit, 'first', 'revision');
+        self::assertNotSame($proof, $class::proof($edit, 'first', 'changed'));
+        self::assertNotSame($proof, $class::proof($edit + ['patient'=>2], 'first', 'revision'));
+        self::assertNotSame($proof, $class::proof($edit, 'second', 'revision'));
+        $this->expectException(\App\Services\FinanceSettlementConflict::class);
+        $class::balances($position, 20000, 37001);
+    }
+
+    public function testLinkedPaymentRequiresFullUnadjustedBaseCurrencyEvidence(): void
+    {
+        $row = ['amount'=>'200.00','amount_original'=>'200.00','type'=>'payment','payment_method'=>'cash',
+            'currency'=>'ILS','exchange_rate'=>'1.000000','payment_date'=>'2026-12-27'];
+        $eligible = fn(array $changes, string $amount = '200.00') =>
+            \App\Services\InvoicePaymentCorrection::eligible($changes + $row, $amount, 'ILS');
+        self::assertTrue($eligible([]));
+        self::assertFalse($eligible([], '199.99'));
+        foreach (['currency'=>'USD','amount_original'=>'199.99','exchange_rate'=>'1.000001',
+            'payment_date'=>'2026-02-30','payment_method'=>'check','type'=>'refund','related_payment_id'=>5] as $key=>$value) {
+            self::assertFalse($eligible([$key=>$value]));
+        }
+    }
+
     public function testReplacementKeepsCoveredLinksWithoutChoosingAnInvoiceToShort(): void
     {
         $plan = static fn(string $amount,array $links,string $kind='replace') =>

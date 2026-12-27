@@ -324,7 +324,7 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
                 'v4Can' => static fn(): bool => false,
                 'financialLedgerRows' => [
                     [
-                        'finance_id' => 554,
+                        'finance_id' => 554, 'row_kind'=>'finance', 'row_id'=>'finance-554',
                         'document_date' => '2026-12-23',
                         'document_date_iso' => '2026-12-23',
                         'timestamp' => 1766448000,

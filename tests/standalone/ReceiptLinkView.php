@@ -368,6 +368,7 @@ foreach (['en', 'ar'] as $locale) {
 // 7. Split void review shows every restored invoice balance in one confirmation (Finding 2)
 $GLOBALS['rl_locale'] = 'en';
 $voidReviewHtml = renderReceiptLink([
+    'operations' => ['void'],
     'can_edit' => true,
     'writes_enabled' => true,
     'review' => [
@@ -880,8 +881,8 @@ foreach (['en', 'ar'] as $locale) {
         static fn(array $s): bool => $s[0] === lang('ReceiptLink.refunded') || $s[0] === lang('Finance.paymentHistory')
     ));
     assertOk(count($reverseRefundSections) === 2, "Reverse-order equal refunds emit two merged entries ($locale)");
-    assertOk(($reverseRefundSections[0][1]['Finance.receiptNumber'] ?? null) === '#91' && ($reverseRefundSections[0][1]['Finance.method'] ?? null) === lang('Finance.cash'), "Link 21 matches payment #91 cash ($locale)");
-    assertOk(($reverseRefundSections[1][1]['Finance.receiptNumber'] ?? null) === '#92' && ($reverseRefundSections[1][1]['Finance.method'] ?? null) === lang('Finance.card'), "Link 22 matches payment #92 card ($locale)");
+    assertOk(($reverseRefundSections[0][1]['Finance.paymentRecordReference'] ?? null) === '#91' && ($reverseRefundSections[0][1]['Finance.method'] ?? null) === lang('Finance.cash'), "Link 21 matches payment #91 cash ($locale)");
+    assertOk(($reverseRefundSections[1][1]['Finance.paymentRecordReference'] ?? null) === '#92' && ($reverseRefundSections[1][1]['Finance.method'] ?? null) === lang('Finance.card'), "Link 22 matches payment #92 card ($locale)");
     assertOk(!str_contains($reverseRefundsOut, 'Internal 1') && !str_contains($reverseRefundsOut, 'Internal 2'), "Reverse-order refunds never leak notes ($locale)");
 
     // Different IDs with equal same-day amounts NEVER combine.
@@ -899,7 +900,7 @@ foreach (['en', 'ar'] as $locale) {
         static fn(array $s): bool => $s[0] === lang('ReceiptLink.refunded') || $s[0] === lang('Finance.paymentHistory')
     ));
     assertOk(count($differentSections) === 2, "Equal same-day refunds with different IDs never combine ($locale)");
-    assertOk($differentSections[0][0] === lang('ReceiptLink.refunded') && $differentSections[1][0] === lang('Finance.paymentHistory') && ($differentSections[1][1]['Finance.receiptNumber'] ?? null) === '#92', "Preserves distinct link and payment #92 ($locale)");
+    assertOk($differentSections[0][0] === lang('ReceiptLink.refunded') && $differentSections[1][0] === lang('Finance.paymentHistory') && ($differentSections[1][1]['Finance.paymentRecordReference'] ?? null) === '#92', "Preserves distinct link and payment #92 ($locale)");
 
     // Missing void_payment_id / missing payment id NEVER guesses a match and never fabricates #0.
     $missingIdOut = $renderPaymentPrint([
@@ -916,7 +917,7 @@ foreach (['en', 'ar'] as $locale) {
         static fn(array $s): bool => $s[0] === lang('ReceiptLink.refunded') || $s[0] === lang('Finance.paymentHistory')
     ));
     assertOk(count($missingIdSections) === 2, "Missing identity does not guess match by amount/currency/date ($locale)");
-    assertOk(($missingIdSections[1][1]['Finance.receiptNumber'] ?? null) === lang('Finance.unknown'), "Missing payment id displays unknown instead of fabricating #0 ($locale)");
+    assertOk(($missingIdSections[1][1]['Finance.paymentRecordReference'] ?? null) === lang('Finance.unknown'), "Missing payment id displays unknown instead of fabricating #0 ($locale)");
 
     // Missing currency on matched link or standalone payment never fabricates a unit and never counts twice.
     $missingCurrMatchedOut = $renderPaymentPrint([

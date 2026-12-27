@@ -748,7 +748,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $copy->assertOK();
             $html = $copy->response()->getBody();
             self::assertStringContainsString(lang('Finance.receiptVoided'), $html);
-            self::assertStringContainsString('#' . $reversed['id'], $html);
+            self::assertStringContainsString('#' . $reversed['id'] . ' · ', $html);
             self::assertStringContainsString('1.01 ILS', $html);
             self::assertStringContainsString('0.75 USD', $html);
             self::assertStringNotContainsString('#' . $partial['id'] . ' ·', $html);

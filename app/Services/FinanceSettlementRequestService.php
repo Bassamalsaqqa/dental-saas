@@ -5,7 +5,7 @@ use CodeIgniter\Database\BaseConnection;
 /** Operation identities only. Existing settlement writers own all monetary calculations. */
 class FinanceSettlementRequestService  {
     private bool $schemaChecked=false;
-    public const OPERATIONS=['payment','refund','void','close_balance','mark_paid','bulk_settle','provider_payment','provider_mark_paid','update'];
+    public const OPERATIONS=['correct_payment','payment','refund','void','close_balance','mark_paid','bulk_settle','provider_payment','provider_mark_paid','update'];
     public function __construct(private BaseConnection $db) {
     }
     private function table(string $name):string {
@@ -103,6 +103,7 @@ class FinanceSettlementRequestService  {
                 return [];
             }
             $prefixes[$this->prefix($clinic, $actor, $operation, [$invoice])] = true;
+            if ($operation === 'void') $prefixes[$this->prefix($clinic, $actor, 'correct_payment', [$invoice])] = true;
         }
 
         $receipts = [];
@@ -124,10 +125,22 @@ class FinanceSettlementRequestService  {
                     || !is_array($result['receipts']['finance'] ?? null)) {
                     throw new \DomainException('Unverified payment context.');
                 }
+                $correction = $record['operation'] === 'correct_payment';
+                if ($correction) {
+                    $legs = $result['receipts']['finance'];
+                    $outcome = $result['outcome'] ?? [];
+                    $expected = isset($outcome['advance_id']) ? ['void'] : ['void','payment'];
+                    if (count($legs) !== count($expected) || array_column($legs, 'type') !== $expected
+                        || (int) $legs[0]['related_payment_id'] !== ($outcome['original_id'] ?? null)
+                        || (int) $legs[0]['id'] !== ($outcome['void_id'] ?? null)
+                        || (isset($legs[1]) && (int) $legs[1]['id'] !== ($outcome['payment_id'] ?? null))) {
+                        throw new \DomainException('Unverified correction legs.');
+                    }
+                }
                 foreach ($result['receipts']['finance'] as $receipt) {
                     $id = (int) ($receipt['id'] ?? 0);
                     $operation = ($receipt['type'] ?? '') === 'adjustment' ? 'close_balance' : ($receipt['type'] ?? '');
-                    if ($id <= 0 || isset($receipts[$id]) || $operation !== $record['operation']
+                    if ($id <= 0 || isset($receipts[$id]) || (!$correction && $operation !== $record['operation'])
                         || (int) ($receipt['finance_id'] ?? 0) !== $invoice || (int) ($receipt['clinic_id'] ?? 0) !== $clinic
                         || (int) ($receipt['created_by'] ?? 0) !== (int) $record['actor_id']) {
                         throw new \DomainException('Unverified payment record.');
@@ -144,6 +157,17 @@ class FinanceSettlementRequestService  {
     {
         $this->requireSchema();
         return $this->snapshot($clinic, 'payment', $this->ids($ids), requireReceiptHistory: true);
+    }
+
+    public function correctionReview(int $clinic, int $actor, int $invoice): array
+    {
+        $this->requireSchema();
+        $snapshot = $this->snapshot($clinic, 'correct_payment', [$invoice], $actor, true);
+        return [
+            'snapshot'=>$snapshot,
+            'request_key'=>$this->prefix($clinic, $actor, 'correct_payment', [$invoice]).bin2hex(random_bytes(16)),
+            'settlement_revision'=>$snapshot['revision'],
+        ];
     }
 
     private function snapshot(int $clinic,string $operation,array $targets, ?int $actor = null, bool $requireReceiptHistory = false):array  {
@@ -402,7 +426,7 @@ class FinanceSettlementRequestService  {
         $key=$wire['request_key']??null;
         $revision=$wire['settlement_revision']??null;
         if($clinic<=0||$actor<=0||!in_array($operation,self::OPERATIONS,true)||($operation!=='bulk_settle'&&count($targets)!==1)||!is_string($key)||!str_starts_with($key,$this->prefix($clinic,$actor,$operation,$targets))||!preg_match('/^[a-f0-9]{32}$/D',substr($key,strlen($this->prefix($clinic,$actor,$operation,$targets))))||!is_string($revision)||!preg_match('/^[a-f0-9]{64}$/D',$revision))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
-        $snapshot=$this->snapshot($clinic,$operation,$targets,$actor);
+        $snapshot=$this->snapshot($clinic,$operation,$targets,$actor,$operation === 'correct_payment');
         $hash=hash('sha256',$this->json($this->terms($input)));
         $targetHash=$this->targetHash($targets);
         $prior = $this->priorRequest($clinic, $actor, $operation, $key, $targetHash, $hash, $revision);

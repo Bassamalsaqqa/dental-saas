@@ -228,7 +228,7 @@ foreach ($receipt_links ?? [] as $link) {
 }
 
 $receiptBalances = $receipt_balances ?? [];
-$paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?string $overrideAmount = null) use ($isExpense, $isInvoice, $receiptBalances): array {
+$paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?string $overrideAmount = null) use ($isExpense, $isInvoice, $receiptBalances, $positiveInt): array {
     $type = (string) ($payment['type'] ?? 'payment');
     [$sign, $typeLabel] = \App\Services\FinanceDocumentSummary::receipt($type, $isExpense);
     $amountValid = isset($payment['amount']) && is_numeric($payment['amount']);
@@ -252,6 +252,10 @@ $paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?stri
         $fields['Finance.dueAfterEntry'] = isset($payment['id'], $receiptBalances[$payment['id']]) && is_numeric($receiptBalances[$payment['id']])
             ? \App\Services\ProviderCurrencySummary::native($receiptBalances[$payment['id']], $rawUnit)
             : lang('Finance.historicalBalanceUnavailable');
+    }
+    if ($isReceiptDoc || $isInvoice) {
+        $reference = $positiveInt($payment['id'] ?? null);
+        $fields['Finance.paymentRecordReference'] = $reference ? '#'.$reference : lang('Finance.unknown');
     }
     if (!$isReceiptDoc) {
         $fields['Finance.notes'] = $payment['notes'] ?? null;

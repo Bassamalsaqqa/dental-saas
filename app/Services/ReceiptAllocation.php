@@ -40,7 +40,7 @@ final class ReceiptAllocation
     }
 
     /** Reject early draft tables. Never change an existing ledger in a request. */
-    private function requireWriteSchema(): void
+    public function requireWriteSchema(): void
     {
         // Without the ledger there can be no committed correction to replay.
         $installed = $this->db->tableExists(self::TABLE);
@@ -1952,9 +1952,7 @@ final class ReceiptAllocation
                 throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
             }
             $destination = $replacement['patient_id'] ?? $patient;
-            $patientSql = $this->db->table('patients')->where('clinic_id', $clinic)
-                ->whereIn('id', array_unique([$patient, $destination]))->orderBy('id')->getCompiledSelect();
-            $people = array_column($this->db->query($patientSql . ' FOR UPDATE')->getResultArray(), null, 'id');
+            $people = ReceiptReplacement::lockPatients($this->db, $clinic, $patient, $destination);
             $person = $people[$patient] ?? null;
             $new = $replacement ? ReceiptReplacement::review($this->db, $receipt, $replacement,
                 $people[$destination] ?? [], $actor, $date) : null;

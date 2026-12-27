@@ -72,6 +72,13 @@ final class ReceiptReplacement
         return array_intersect_key($reversible, $allowed);
     }
 
+    public static function lockPatients(BaseConnection $db, int $clinic, int $patient, int $destination): array
+    {
+        $sql = $db->table('patients')->where('clinic_id', $clinic)->whereIn('id', array_unique([$patient, $destination]))
+            ->orderBy('id')->getCompiledSelect();
+        return array_column($db->query($sql.' FOR UPDATE')->getResultArray(), null, 'id');
+    }
+
     public static function review(BaseConnection $db, array $row, array $terms, array $person, int $actor, string $today): array
     {
         $access = new PermissionService($db);
