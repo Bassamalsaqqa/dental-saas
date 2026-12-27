@@ -115,8 +115,7 @@ final class InvoiceCorrectionReadService
             $selection = "SELECT id FROM {$f} WHERE clinic_id={$clinic} AND patient_id={$patient} AND transaction_type='invoice'";
         }
         if ($ids !== []) {
-            $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn($id) => $id > 0)));
-            if ($ids === []) { throw new \DomainException('Invalid accounting invoice selection.'); }
+            $ids = FinanceBookedCurrency::invoiceIds($ids);
             $selection = implode(',', $ids);
             $invoiceWhere .= ' AND f.id IN (' . $selection . ')';
         }
@@ -152,14 +151,23 @@ final class InvoiceCorrectionReadService
         // All amount columns below are persisted base-currency amounts, never original currencies.
         $historyAppCut = $cut === null ? '' : ' AND history_a.created_at <= ' . $cut;
         $activeApps = "SELECT a.* FROM {$a} a WHERE a.clinic_id={$clinic}{$applicationSelection}{$appCut} AND NOT EXISTS (SELECT 1 FROM {$r} r WHERE r.clinic_id=a.clinic_id AND r.application_id=a.id{$returnCut})";
-        $reportFields = $aging
-            ? 'f.updated_at,' . (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at') . ' booked_currency,'
-            : '';
+        $evidenceJoin = '';
+        $reportFields = '';
         $editedAfterCutoff = '0';
         $currencyGap = '0';
-        if ($aging && $cut !== null) {
+        if ($aging) {
             $currency = new FinanceBookedCurrency($this->db);
-            $currencyGap = $currency->paymentGap($clinic, $cut);
+            if ($ids && $cut !== null) {
+                $evidenceJoin = "LEFT JOIN {$currency->invoiceEvidence($clinic, $cut, $ids)} proof ON proof.id=f.id";
+                $booked = 'proof.booked_currency';
+                $currencyGap = 'proof.currency_gap';
+            } else {
+                $booked = $currency->document($clinic, 'f.id', 'f.created_at');
+                if ($cut !== null) { $currencyGap = $currency->paymentGap($clinic, $cut); }
+            }
+            $reportFields = "f.updated_at, {$booked} booked_currency,";
+        }
+        if ($aging && $cut !== null) {
             $audit = $this->table('activity_logs');
             $changed = FinanceHistoryAudit::receivableChanged('audit');
             $editedAfterCutoff = "EXISTS (SELECT 1 FROM {$audit} audit
@@ -188,7 +196,7 @@ final class InvoiceCorrectionReadService
             COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
             {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,(COALESCE(c.invalid,0) OR {$moveGap}) credit_invalid,
             COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0)+{$linkAmount} incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
-            FROM {$f} f {$moveJoin} {$linkJoin}
+            FROM {$f} f {$moveJoin} {$linkJoin} {$evidenceJoin}
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) cash,SUM(CASE WHEN type='adjustment' THEN amount ELSE 0 END) adjustments,SUM(amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment')) invalid FROM {$p} WHERE clinic_id={$clinic}{$financeSelection}{$paymentCut} GROUP BY finance_id) p ON p.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id) allp ON allp.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(IF(document_mode='operational_debit',0,amount_base)) credits,

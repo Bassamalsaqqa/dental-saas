@@ -250,7 +250,24 @@ final class FinanceBookedCurrency
         return $this->evidence($clinic, 'f.id', 'f.created_at', null, $through);
     }
 
-    private function evidence(int $clinic, string $id, string $bookedAt, ?string $receipt, ?string $through = null): string
+    /**
+     * Return a derived table with id, booked_currency and currency_gap per selected invoice.
+     * $through must be a validated cutoff already escaped as an SQL literal.
+     */
+    public function invoiceEvidence(int $clinic, string $through, array $ids): string
+    {
+        $ids = self::invoiceIds($ids);
+        return $this->evidence($clinic, 'doc.id', 'doc.created_at', null, $through, $ids);
+    }
+
+    public static function invoiceIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn($id) => $id > 0)));
+        if ($ids === []) { throw new \DomainException('Invalid accounting invoice selection.'); }
+        return $ids;
+    }
+
+    private function evidence(int $clinic, string $id, string $bookedAt, ?string $receipt, ?string $through = null, array $ids = []): string
     {
         $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
         $payments = $this->db->escapeIdentifiers($this->db->prefixTable('finance_payments'));
@@ -309,6 +326,7 @@ final class FinanceBookedCurrency
         $conflict = "MAX({$invalid})=1 OR COUNT(DISTINCT BINARY {$unit})>1
             OR (BINARY MAX({$unit})<>BINARY pref.unit AND {$hasFallback})";
         $result = "CASE WHEN {$conflict} THEN 'UNKNOWN' ELSE COALESCE({$own}, {$fallback}) END";
+        $filter = "doc.id={$id}";
         if ($through !== null) {
             // A single document-level comparison replaces nested per-payment evidence queries.
             $needed = "(SELECT COUNT(*) FROM {$payments} sibling WHERE {$scope}
@@ -318,9 +336,15 @@ final class FinanceBookedCurrency
                 AND COALESCE(paid.created_at>pref.since,0)=0 AND {$unit} IS NOT NULL, paid.id, NULL))";
             $datedPayment = "EXISTS (SELECT 1 FROM {$payments} sibling WHERE {$scope}
                 AND sibling.payment_date<={$through} AND sibling.amount<>0 AND sibling.created_at>pref.since)";
-            $result = "CASE WHEN {$conflict} THEN 1
+            $gap = "CASE WHEN {$conflict} THEN 1
                 WHEN COALESCE({$document}, {$fallback}) IS NULL THEN ({$provedCount}>0 OR {$datedPayment})
                 ELSE {$needed}>{$provedCount} END";
+            if ($ids) {
+                $filter = "doc.transaction_type='invoice' AND doc.id IN (" . implode(',', $ids) . ')';
+                $result = "doc.id, {$result} booked_currency, {$gap} currency_gap";
+            } else {
+                $result = $gap;
+            }
         }
         return "(SELECT {$result}
             FROM {$documents} doc
@@ -333,7 +357,7 @@ final class FinanceBookedCurrency
             LEFT JOIN {$payments} paid ON paid.clinic_id=doc.clinic_id AND paid.finance_id=doc.id
                 AND paid.id=CAST(IF({$proved} REGEXP '^[1-9][0-9]{0,18}$', {$proved}, NULL) AS UNSIGNED)
                 AND paid.id BETWEEN 1 AND ".PHP_INT_MAX." AND BINARY {$proved}=CAST(paid.id AS CHAR)
-            WHERE doc.clinic_id={$clinic} AND doc.id={$id}
+            WHERE doc.clinic_id={$clinic} AND {$filter}
             GROUP BY doc.id, doc.created_at, pref.unit, pref.since)";
     }
 }
