@@ -62,6 +62,7 @@ function has_permission($module, $action) {
     return match ($GLOBALS['permissionMode']) {
         'none' => false,
         'history-view' => $action === 'view' && in_array($module, ['patients', 'examinations', 'appointments', 'treatments'], true),
+        'finance-editor' => $module === 'finance' && in_array($action, ['view', 'edit', 'create'], true),
         'finance-view' => $module === 'finance' && $action === 'view',
         'book-only' => $module === 'appointments',
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),

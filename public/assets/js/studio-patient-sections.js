@@ -221,8 +221,6 @@ window.addEventListener('pageshow', event => {
    chooser.dispatchEvent(new Event('change'));
   }
   const actions = row ? [...row.querySelectorAll('.patient-table-action')] : [];
-  const disclosure = actions.find(node => node.dataset.ledgerAction === saved.action)?.closest('details.ledger-more');
-  if (disclosure && row.getClientRects().length) disclosure.open = true;
   const link = tab === 'timeline'
    ? contextLinks.find(node=>node.matches('#timeline-content a.patient-timeline-link') && node.href===saved.timeline)
    : actions.find(node => node.dataset.ledgerAction === saved.action)

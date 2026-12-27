@@ -3,6 +3,7 @@ namespace App\Models {
     class AppointmentModel { function getNextAppointmentForPatient() { return null; } }
 }
 namespace App\Services {
+    class ClinicalVersions { function page() { return null; } }
     class PlanGuard { function isFeatureEnabled() { return false; } }
     class ExaminationNoteGovernanceService {
         function printableNote($clinic, $exam) { return [$exam, null, []]; }
@@ -13,11 +14,13 @@ if (PHP_SAPI !== 'cli') exit(2);
 set_error_handler(static function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);
 }, E_WARNING | E_NOTICE);
-function site_url($path) { return base_url($path); }
 function ui_initials() { return "QA"; }
 $query = $argv[2] ?? '';
 define('PATIENT_HISTORY_FIXTURE', true);
 require __DIR__.'/../../standalone/PatientDocuments.php';
+require APPPATH.'Services/ExaminationError.php';
+require APPPATH.'Services/ReceiptReplacement.php';
+require APPPATH.'Services/InvoicePickerState.php';
 require APPPATH.'Controllers/Examination.php';
 require APPPATH.'Controllers/TreatmentContracts.php';
 require APPPATH.'Libraries/TreatmentCatalog.php';
@@ -31,6 +34,7 @@ $historySession = new class {
     function getFlashdata() { return null; }
     function getTempKeys() { return array_keys($this->temp); }
     function getTempdata($key) { return $this->temp[$key] ?? null; }
+    function set($key, $value) { $this->temp[$key] = $value; }
     function setTempdata($key, $value, $ttl) { $this->temp[$key] = $value; }
     function removeTempdata($key) { unset($this->temp[$key]); }
 };
@@ -112,6 +116,9 @@ $data['workspace_history']['summary'] += ['counts'=>['examinations'=>$count], 'n
     'active_treatments'=>0, 'clinical_billing'=>['open_count'=>0,'paid_count'=>0,'unpaid_count'=>0]];
 $data['is_rtl'] = $locale === 'ar';
 // Supply synthetic ledger rows at the view boundary only.
+if (in_array($argv[3] ?? '', ['ledger', 'receipt-editor', 'receipt-viewer'], true)) {
+    $data['defer_ledger'] = false;
+}
 if (($argv[3] ?? '') === 'ledger') {
     $permissionMode = 'finance-view';
     $data['money_trail']['summary']['provider_currency_summary'] = App\Services\ProviderCurrencySummary::summarize([]);
@@ -119,6 +126,23 @@ if (($argv[3] ?? '') === 'ledger') {
         $data['finances'][] = ['id'=>$id, 'invoice_number'=>'DEMO-'.$id, 'transaction_type'=>'invoice',
             'transaction_date'=>'2023-11-14', 'description'=>'Sample '.$id, 'total_amount'=>$id, 'payment_status'=>'paid'];
     }
+}
+if (in_array($argv[3] ?? '', ['receipt-editor', 'receipt-viewer'], true)) {
+    $permissionMode = $argv[3] === 'receipt-editor' ? 'finance-editor' : 'finance-view';
+    $data['receipt_corrections_enabled'] = $data['correction_extended'] = true;
+    $data['correction_actor'] = 7;
+    $payment = ['transaction_type'=>'payment', 'transaction_date'=>'2023-11-14', 'payment_status'=>'paid',
+        'total_amount'=>'20.00', 'booked_currency'=>'ILS', 'payment_method'=>'cash'];
+    $data['finances'] = [
+        ['id'=>21, 'transaction_id'=>'ACTIVE', 'standalone_receipt'=>['currency'=>'ILS',
+            'net_base'=>'20.00', 'allocated_base'=>'20.00', 'available_base'=>'0.00']] + $payment,
+        ['id'=>22, 'transaction_id'=>'VOIDED', 'standalone_receipt'=>['currency'=>'ILS',
+            'net_base'=>'0.00', 'void_base'=>'20.00']] + $payment,
+    ];
+    $data['finance_settlements'] = [['finance_id'=>22, 'id'=>32, 'type'=>'void', 'amount'=>'20.00', 'booked_unit'=>'ILS']];
+    $data['patient_account']['receipt_credits'] = [21=>0];
+    $data['money_trail'] = ['has_records'=>true, 'finance_rows'=>$data['finances'],
+        'summary'=>['provider_currency_summary'=>App\Services\ProviderCurrencySummary::summarize([])]];
 }
 $html = view('patient/show', $data);
 }

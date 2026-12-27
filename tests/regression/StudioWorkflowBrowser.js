@@ -196,6 +196,52 @@
     function exactPanel(selector, controls, rule, requiredDates = []) {
         check(allowPanel(selector, controls, null, {exact: true, requiredDates}), rule);
     }
+    if (/^\/patient\/[1-9]\d*$/.test(location.pathname)) {
+        const workspace = document.querySelector('main .patient-workspace');
+        const tab = workspace?.querySelector('[role=tab][aria-selected=true]');
+        const active = document.getElementById(tab?.getAttribute('aria-controls'));
+        check(direct(tab) && shown(active), 'active patient section');
+        if (tab && tab.id !== 'details-tab') {
+            check(directControls(workspace.querySelector('#historyControls'), [
+                'input#historySearch[type=search]', 'input#startDate[data-clinic-date]', 'input#endDate[data-clinic-date]',
+                'button[data-patient-history-apply]', 'button[data-patient-history-clear]',
+            ]), 'direct patient history filters');
+            if (active) {
+                if (['timeline','examinations','appointments','treatments'].includes(tab.dataset.patientTab)) {
+                    check(direct(active.querySelector('nav[data-history-ref] a[href]:not([rel=next])')), 'latest patient history');
+                }
+                const links = all('nav[data-history-ref] a,#ledger-pages a,.ledger-removed a,.money-trail a', active);
+                check(links.every(link => direct(link) && link.matches('[href]:not([href="#"])')), 'direct patient history navigation');
+                for (const row of all('tr[data-ledger-row]', active).filter(visible)) {
+                    check(direct(row.querySelector('a[data-ledger-action=view][href]'))
+                        && all('[data-ledger-action]', row).every(direct), 'direct patient ledger actions');
+                }
+            }
+        }
+        // Inactive tabs and filtered rows remain in the DOM. Check their content too.
+        const finance = 'main .patient-workspace #finances-content ';
+        for (const panel of all(finance + 'details')) {
+            const summary = panel.firstElementChild;
+            if (!summary?.matches('summary') || summary.children.length || !summary.textContent.trim()
+                || panel.children.length !== 2 || panel.querySelector(interactive)
+                || panel.matches('[onclick],[tabindex],[role],[contenteditable],[data-href]')
+                || panel.querySelector('[form],[formaction],[popovertarget],[data-href],[data-ledger-action]')
+                || (visible(panel) && !usable(summary))) continue;
+            const body = panel.lastElementChild;
+            if (panel.matches('.patient-finance-workspace > .patient-form-stack > details')
+                && summary.textContent.trim() === (locale === 'ar' ? 'تفاصيل الحساب' : 'Account details')
+                && body.matches('dl.patient-statement') && body.children.length
+                && all('*', body).every(node => node.matches('dl.patient-statement > div,div > dt,div > dd,dd > bdi'))
+                && Array.from(body.children).every(item => item.matches('div:has(> dt:first-child + dd:last-child > bdi:only-child)'))) {
+                secondary.add(panel);
+            }
+            if (panel.matches('table[data-record-type=finances] > tbody > tr[data-ledger-row^="settlement-"] > td > [id^=ledger-ref-] + details')
+                && summary.textContent.trim() === (locale === 'ar' ? 'التفاصيل الفنية' : 'Technical Details')
+                && body.matches('bdi[dir=ltr]') && !body.children.length && /^#[1-9]\d*$/.test(body.textContent)) {
+                secondary.add(panel);
+            }
+        }
+    }
     const calendar = ['/appointment/calendar', '/appointments/calendar'].includes(location.pathname);
     if (calendar) {
         allowPanel('main > .calendar-workspace > form.calendar-search > details#calendar-filter-panel', [

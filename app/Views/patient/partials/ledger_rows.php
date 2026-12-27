@@ -93,20 +93,11 @@ foreach ($financialLedgerRows as $ledgerRow):
                     <?php
                     $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                     $operations = $ledgerRow['operations'] ?? [];
-                    $main = array_intersect(['apply', 'replace', 'refund', 'void'], $operations);
-                    $more = array_diff($operations, $main);
-                    $action = static function (string $op) use ($correction): void {
+                    $destructive = array_intersect(['refund', 'void'], $operations);
+                    foreach (array_merge(array_diff($operations, $destructive), $destructive) ?: ['correct'] as $op):
                         $url = $correction . ($op === 'correct' ? '' : '&receipt_action='.$op) . '#receipt-links'; ?>
                         <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= esc($op) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
-                    <?php };
-                    if (!$operations) $action('correct');
-                    foreach ($main as $op) $action($op);
-                    if ($more): ?>
-                        <details class="ledger-more">
-                            <summary><?= esc(lang('Finance.morePaymentActions')) ?></summary>
-                            <?php foreach ($more as $op) $action($op); ?>
-                        </details>
-                    <?php endif ?>
+                    <?php endforeach ?>
                 <?php endif; ?>
             </div>
             <?php if (!empty($ledgerRow['restriction_reason'])): ?>

@@ -177,8 +177,8 @@ if ($largeLedger) {
     </div>
     <?php endif; ?>
     <?php if (!empty($removedReceipts)): ?>
-        <details class="patient-finance-trace ledger-removed">
-            <summary><?= esc(lang('Finance.removedPayments')) ?> (<?= count($removedReceipts) ?>)</summary>
+        <section class="patient-finance-trace ledger-removed">
+            <h3 class="section-heading"><?= esc(lang('Finance.removedPayments')) ?> (<?= count($removedReceipts) ?>)</h3>
             <?php foreach ($removedReceipts as $removed):
                 $historyUrl = workflow_context_url('finance/'.$removed['finance_id'], $ledgerReturnTo)
                     . ($removed['payment_id'] ? '#receipt-'.$removed['payment_id'] : '#receipt-links'); ?>
@@ -190,18 +190,17 @@ if ($largeLedger) {
                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($removed['amount'], $removed['booked_unit'])) ?></bdi>
                 </a>
             <?php endforeach ?>
-        </details>
+        </section>
     <?php endif ?>
     <?php if (!empty($money_trail['has_records'])): ?>
-        <details class="patient-finance-trace">
-            <summary><?= esc(lang('UI.moneyTrailTitle')) ?></summary>
+        <div class="patient-finance-trace">
             <?= view('components/money_trail_panel', [
                 'money_trail' => $money_trail,
                 'invoice_positions' => $patient_account['invoices'] ?? [],
                 'is_rtl' => $isRtl,
                 'return_to' => $patientContextReturnTo,
             ]) ?>
-        </details>
+        </div>
     <?php endif ?>
 </div></section>
                         </div>

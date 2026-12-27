@@ -7,7 +7,6 @@ $localeArg = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $argv[1] = $localeArg;
 $argv[2] = 'directory';
 
-function site_url($path) { return base_url($path); }
 function ui_initials() { return 'NS'; }
 
 require __DIR__ . '/PatientDocuments.php';

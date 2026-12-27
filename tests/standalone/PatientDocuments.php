@@ -54,7 +54,6 @@ namespace App\Services {
     }
     class ClinicSchedulingSettings { static function validDate($date) { return (bool) strtotime($date); } function timezone() { return 'UTC'; } }
     class ClinicTemporalPolicyService { static function now() { return new \DateTimeImmutable('2026-12-18'); } }
-    class MoneyTrailService { static function patientFinanceRows() { return []; } }
     class ChartEvidence { const COLORS = [], SHAPES = []; static function valid() { return true; } }
     class TreatmentStock { static function selected() { return []; } }
 }
@@ -75,6 +74,7 @@ namespace {
     require APPPATH.'Services/NavigationService.php';
     require_once APPPATH.'Libraries/AppointmentLabels.php';
     require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
+    require_once APPPATH.'Services/MoneyTrailService.php';
     require_once APPPATH.'Services/StandaloneReceiptProjection.php';
     require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
     $translations['ReceiptLink'] = require APPPATH.'Language/'.$locale.'/ReceiptLink.php';

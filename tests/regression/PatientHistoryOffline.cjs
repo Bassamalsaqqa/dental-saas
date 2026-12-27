@@ -86,6 +86,40 @@ function sourceChecks(locale) {
     console.log('PASS', locale, 'history source, record Back, locale change, continuation and expiry');
 }
 
+function receiptChecks(locale) {
+    const url = new URL('/patient/101?tab=finances', origin);
+    for (const role of ['receipt-editor', 'receipt-viewer']) {
+        const html = fixture()(url, locale, role);
+        const ledger = html.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)?.[0];
+        assert(ledger?.includes('data-ledger-row="finance-21"'));
+        assert.doesNotMatch(ledger, /VOIDED|data-ledger-row="(?:finance-22|settlement-32)"/);
+        assert.match(html, /class="[^"]*ledger-removed[^"]*"[\s\S]*?\/finance\/22\?[^"]*#receipt-links"/);
+        assert.match(html, /class="money-trail"[\s\S]*?\/finance\/21\?/);
+        if (role === 'receipt-viewer') {
+            assert.doesNotMatch(ledger, /data-ledger-action="(?!view")|receipt_action=|correct=1/);
+        } else {
+            for (const op of ['transfer', 'release']) {
+                const href = linkForAction(ledger, op);
+                assert.equal(href.pathname, '/finance/21');
+                assert.equal(href.searchParams.get('receipt_action'), op);
+                assert.equal(href.searchParams.get('correct'), '1');
+                assert.equal(href.hash, '#receipt-links');
+            }
+        }
+        for (const field of ['historySearch','startDate','endDate']) assert(html.includes('id="'+field+'"'));
+        const concealed = [...html.matchAll(/<details\b[^>]*>[\s\S]*?<\/details>/gi)]
+            .flatMap(([panel]) => panel.match(/id="(?:historySearch|startDate|endDate)"|data-ledger-action="\w+"|ledger-removed|class="money-trail"/g) || []);
+        assert.deepEqual(concealed, [], locale+' '+role+' concealed workflows');
+    }
+    console.log('PASS', locale, 'direct patient history, receipt actions and view-only ledger');
+}
+
+function linkForAction(ledger, op) {
+    const links = [...ledger.matchAll(/<a\b[^>]*>/g)].filter(([tag]) => tag.includes('data-ledger-action="'+op+'"'));
+    assert.equal(links.length, 1, op);
+    return new URL(links[0][0].match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'));
+}
+
 async function check(browser, locale, width, javaScriptEnabled) {
     const page = await browser.newPage({offline:true, serviceWorkers:'block', javaScriptEnabled, viewport:{width,height:840}});
     page.setDefaultTimeout(4000);
@@ -189,6 +223,11 @@ async function check(browser, locale, width, javaScriptEnabled) {
         role = 'ledger';
         await page.goto(origin+'/patient/101?tab=finances&ledger_page=2&ledger_sort=2&ledger_dir=asc');
         await selected('finances');
+        for (const selector of ['#historySearch','#startDate','#endDate','[data-patient-history-apply]','[data-patient-history-clear]','#ledger-pages a']) {
+            const control = page.locator(selector);
+            assert(await control.isVisible(), selector);
+            assert(await control.evaluate(el => !el.closest('details') && el.tabIndex >= 0 && !el.disabled), selector);
+        }
         const ledger = page.locator('#ledger-pages');
         const prior = await ledger.getAttribute('data-ledger-return');
         assert.equal(prior,'patient/101?tab=finances&ledger_sort=2&ledger_dir=asc&ledger_page=2');
@@ -199,6 +238,16 @@ async function check(browser, locale, width, javaScriptEnabled) {
         }
         assert.equal(await ledger.getAttribute('data-ledger-return'),prior);
         assert.equal(await page.locator('#finances-content tbody tr').first().innerText(),lastRow);
+
+        role = 'receipt-editor';
+        await page.goto(origin+'/patient/101?tab=finances');
+        await selected('finances');
+        for (const selector of ['[data-ledger-action=transfer]', '[data-ledger-action=release]', '.ledger-removed a', '.money-trail a']) {
+            const link = page.locator('#finances-content '+selector).first();
+            assert(await link.isVisible(), selector);
+            await link.focus();
+            assert(await link.evaluate(el => el === document.activeElement && !el.closest('details')), selector);
+        }
     }
     role = '';
     await page.goto(origin+'/patient/101?tab=timeline');
@@ -229,6 +278,7 @@ async function check(browser, locale, width, javaScriptEnabled) {
 }
 (async()=>{
     for (const locale of ['en','ar']) sourceChecks(locale);
+    for (const locale of ['en','ar']) receiptChecks(locale);
     if (process.argv.includes('--source-only')) return;
     const {chromium} = require('playwright-core');
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,args:['--host-resolver-rules=MAP * ~NOTFOUND']});

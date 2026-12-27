@@ -43,7 +43,6 @@
 .patient-record:has(#finances-tab.active) :is(.patient-command-workspace, .patient-identity-facts > div:has(#snapshot-card-val-finances)),
 .patient-identity-facts:not(:has(dt)) { display: none; }
 #finances-content .management-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-#historyControls summary { cursor: pointer; padding-block: 12px; font-weight: 700; }
 .patient-alert-banner > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .patient-alert-banner {
     display: flex;
@@ -71,11 +70,11 @@
 .patient-workspace .tab-button.active{background:var(--color-frame);color:var(--color-on-frame)}
 .tab-count{font-size:var(--studio-font-14,14px);background:var(--color-surface-strong);color:var(--color-frame);padding:2px 7px;border-radius:6px}
 .patient-shell>div:last-child{min-width:0}
-.patient-filter-strip{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--color-surface);border-radius:10px;padding:14px}
+.patient-filter-strip{display:flex;align-items:end;gap:10px;flex-wrap:wrap;background:var(--color-surface);border-radius:10px;padding:14px}
 .patient-filter-strip > div { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .patient-filter-strip > div:first-child { display: grid; gap: 4px; flex: 1 1 14rem; }
 .patient-workspace .patient-filter-strip label { display: grid; gap: 4px; margin: 0; min-width: 0; font-size: var(--studio-font-15); }
-.patient-filter-strip > div:last-child { flex: 2 1 auto; }
+.patient-filter-strip > div:last-child { flex: 2 1 32rem; }
 .patient-filter-strip > div:last-child label { flex: 1 1 9rem; }
 .patient-workspace .patient-filter-strip input { width: 100%; }
 .patient-filter-strip input{min-width:0;width:160px;background:var(--color-control);border:0;border-radius:8px;font:inherit;font-size:var(--studio-font-17,17px);color:var(--color-ink);padding:11px 12px}
@@ -143,9 +142,6 @@
 .patient-statement dd{font-size:var(--studio-font-22,22px);font-weight:800;margin:6px 0 0;font-variant-numeric:tabular-nums}
 .patient-finance-workspace>div>div:first-child{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}
 .patient-finance-trace{margin-top:24px;background:var(--color-surface-raised);border-radius:12px;min-width:0}
-.patient-finance-trace>summary{display:flex;justify-content:space-between;align-items:center;gap:16px;list-style:none;cursor:pointer;padding:18px;font-weight:750;font-size:var(--studio-font-20,20px)}
-.patient-finance-trace>summary::-webkit-details-marker{display:none}
-.patient-finance-trace>summary>span:last-child{font-size:var(--studio-font-15,15px);color:var(--color-ink-muted)}
 .patient-workspace .patient-record-table{min-width:1100px}
 .patient-record-table .patient-table-action{display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-weight:750;text-decoration:none}
 .patient-record-title{font-weight:750}
@@ -297,7 +293,7 @@
 @media(max-width:650px){
 .patient-filter-strip>div:last-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));width:100%;gap:12px}
 .patient-filter-strip input{width:100%;min-width:0}
-.patient-filter-strip button{width:100%;font-size:var(--studio-font-16,16px);padding:12px;grid-column:1/-1;white-space:normal}
+.patient-filter-strip button{width:100%;font-size:var(--studio-font-16,16px);padding:12px;white-space:normal}
 .patient-finance-workspace .patient-statement{grid-template-columns:repeat(2,minmax(0,1fr))}
 .patient-finance-workspace .patient-statement>div:first-child{grid-column:1/-1}
 .patient-finance-workspace .patient-statement>div:first-child dd{font-size:var(--studio-font-22,22px)}}
@@ -397,8 +393,8 @@ a.patient-timeline-link .patient-timeline-title{color:var(--color-action);text-d
     .patient-file-actions { gap: 8px; }
 }
 
-.ledger-more summary,.ledger-removed summary{cursor:pointer;padding-block:10px;font-weight:650;min-block-size:44px}
-.patient-workspace .ledger-more .patient-table-action,.patient-workspace .ledger-removed .patient-table-action{display:flex;gap:10px;flex-wrap:wrap;min-block-size:44px;align-items:center}
+.ledger-removed{display:grid;gap:8px;padding:14px}
+.patient-workspace .ledger-removed .patient-table-action{display:flex;gap:10px;flex-wrap:wrap;min-block-size:44px;align-items:center}
 .patient-workspace .patient-table-actions>[data-ledger-action="void"]{margin-inline-start:8px;border-color:var(--color-danger);color:var(--color-danger)}
 
 .patient-finance-workspace .patient-form-stack>.patient-statement{margin:0;padding:10px 12px;align-items:start}

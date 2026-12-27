@@ -540,9 +540,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                         <?php endif; ?>
                     </nav>
 
-                    <?php $filters = $workspace_history['query'] ?? []; ?>
-                    <details id="historyControls" class="hidden"<?= !empty($filters['q']) || !empty($filters['start']) || !empty($filters['end']) || isset($workspace_history['ledger_draft']) ? ' open' : '' ?>>
-                        <summary><?= esc(lang('UI.patientSearchHistory')) ?></summary>
+                    <div id="historyControls" class="hidden">
                         <div class="patient-filter-strip">
                             <div>
                                 <label for="historySearch"><?= esc(lang('UI.patientSearchHistory')) ?></label>
@@ -561,7 +559,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                                 <button type="button" class="button secondary" data-patient-history-clear><?= esc(lang('UI.patientClear')) ?></button>
                             </div>
                         </div>
-                    </details>
+                    </div>
                 </div>
             </div>
 
