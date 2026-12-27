@@ -3364,6 +3364,37 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($existing, MembershipReview::links([$mid],$this->db)[$mid]);
     }
 
+    public function testCreateRetryReviewsExtraDutiesIndependentlyOfMissingPrimary(): void
+    {
+        $this->installMembershipRoles();
+        $this->grantUserView();
+        $stock = $this->customRole('stock', $this->clinicA);
+        $other = $this->customRole('other', $this->clinicA);
+        foreach (['/users/create','/users'] as $path) {
+            $page = $this->page($path);
+            $data = ['role'=>'', 'roles_complete'=>'1',
+                'role_reviews'=>$page->evaluate('string(//input[@name="role_reviews"]/@value)')];
+            if ($path === '/users') $data['source_modal'] = 'studio_users_create';
+            foreach ([[],[$stock],[$stock,$other]] as $checked) {
+                $post = $data;
+                if ($checked) $post['additional_roles'] = array_map('strval',$checked);
+                $failure = $this->postWithCsrf('/users/store',$post);
+                $failure->assertRedirect();
+                if (count($checked) === 2) {
+                    $this->db->table('roles')->where('id',$other)->update(['description'=>'changed '.$path]);
+                    $checked = [$stock];
+                }
+                $retry = $this->page($path.'?'.parse_url($failure->getRedirectUrl(),PHP_URL_QUERY));
+                $actual = [];
+                foreach ($retry->query('//input[@name="additional_roles[]" and @checked]') as $box) {
+                    $actual[] = (int)$box->getAttribute('value');
+                }
+                self::assertSame($checked,$actual,$path);
+                self::assertSame(1,$retry->query('//select[@name="role" and @aria-invalid="true"]')->length);
+            }
+        }
+    }
+
     public function testEditRetryPreservesReviewedChecksAndEmptySetUntilStale(): void
     {
         $this->installMembershipRoles();

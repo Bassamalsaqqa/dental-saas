@@ -245,6 +245,8 @@ class Users extends BaseController
             $clinicId = (int) ($membership['clinic_id'] ?? 0);
             $currentRole = $roleDirectory['roles'][(int) $membership['role_id']] ?? null;
             if (isset($currentRole['clinic_id']) && (int) $currentRole['clinic_id'] !== $clinicId) $currentRole = null;
+            $membership['effectiveExtras'] = isset($choices[$membership['role_id']]) && $currentRole
+                ? $membership['extraNames'] : [];
             $membership['role_name'] = $currentRole
                 ? $roleDirectory['labels']->name($currentRole, $clinicId)
                 : lang('ActivityLog.notAvailable');

@@ -15,7 +15,7 @@ $doctor = $choices[$selected]['doctor'] ?? false;
         <?php endif ?>
         <?php foreach ($available as $id=>$choice):
             $chosen = $id !== $selected && in_array($id, $checked, true);
-            if ($chosen) $access += $choice[$doctor ? 'forDoctor' : 'forStaff'];
+            if ($chosen && isset($choices[$selected])) $access += $choice[$doctor ? 'forDoctor' : 'forStaff'];
         ?>
             <label class="button secondary" <?= $id === $selected ? 'hidden' : '' ?>>
                 <input type="checkbox" name="additional_roles[]" value="<?= (int)$id ?>" <?= $chosen?'checked':'' ?> <?= $id === $selected?'disabled':'' ?>>

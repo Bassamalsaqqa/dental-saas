@@ -185,7 +185,7 @@ class Users extends BaseController
         $retry = FormRetry::take(session(), $path, $this->request->getGet('retry'),
             review: static function (array $result) use ($view, $data): array {
                 if ($view === 'create' || $view === 'index') {
-                    return self::reviewCreateRole($result, $data['roleReviews'] ?? []);
+                    return self::reviewCreateRole($result, $data['roleReviews'] ?? [], choices: $data['roleChoices'] ?? []);
                 }
                 if ($view === 'edit' && !RecordRevision::matches($result['reviewed'] ?? null, $data['edited_user']->membership_revision)) {
                     $result['draft'] = [];
@@ -233,17 +233,22 @@ class Users extends BaseController
 
     // Never pair an earlier selection with freshly loaded permissions. Keep it
     // cleared on subsequent language changes, even if the role changes back.
-    private static function reviewCreateRole(array $retry, array $roleReviews, string $fields = 'draft'): array
+    private static function reviewCreateRole(array $retry, array $roleReviews, string $fields = 'draft', array $choices = []): array
     {
         $role = $retry[$fields]['role'] ?? '';
         $confirmed = !isset($retry['errors']['role'])
             && RecordRevision::matches($retry['reviewedRole'] ?? null, $roleReviews[$role] ?? '');
-        foreach ($retry['extraReviews'] ?? [] as $id=>$extra) {
-            if (!RecordRevision::matches($extra, $roleReviews[$id] ?? '')) $confirmed = false;
+        if (isset($retry['extraReviews'])) {
+            $retry[$fields]['additional_roles'] = [];
+            foreach ($retry['extraReviews'] as $id=>$extra) {
+                if (empty($choices[$id]['extra']) || !RecordRevision::matches($extra, $roleReviews[$id] ?? '')) {
+                    $retry['roleChanged'] = true;
+                    continue;
+                }
+                $retry[$fields]['additional_roles'][] = $id;
+            }
         }
-        if ($confirmed) $retry[$fields]['additional_roles'] = array_keys($retry['extraReviews'] ?? []);
         if (!empty($retry['roleChanged']) || ($role !== '' && !$confirmed)) {
-            unset($retry[$fields]['additional_roles']);
             $retry['roleChanged'] = true;
             $retry[$fields]['role'] = '';
             $retry['errors']['role'] = lang('UserRole.chooseRoleAgain');

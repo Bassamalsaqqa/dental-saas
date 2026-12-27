@@ -495,13 +495,13 @@ class RoleController extends BaseController
         }
         try {
             $success = $this->roleModel->updateWithPermissions(
-                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision()
+                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision(), $restricted
             );
         } catch (RecordChanged) {
             return $this->staleRoleAction();
         }
 
-        $message = $success ? lang('Studio.noticeRoleUpdated') : lang('UserRole.errorUpdatingRoleStatus');
+        $message = $success ? lang('Studio.noticeRoleUpdated') : lang($restricted ? 'UserRole.additionalRestricted' : 'UserRole.errorUpdatingRoleStatus');
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['success' => $success, 'message' => $message]);
         }

@@ -52,7 +52,7 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 <?php if(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['userEditing'=>$userEditing,'editedUser'=>$userEditing?$edited_user:null,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'doctorDuties'=>$doctorDuties??[],'roleChoices'=>$roleChoices??[],'multipleRoles'=>$multipleRoles??false,'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['doctorOnly'=>false,'userEditing'=>$userEditing,'editedUser'=>$userEditing?$edited_user:null,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'doctorDuties'=>$doctorDuties??[],'roleChoices'=>$roleChoices??[],'multipleRoles'=>$multipleRoles??false,'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc($backUrl) ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>

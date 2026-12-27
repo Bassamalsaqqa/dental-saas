@@ -247,10 +247,20 @@ document.querySelectorAll('[data-role-access]').forEach(panel => {
             box.disabled = box.value === primary.value;
             box.closest('label').hidden = box.disabled;
             if (box.disabled) box.checked = false;
-            if (box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'forStaff']);
+            if (role && box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'forStaff']);
         });
         summary.textContent = Object.values(access).join(' • ') || summary.dataset.empty;
     }
+    primary.addEventListener('change', () => {
+        if (!roles[primary.value]) return;
+        primary.removeAttribute('aria-invalid');
+        primary.removeAttribute('aria-describedby');
+        form.querySelector('#role-error')?.remove();
+        const item = (form.closest('dialog') || document).querySelector('[role="alert"] a[href="#role"]')?.closest('li');
+        const notice = item?.closest('[role="alert"]');
+        item?.remove();
+        if (notice && !notice.querySelector('li,p')) notice.hidden = true;
+    });
     form.addEventListener('change', sync);
     form.addEventListener('reset', () => requestAnimationFrame(sync));
     sync();
