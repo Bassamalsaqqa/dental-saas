@@ -251,7 +251,10 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
             foreach (['getExaminationsData','calendar-events?start=2026-01-01&end=2026-01-02'] as $feed) {
                 $response = $this->withSession(session()->get())->get('/examination/'.$feed);
                 $response->assertOK();
-                $response->assertJSONFragment(['status'=>'entered_in_error']);
+                $payload = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                $rows = $feed === 'getExaminationsData' ? $payload['data'] : $payload;
+                self::assertIsList($rows);
+                self::assertSame('entered_in_error', array_column($rows, 'status', 'id')[$this->id] ?? null, $feed);
             }
         }
         $this->missing(fn() => $this->withSession(session()->get())->get('/file/download/'.$files[0]['id']));

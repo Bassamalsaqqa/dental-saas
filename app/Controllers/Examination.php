@@ -1260,6 +1260,9 @@ class Examination extends BaseController
         if (!$exam) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
+        $unavailable = static fn() => $response->setStatusCode(409)->setBody(view('examination/confirm_print', [
+            'printPath' => "examination/$id", 'archiveUnavailable' => true,
+        ]));
         // Check before archive lookup, including requests issued before the correction.
         try {
             [, , $entries] = $this->noteGovernanceService->printableNote($clinic, $exam);
@@ -1267,7 +1270,7 @@ class Examination extends BaseController
                 return $response->setStatusCode(409)->setBody(lang('ClinicalReview.enteredError'));
             }
         } catch (DomainException|\JsonException) {
-            return $response->setStatusCode(409)->setBody(lang('Examination.evidence_unavailable'));
+            return $unavailable();
         }
         if (!$this->request->is('post')) {
             return $response->setBody(view('examination/confirm_print', [
@@ -1287,9 +1290,7 @@ class Examination extends BaseController
             $html = $archive->deliver($key, $clinic, $actor, $exam, fn() => $this->renderReport($clinic, $exam));
         } catch (\Throwable $error) {
             log_message('warning', 'Examination print unavailable for record {id}', ['id' => $id]);
-            return $response->setStatusCode(409)->setBody(view('examination/confirm_print', [
-                'printPath' => "examination/$id", 'archiveUnavailable' => true,
-            ]));
+            return $unavailable();
         }
         if (ExaminationError::blocked($this->db, $clinic, (int)$id, false)) {
             return $response->setStatusCode(409)->setBody(lang('ClinicalReview.enteredError'));
