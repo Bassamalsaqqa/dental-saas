@@ -71,6 +71,16 @@ foreach (['en','ar'] as $locale) {
     check(!str_contains($html, 'value="1" checked') && str_contains($html, 'value="2" checked')
         && str_contains($html, '&lt;Stock&gt;'), 'primary excluded and checked label escaped');
     check(!str_contains(explode('data-access-summary', $html)[1], 'duplicate'), 'primary counted once');
+    foreach ([true, false] as $primaryEligible) {
+        $choices = [1=>['extra'=>$primaryEligible, 'doctor'=>false, 'access'=>$primary]];
+        $checked = [];
+        $canCreateRole = false;
+        ob_start();
+        require __DIR__.'/../../app/Views/users/partials/role_access.php';
+        $html = ob_get_clean();
+        check(str_contains($html, 'data-extra-help hidden') && !str_contains($html, 'data-extra-empty hidden')
+            && str_contains($html, $labels['askForDuties']) && !str_contains($html, $labels['noAdditionalRoles']), 'restricted empty choices');
+    }
 }
 function esc(string $text, string $context = 'html'): string
 {

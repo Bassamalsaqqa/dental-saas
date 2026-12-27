@@ -187,6 +187,7 @@ return [
     'additionalRestricted' => 'This role is also used for additional duties. Remove those assignments before disabling it or adding doctor, administrative or reporting access.',
     'fromPreset' => 'Create a role from a preset',
     'additionalRoles' => 'Additional roles (optional)',
+    'askForDuties' => 'No extra duties are available. Ask the clinic manager if you need another role.',
     'additionalHelp' => 'Choose any extra duties. Removing clinic access clears these choices.',
     'noAdditionalRoles' => 'Create a role from a preset in Roles to add duties here.',
     'doctorLimit' => 'For dentists, an extra role opens the ledger only if that role includes both viewing and creating or editing transactions. A balance alone does not open invoices.',

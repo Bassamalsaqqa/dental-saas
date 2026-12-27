@@ -249,6 +249,11 @@ document.querySelectorAll('[data-role-access]').forEach(panel => {
             if (box.disabled) box.checked = false;
             if (role && box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'forStaff']);
         });
+        const help = panel.querySelector('[data-extra-help]');
+        if (help) {
+            help.hidden = !Array.from(extras).some(box => !box.disabled);
+            panel.querySelector('[data-extra-empty]').hidden = !help.hidden;
+        }
         summary.textContent = Object.values(access).join(' • ') || summary.dataset.empty;
     }
     primary.addEventListener('change', () => {

@@ -63,9 +63,9 @@ final class RoleLabelsTest extends TestCase
 
         $db = $this->createMock(BaseConnection::class);
         $grants = $this->createMock(BaseBuilder::class);
-        $db->expects(self::once())->method('table')->with('role_permissions')->willReturn($grants);
+        $db->expects(self::once())->method('table')->with('role_permissions rp')->willReturn($grants);
         $grants->method('select')->willReturnSelf();
-        $grants->expects(self::once())->method('whereIn')->with('role_id', [11,29,34])->willReturnSelf();
+        $grants->expects(self::once())->method('whereIn')->with('rp.role_id', [11,29,34])->willReturnSelf();
         $grants->method('orderBy')->willReturnSelf();
         $result = $this->createStub(BaseResult::class);
         $result->method('getResultArray')->willReturn([
