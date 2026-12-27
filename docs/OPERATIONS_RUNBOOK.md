@@ -79,6 +79,7 @@ Pin installed commit/tree from [PROJECT_STATE](PROJECT_STATE.md), installed fing
 
 | Installed | Private recovery ref | Recovery tree |
 |---|---|---|
+| `a9f99281` | Prior source `beb41075` (evidence only after reopening) | `2521a9e32df1820a5fdbf78e193b6d24221dc7d9` |
 | `beb41075` | Prior source `9a69a87c` (evidence only after reopening) | `db5f3e4b69497177b74c9df678a019c95e3cc249` |
 | `9a69a87c` | Vault object `3b0b011d` (pre-DDL evidence only) | `47a41725c634d3a6e4375b0c5e89341861b421f0` |
 | `c2cd9906` | `refs/recovery/c2cd9906` | `5b98ed4162179cbf8ebec0484b9730e92f29717f` |
@@ -92,11 +93,15 @@ Retain `~/.denta-release-next-f475a10b/`, `~/.denta-release-f475a10b/`, and the 
 
 ### PR 34 receipt-link rollout and recovery
 
-Live since Dec 25 (`2026-12-22-000001_LinkStandaloneReceipts`, batch 66; `financecheckout.receiptLinksEnabled = true`; combined checkout, invoice replacement, WhatsApp, and 11 pending migrations stay off/deferred). See [WORK_PROGRAM](WORK_PROGRAM.md#money-evidence-and-rollout) and [PROJECT_STATE](PROJECT_STATE.md#december-25-release-9a69a87c).
+Live since Dec 25 (`2026-12-22-000001_LinkStandaloneReceipts`, batch 66; `financecheckout.receiptLinksEnabled = true`; combined checkout, invoice replacement, WhatsApp, and all unapplied migrations stay off or deferred). See [WORK_PROGRAM](WORK_PROGRAM.md#money-evidence-and-rollout) and [PROJECT_STATE](PROJECT_STATE.md#december-25-release-9a69a87c).
 
 - **Switch (`403`) before schema (`503`):** `FinanceCheckout::$receiptLinksEnabled` defaults `false` (lowercase env key `financecheckout.receiptLinksEnabled`; camelCase is ignored). When `false`, all `apply`/`move`/`release`/`refund`/`void`/`classify` writes fail closed with **`403 RECEIPT_LINKS_DISABLED`** even if `finance_receipt_links` is absent; readers continue honoring posted rows. When `true`, writes require `2026-12-22-000001_LinkStandaloneReceipts` (`finance_receipt_links` matching `ReceiptAllocation::compatibleDefinition()`, plus `currency`, `amount_original`, and `exchange_rate` on `finance_payments`). Missing/incompatible schema (e.g., `2417a4bf` `CHECK (leg IN (1, 2))`) stops writes with **`503 RECEIPT_LINKS_SCHEMA_REQUIRED`** before mutating rows. Never alter an existing ledger in a request or run an old writer over populated links.
 - **Auth, classification & locked terms:** Requires active clinic, active subscription, `finance:view` + `finance:edit` (Web also rejects impersonation/`global_mode`). Unlinked earlier-day (`historical_unclassified`) or drifted (`classification_terms_changed`) receipts require Web classification before allocation/API refund (`409 receipt_classification_required`; `separate_income` returns `409 RECEIPT_CLASSIFIED_SEPARATE_INCOME`). After `receipt_classify`, `changesClassifiedTerms()` blocks edits to patient/amounts/currency/rate/method/account/dates (`409 CONFLICT` API; rolled-back error Web); notes-only stays allowed while unlinked.
 - **Post-use recovery & restricted cases:** `down()` refuses destructive rollback. Normalize only trailing InnoDB `AUTO_INCREMENT=<n>` when comparing populated `SHOW CREATE TABLE`. After posting, pause writes (`financecheckout.receiptLinksEnabled = false` blocks new writes `403`; idempotent replays still return `200`), keep link-aware readers active, reconcile, and fix forward. `ReceiptAllocation::inspect()` restricts unlinked/unverified legacy payments (`has_unlinked_payments`), unverified currency (`currency_unverified`), and provider payouts (`has_provider_payouts`), and `ReceiptAllocation::ambiguousLegacyRefund()` blocks automatic correction/classification (`409 RECEIPT_AMBIGUOUS_REFUND`) for unlinked non-cancelled refunds not strictly prior in `id`, `paid_date`, `transaction_date`, and `created_at`. Leave these restricted for manual `clinic_manager` / `finance_editor` review.
+
+### PR 38 source recovery
+
+[Service reopened at `a9f99281`](PROJECT_STATE.md#december-27-release-a9f99281). The pre-write rollback window is closed. Preserve the encrypted checkpoint, separate recovery key, verified source and private restore evidence. If a discrepancy appears, pause affected writes under incident authority, capture intervening changes and compare against an isolated restore. Reconcile receipt replacements, expense replay, balances, audit history and file ownership before an authorized forward fix. Never downgrade the writer or replace live data with a checkpoint after actual or uncertain writes.
 
 ### PR 37 source recovery
 
