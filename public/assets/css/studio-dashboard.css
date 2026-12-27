@@ -137,6 +137,9 @@
 .visit-focus-links a { display:flex; align-items:center; justify-content:center; flex:1 1 7.7rem; gap:6px;
     min-height:44px; text-align:center; padding:6px 4px; border-radius:8px; color:var(--color-on-frame); font-size:var(--studio-font-15,15px); font-weight:700
 }
+.visit-focus-links details { flex:1 1 100% }
+.visit-focus-links summary { min-height:44px; padding:10px; cursor:pointer; text-align:center; background:var(--color-frame-hover); border-radius:8px }
+.visit-focus-links summary:focus-visible { outline:2px solid var(--color-selected) }
 .visit-focus-links a:hover { background:var(--color-frame-hover) }
 .visit-focus-links a:focus-visible { outline-color:var(--color-selected); outline-offset:0 }
 .visit-focus-links .si { width:18px; height:18px }
@@ -162,6 +165,8 @@
 .attention-queue-link[data-quiet],.attention-queue-link[data-quiet] .si { color:var(--color-ink-muted); font-weight:500 }
 .attention-queue-link:hover,.recent-patient-item:hover { background:var(--color-surface-strong) }
 .attention-queue-count { margin-inline-start:auto; background:var(--color-success-soft); border-radius:7px; padding:2px 8px; font-variant-numeric:tabular-nums }
+.attention-queue-link[data-quiet] { min-height:44px; margin-block:0; padding-block:4px; background:transparent }
+[data-unavailable] .attention-queue-count { background:var(--color-warning-soft); color:var(--color-warning) }
 [data-quiet] .attention-queue-count { background:var(--color-control) }
 .recent-patients-header { justify-content:space-between; flex-wrap:wrap; padding:0 }
 .recent-patient-item .patient-info { flex:1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:3px 8px; min-width:0 }

@@ -80,13 +80,13 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
         assert(await page.locator('#today-completed').isHidden());
         assert(await bar.locator('[data-filter=waiting]').isHidden());
         assert.deepEqual(await bar.locator('option:enabled').evaluateAll(options => options.map(o => o.value)),
-            ['all', 'scheduled', 'confirmed']);
-        assert(await bar.isVisible());
+            ['all', 'booked']);
+        assert(await bar.isHidden());
         const unique = page.locator('[data-visit-id="200"] .visit-person');
         assert(await unique.isVisible());
         assert.equal(await unique.locator('.patient-code').textContent(), '#200');
         assert.equal(await unique.locator('.patient-code').isVisible(), width === 1600);
-        assert.equal(await bar.locator('[data-filter=all] .filter-count').innerText(), '(1)');
+        assert.equal(await bar.locator('[data-filter=all] .filter-count').textContent(), '(1)');
         await page.keyboard.press('Home');
         assert(await page.locator('#tab-today:focus').count());
         assert(await bar.isHidden());
@@ -153,6 +153,12 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
         assert.equal(await pane.locator('[data-file-link]:visible').count(), restricted ? 0 : 1);
         assert.equal(await sheet.isVisible(), width < 992);
         assert(await form.evaluate(node => node.closest('[data-visit-pane]') !== null));
+        const more = pane.locator('[data-visit-more] summary');
+        assert(await pane.locator('[data-details-link]').isHidden());
+        await more.press('Enter');
+        assert(await pane.locator('[data-details-link]').isVisible());
+        assert(await pane.locator('.transition-btn').isVisible());
+        await more.press('Enter');
         await page.keyboard.press('Escape');
         await row.locator('.visit-person:focus').waitFor();
         assert.equal(await sheet.isVisible(), false);

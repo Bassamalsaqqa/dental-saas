@@ -11,6 +11,7 @@
     const dock = pane.parentElement;
     const tools = pane.querySelector('[data-visit-tools]');
     const title = pane.querySelector('h2');
+    const more = pane.querySelector('[data-visit-more]');
     const narrow = window.matchMedia('(max-width:62rem)');
     const rows = [...document.querySelectorAll('.visit-entry')];
     let selected = null;
@@ -49,8 +50,10 @@
       link('file', reviewed && person.hasAttribute('data-file') ? person.href : null);
       link('edit', reviewed ? selected.dataset.editHref : null);
       const view = tools.querySelector('.visit-action-group a:not(.encounter-btn):not([data-assign-chair])');
-      if (view) view.textContent = config.dataset.visitDetails;
-      link('details', view ? null : details.href);
+      // A stale visit keeps its single recovery link directly beside the alert.
+      if (view) view.hidden = reviewed;
+      more.hidden = !reviewed;
+      link('details', reviewed ? details.href : null);
       // The clinician can reopen a linked note after the desk handoff. Never offer a
       // second draft or add another copy of an existing in-chair action.
       const {encounterType, encounterUrl, encounterLabel} = selected.dataset;
@@ -65,6 +68,9 @@
       selected = null;
       row.removeAttribute('data-selected');
       row.querySelector('.visit-person').setAttribute('aria-expanded', 'false');
+      more.open = false;
+      const view = tools.querySelector('.visit-action-group a[hidden]');
+      if (view) view.hidden = false;
       row.querySelector('.visit-action-slot').append(tools.firstElementChild);
       pane.hidden = true;
       if (sheet.open) sheet.close();
@@ -370,6 +376,7 @@
       message.id = 'visit-handoff-message';
       message.textContent = getScopedAriaLabel(configEl.dataset.visitStarted, name);
       const link = action.cloneNode(true);
+      link.hidden = false;
       link.setAttribute('aria-describedby', message.id);
       if (!link.classList.contains('encounter-btn')) {
         link.textContent = configEl.dataset.visitDetails;
@@ -499,7 +506,7 @@
 
         if (panel !== activePanel) continue;
         const toolbar = document.querySelector('.visit-filters-bar');
-        if (toolbar) toolbar.hidden = counts.all === 0;
+        if (toolbar) toolbar.hidden = upcoming || counts.all === 0;
         filterButtons.forEach(btn => {
           const key = btn.dataset.filter;
           const count = btn.querySelector('.filter-count');
@@ -694,7 +701,7 @@
               if (['arrived', 'ready'].includes(startingStage) && confirmedStatus === 'in_chair' && showHandoff(row, actionCell)) return;
               moveFocusWhenRowDisappears(row);
             } else if (actionCell) {
-              const newActionBtn = actionCell.querySelector('button, a');
+              const newActionBtn = actionCell.querySelector('button, a:not([hidden])') || actionCell.closest('[data-visit-pane]')?.querySelector('summary');
               if (newActionBtn) {
                 newActionBtn.focus();
               }
@@ -711,7 +718,7 @@
             const reason = row.dataset.reviewRequired === 'true' ? config.reviewChanged : config.statusStale;
             staleNotice.textContent = [getRowIdentity(row), config.labels[currentStatus], reason]
               .filter(Boolean).join(' · ');
-            const existing = actionCell?.querySelector('a');
+            const existing = actionCell?.querySelector('a:not([hidden])');
             if (isHidden || !existing || existing.classList.contains('encounter-btn')) {
               staleNotice.appendChild(buildViewLink(row.dataset.visitId, getRowIdentity(row)));
             }
@@ -730,7 +737,7 @@
               }
             } else if (actionCell) {
               actionCell.appendChild(staleNotice);
-              const activeInteractive = actionCell.querySelector('button, a');
+              const activeInteractive = actionCell.querySelector('button, a:not([hidden])') || actionCell.closest('[data-visit-pane]')?.querySelector('summary');
               if (activeInteractive) {
                 if (follow) activeInteractive.focus();
               } else {

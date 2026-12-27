@@ -256,6 +256,8 @@ function querySelectorAll(root, selector) {
     }
     const input = sel.match(/^input\[name="(\w+)"\]$/);
     if (input) return el.tagName === 'INPUT' && el.name === input[1];
+    if (sel === 'a:not([hidden])') return el.tagName === 'A' && !el.hidden;
+    if (sel === 'button, a:not([hidden])') return el.tagName === 'BUTTON' || (el.tagName === 'A' && !el.hidden);
     if (sel === 'button, a') {
       return el.tagName === 'BUTTON' || el.tagName === 'A';
     }
@@ -320,7 +322,7 @@ function addInspector(container) {
     get: () => names.at(-1) || '',
     set: name => names.push(name),
   });
-  for (const key of ['visit-tools', 'dismiss-visit', 'status', 'time', 'date', 'duration', 'type',
+  for (const key of ['visit-tools', 'visit-more', 'dismiss-visit', 'status', 'time', 'date', 'duration', 'type',
     'code', 'phone', 'doctor', 'room', 'details-link', 'encounter-link']) {
     const field = pane.appendChild(createElement(key.endsWith('-link') ? 'A' : 'DIV'));
     field.setAttribute('data-' + key, '');
@@ -666,6 +668,7 @@ async function runTests() {
       h.context.window.StudioFilterVisits();
     };
     switchTab(true);
+    assert.equal(h.filterBar.hidden, true);
     assert.equal(h.visitFilter.value, 'all');
     assert.equal(h.panelUpcoming.firstElementChild.hidden, false);
     assert.equal(h.btnWait.hidden, true);
@@ -673,6 +676,7 @@ async function runTests() {
     h.context.window.StudioFilterVisits('confirmed');
     assert.equal(h.panelUpcoming.firstElementChild.hidden, true);
     switchTab(false);
+    assert.equal(h.filterBar.hidden, false);
     assert.equal(h.visitFilter.value, 'waiting');
     assert.equal(h.btnWait.hidden, false);
     assert.equal(h.visitFilter.firstElementChild.disabled, false);

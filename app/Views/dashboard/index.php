@@ -147,7 +147,7 @@ $renderUnavailable = static function (): void { ?>
           </button>
         </div>
 
-        <div class="visit-filters-bar" role="group" <?= $countAll === 0 ? 'hidden' : '' ?> aria-label="<?= esc(lang('Studio.filtered')) ?>">
+        <div class="visit-filters-bar" role="group" <?= $countAll === 0 || $studioInitialTab === 'upcoming' ? 'hidden' : '' ?> aria-label="<?= esc(lang('Studio.filtered')) ?>">
           <div class="filter-group" role="radiogroup" aria-label="<?= esc(lang('Studio.filtered')) ?>">
             <button type="button" class="filter-btn active" data-filter="all" role="radio" aria-checked="true">
               <span><?= esc(lang('Studio.deskAll')) ?></span>
@@ -402,9 +402,12 @@ $renderUnavailable = static function (): void { ?>
             <div data-visit-tools></div>
             <div class="visit-focus-links">
               <?php if ($studioCanViewPatients): ?><a data-file-link hidden><?= $studioIcon('user') ?><?= esc(lang('Studio.deskFile')) ?></a><?php endif ?>
-              <?php if ($studioCanEditVisits): ?><a data-edit-link hidden><?= $studioIcon('calendar') ?><?= esc(lang('Studio.deskEdit')) ?></a><?php endif ?>
               <a data-encounter-link hidden><?= $studioIcon('chart') ?><span></span></a>
-              <a data-details-link hidden><?= $studioIcon('eye') ?><?= esc(lang('Studio.visitDetails')) ?></a>
+              <details data-visit-more>
+                <summary><?= esc(lang('Studio.patientMoreActions')) ?></summary>
+                <?php if ($studioCanEditVisits): ?><a data-edit-link hidden><?= $studioIcon('calendar') ?><?= esc(lang('Studio.deskEdit')) ?></a><?php endif ?>
+                <a data-details-link hidden><?= $studioIcon('eye') ?><?= esc(lang('Studio.visitDetails')) ?></a>
+              </details>
             </div>
           </section>
         </div>
@@ -416,11 +419,14 @@ $renderUnavailable = static function (): void { ?>
           ['appointments', 'appointments?view=all&status=recent_missed', 'recover', 'calendar', $studioRecovery['count'] ?? null],
           ['treatments', 'treatments?accepted_page=1#accepted-treatments', 'accepted', 'tooth', $studioAccepted['count'] ?? null],
       ], static fn($queue) => $v4Can($queue[0], 'view'));
+      // Keep the configured order within each group. Missing counts need attention before known zeros.
+      $priority = static fn($queue) => $queue[4] === null ? 1 : ((int)$queue[4] > 0 ? 0 : 2);
+      usort($queues, static fn($a, $b) => $priority($a) <=> $priority($b));
       if ($queues): ?>
         <div class="attention-rail">
           <h2 id="attention-title"><?= esc(lang('Studio.deskFollow')) ?></h2>
           <?php foreach ($queues as [, $url, $label, $icon, $count]): ?>
-            <a class="attention-queue-link attention-queue-link--<?= $label ?>" <?= $count === 0 ? 'data-quiet' : '' ?> href="<?= esc(base_url($url), 'attr') ?>">
+            <a class="attention-queue-link attention-queue-link--<?= $label ?>" <?= $count === null ? 'data-unavailable' : ((int)$count === 0 ? 'data-quiet' : '') ?> href="<?= esc(base_url($url), 'attr') ?>">
               <?= $studioIcon($icon) ?>
               <span><?= esc(lang($label === 'notes' ? 'Studio.deskSign' : 'Studio.'.$label.'Task')) ?></span>
               <span class="attention-queue-count" dir="ltr"><?= $count === null ? '—' : (int) $count ?></span>
