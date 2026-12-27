@@ -2,7 +2,7 @@
 <?= $this->section('content') ?>
 <h1><?= esc(lang('ReceiptLink.creditRetry')) ?></h1>
 <p><bdi><?= esc(trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? ''))) ?></bdi></p>
-<p class="form-notice" role="alert"><?= esc(lang('ReceiptLink.creditUncertain')) ?></p>
+<p class="form-notice" role="alert"><?= esc(lang($scanMismatch ? 'ReceiptLink.creditScanMismatch' : 'ReceiptLink.creditUncertain')) ?></p>
 <form method="post" action="<?= esc(site_url('finance/store'), 'attr') ?>" enctype="multipart/form-data">
     <?= csrf_field() ?>
     <?= view('components/studio_context') ?>

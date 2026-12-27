@@ -178,6 +178,7 @@ class MockNode {
       if (s === 'form' || s === 'p' || s === 'ul' || s === 'a' || s === 'button' || s === 'input' || s === 'select' || s === 'textarea' || s === 'dialog') return this.tagName === s.toUpperCase();
       if (s.startsWith('#')) return this.id === s.slice(1);
       if (s.startsWith('.')) return this.classList.contains(s.slice(1));
+      if (s === '[data-invoice-label]') return this.hasAttribute('data-invoice-label');
       if (s === '[data-finance-calc]') return this.hasAttribute('data-finance-calc');
       if (s === '[data-clinical-charge-picker]') return this.hasAttribute('data-clinical-charge-picker');
       if (s === '[data-clinical-charge-total]') return this.hasAttribute('data-clinical-charge-total');
@@ -322,7 +323,11 @@ class MockNode {
       section.append(offer);
       form.elements = {transaction_type:typeSelect, patient_id:node('select', {value:'8'})};
       doc.createElement = node;
-      Object.assign(credit, {toggle, panel, rows, confirm, output});
+      const submit = node('button', {'data-invoice-label':''});
+      submit.dataset.invoiceLabel = 'Issue invoice';
+      offer.dataset.submit = 'Use credit';
+      form.append(submit);
+      Object.assign(credit, {toggle, panel, rows, confirm, output, submit});
     }
     form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker, section);
     doc.append(form);
@@ -367,7 +372,7 @@ class MockNode {
     const patient = form.form.elements.patient_id;
     confirm.checked = true;
     patient.value = '';
-    patient.fire('change');
+    patient.fire('patientselection');
     assert.equal(panel.disabled, true);
     assert.equal(form.form.dataset.appliedCredit, '');
     patient.value = '8';
@@ -402,6 +407,22 @@ class MockNode {
     assert.equal(toggle.checked, false);
     assert.equal(rows.children[0].querySelector('input').value, '');
     assert.deepEqual(requests, ['/finance/checkout-credit/8','/finance/checkout-credit/10']);
+    toggle.checked = true;
+    toggle.fire('change');
+    confirm.checked = true;
+    assert.equal(credit.submit.textContent, 'Use credit');
+    patient.value = '';
+    patient.fire('change');
+    assert.equal(credit.submit.textContent, 'Issue invoice');
+    assert.equal(toggle.checked, false);
+    assert.equal(confirm.checked, false);
+    assert.equal(rows.children.length, 0);
+    assert.equal(form.form.dataset.appliedCredit, '');
+    patient.value = '10';
+    patient.fire('change');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.slice(1), ['/finance/checkout-credit/10','/finance/checkout-credit/10']);
+    assert.equal(rows.children[0].querySelector('input').value, '');
     const stale = {fetch:credit.fetch, draft:{7:{revision:'a',amount:'4.00'}, 9:{revision:'old',amount:'12.00'}}};
     runFinanceCalc('invoice', stale);
     await new Promise(resolve => setImmediate(resolve));

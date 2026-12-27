@@ -29,6 +29,7 @@ namespace {
         private array $temporary = [];
         public function getPost(?string $key=null): mixed { return $key === null ? $this->post : ($this->post[$key] ?? null); }
         public function getGet(string $key): mixed { return null; }
+        public function set(string $key, mixed $value): void { $this->values[$key] = $value; }
         public function get(string $key): mixed { return $this->values[$key] ?? null; }
         public function getTempKeys(): array { return array_keys($this->temporary); }
         public function setTempdata(string $key, array $value, int $ttl): void { $this->temporary[$key] = $value; }
@@ -94,6 +95,12 @@ namespace {
         '_check_scan_sha256'=>null, 'rendered_context'=>StudioContext::marker($fixture)];
     $draft = FinanceCreateRetry::income($fixture, 12, 7)['draft'];
     expect($draft['credit_amounts'] === $fixture->post['initial_credit']['rows'], 'Keep source revisions including blank receipts');
+    foreach (['revision'=>'bad', 'amount'=>[], 'extra'=>'unexpected'] as $field=>$bad) {
+        $originalRows = $fixture->post['initial_credit']['rows'];
+        $fixture->post['initial_credit']['rows'][12][$field] = $bad;
+        expect(!isset(FinanceCreateRetry::income($fixture, 12, 7)['draft']['credit_amounts']), 'Discard partial credit map');
+        $fixture->post['initial_credit']['rows'] = $originalRows;
+    }
     $payload = $fixture->post;
     unset($payload['checkout_request_key']);
     $exact = FinanceCreateRetry::creditRequest($payload, $fixture->post['checkout_request_key']);
@@ -105,5 +112,13 @@ namespace {
         FormRetry::take($fixture, 'finance/create', $page['languageRetry'], false);
         throw new RuntimeException('Reused credit retry');
     } catch (CodeIgniter\Exceptions\PageNotFoundException) {}
+    $deadline = time() + 20;
+    $next = FormRetry::issue($fixture, 'finance/create', $exact, $deadline);
+    expect(FormRetry::take($fixture, 'finance/create', $next)['until'] === $deadline, 'Wrong scan cannot extend retry');
+    FinanceCreateRetry::trackCredit($fixture, $token, time() - 1);
+    expect(FinanceCreateRetry::expiredCredit($fixture, $token), 'Recognize scoped expiry');
+    expect(!FinanceCreateRetry::expiredCredit($fixture, $next), 'Unknown token stays denied');
+    $fixture->values['active_clinic_id'] = 19;
+    expect(!FinanceCreateRetry::expiredCredit($fixture, $token), 'Cross-clinic expiry stays denied');
     echo "Finance creation fields, draft separation, language and provider recovery passed.\n";
 }

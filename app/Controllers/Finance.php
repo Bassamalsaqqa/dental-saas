@@ -1089,6 +1089,9 @@ class Finance extends BaseController
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             }
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            if (!$income && FinanceCreateRetry::expiredCredit(session(), $this->request->getGet('retry'))) {
+                return $this->expiredCreditHistory();
+            }
             if ($income || $this->request->getGet('receipt_return') !== '1') throw $e;
             return redirect()->to(site_url('finance/create?transaction_type=payment'))->with('error', lang('ReceiptHandoff.expired'));
         }
@@ -1096,7 +1099,9 @@ class Finance extends BaseController
             if (!$this->canCheckoutCredit()) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             $patient = $this->patientModel->where('clinic_id', $clinicId)->find((int)$retry['creditRequest']['patient_id']);
             if (!$patient) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            FinanceCreateRetry::trackCredit(session(), $retry['languageRetry'], $retry['until']);
             return $this->renderCreation('finance/credit_retry', [
+                'scanMismatch'=>!empty($retry['scanMismatch']),
                 'patient'=>$patient,
                 'title'=>lang('ReceiptLink.creditRetry'),
                 'reattach'=>isset($retry['creditRequest']['_check_scan_sha256']),
@@ -1662,15 +1667,21 @@ class Finance extends BaseController
             && $this->hasActorPermission('finance', 'edit') && $this->hasActorPermission('patients', 'view');
     }
 
+    private function expiredCreditHistory()
+    {
+        if (!$this->canCheckoutCredit()) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        return redirect()->to(site_url('finance'), 303)->with('error', lang('ReceiptLink.creditExpired'));
+    }
+
     public function checkoutCredit($id)
     {
         $clinic = (int)session('active_clinic_id');
         $patient = \App\Services\ClinicSchedulingSettings::positiveInt($id);
         $this->response->noCache();
-        if (!$patient || !$this->canCheckoutCredit() || !$this->patientModel->where('clinic_id', $clinic)->find($patient)) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
-        }
         try {
+            if (!$patient || !$this->canCheckoutCredit() || !$this->patientModel->where('clinic_id', $clinic)->find($patient)) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
             $receipts = new \App\Services\ReceiptAllocation($this->db);
             $receipts->requireWriteSchema();
             $this->settlementRequests()->requireSchema();
@@ -1678,6 +1689,12 @@ class Finance extends BaseController
             $sources = $unit ? $receipts->availableSources($clinic, $patient, $unit, $this->dbClinicToday($clinic), true) : [];
         } catch (\App\Services\FinanceSettlementConflict $error) {
             return $this->settlementConflict($error);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+            throw $denied;
+        } catch (\Throwable) {
+            log_message('error', 'Checkout credit unavailable.');
+            return $this->response->setStatusCode(503)->setJSON(['success'=>false,
+                'error'=>'SETTLEMENT_CONTEXT_UNAVAILABLE', 'message'=>lang('Finance.settlementConflictHelp')]);
         }
         $limit = $receipts::MAX_LEG_COUNT;
         $rows = [];
@@ -1689,7 +1706,12 @@ class Finance extends BaseController
     {
         $token = $this->request->getPost('credit_retry');
         if ($token !== null) {
-            $retry = FormRetry::take(session(), 'finance/create', $token, false);
+            try {
+                $retry = FormRetry::take(session(), 'finance/create', $token, false);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+                if (!FinanceCreateRetry::expiredCredit(session(), $token)) throw $denied;
+                return $this->expiredCreditHistory();
+            }
             $original = $retry['creditRequest'] ?? null;
             if (!$original || !$this->canCheckoutCredit()) {
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -1697,7 +1719,8 @@ class Finance extends BaseController
             $scan = $this->request->getFile('check_scan');
             $digest = $scan && $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : null;
             if ($digest !== $original['_check_scan_sha256']) {
-                return $this->rejectCreation(['path'=>'finance/create', 'creditRequest'=>$original]);
+                return $this->rejectCreation(['path'=>'finance/create', 'creditRequest'=>$original,
+                    'until'=>$retry['until'], 'scanMismatch'=>true]);
             }
             unset($original['_check_scan_sha256']);
             // The session owns all terms. Ignore extra browser fields and re-run store's normal guards.
@@ -2111,7 +2134,9 @@ class Finance extends BaseController
                     return redirect()->to(site_url('finance'))->with('error', lang('Finance.settlementConflictHelp'));
                 }
                 // Preserve the exact claim, including consumed sources and now-billed charges.
-                return $this->rejectCreation(FinanceCreateRetry::creditRequest($payload, $this->request->getPost('checkout_request_key')));
+                $claim = FinanceCreateRetry::creditRequest($payload, $this->request->getPost('checkout_request_key'));
+                if ($this->retryingCredit) $claim['until'] = $retry['until'];
+                return $this->rejectCreation($claim);
             }
             if ($usingCredit && $checkoutService && !$checkoutClaim) {
                 // A conflicting key or unverifiable prior result may already identify an invoice.
@@ -2593,7 +2618,14 @@ class Finance extends BaseController
                 $query['tab'] = 'finances';
             }
         }
-        $query['retry'] = FormRetry::issue(session(), $path, $retry);
+        if (isset($retry['creditRequest'])) {
+            $until = $retry['until'] ?? time() + FormRetry::TTL;
+            if ($until <= time()) return $this->expiredCreditHistory();
+            $query['retry'] = FormRetry::issue(session(), $path, $retry, $until);
+            FinanceCreateRetry::trackCredit(session(), $query['retry'], $until);
+        } else {
+            $query['retry'] = FormRetry::issue(session(), $path, $retry);
+        }
         return redirect()->to(site_url($destination) . '?' . http_build_query($query));
     }
 

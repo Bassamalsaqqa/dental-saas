@@ -378,7 +378,21 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
       confirm.checked = false;
       form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
     });
-    patient.addEventListener('change', refresh);
+    patient.addEventListener('change', () => {
+      // The picker emits change for Clear and patientselection during a temporary search.
+      if (!patient.value) {
+        generation++;
+        active = '';
+        draft = {};
+        inputs = [];
+        edited = toggle.checked = confirm.checked = false;
+        offer.hidden = label.hidden = retry.hidden = true;
+        status.textContent = label.querySelector('bdi').textContent = '';
+        rows.replaceChildren();
+        preview();
+      }
+      refresh();
+    });
     patient.addEventListener('patientselection', refresh);
     form.addEventListener('finance:totalsUpdated', sync, true);
   };

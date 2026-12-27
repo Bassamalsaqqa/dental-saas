@@ -13,6 +13,8 @@ return [
     'creditRolledBack' => 'No credit was applied. Review your amounts and try again.',
     'creditPeriodClosed' => 'No credit was applied. Today is in a closed period. Ask the clinic manager to review the period.',
     'creditReviewRequired' => 'No credit was applied. Check the invoice, receipt balances and currency with the clinic manager before reviewing again.',
+    'creditExpired' => 'This retry has expired. Check the transaction history for the invoice before trying again.',
+    'creditScanMismatch' => 'The attachment does not match. Use the original check scan, or leave the file empty if you originally sent none.',
     'creditUncertain' => 'We couldn’t confirm the result. Retry this exact request or check the account history before making any changes.',
     'creditReplayed' => 'This request was recorded earlier. Nothing was applied again. Check the current balances and history for later changes.',
     'creditUsed' => 'Used',

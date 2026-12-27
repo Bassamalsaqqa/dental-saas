@@ -43,6 +43,21 @@ final class FinanceCreateRetry
         return compact('path', 'draft') + ['receipt' => $receipt ? (string) $receipt['id'] : null];
     }
 
+    /** Only a scoped digest and deadline survive expiry. Never keep the claim past its TTL. */
+    public static function trackCredit(object $session, string $token, int $until): void
+    {
+        $deadlines = $session->get('credit_retry_deadlines') ?? [];
+        $deadlines[hash('sha256', StudioContext::marker($session) . $token)] = $until;
+        $session->set('credit_retry_deadlines', array_slice($deadlines, -16, null, true));
+    }
+
+    public static function expiredCredit(object $session, mixed $token): bool
+    {
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/D', $token)) return false;
+        $key = hash('sha256', StudioContext::marker($session) . $token);
+        return ($session->get('credit_retry_deadlines')[$key] ?? PHP_INT_MAX) <= time();
+    }
+
     /** Keep the canonical checkout separate from the editable draft. Only the scoped token goes to the browser. */
     public static function creditRequest(array $payload, string $key): array
     {
@@ -114,9 +129,13 @@ final class FinanceCreateRetry
             $rows = $post['initial_credit']['rows'] ?? null;
             if ($type === 'invoice' && is_array($rows) && count($rows) <= \App\Services\ReceiptAllocation::MAX_LEG_COUNT) {
                 foreach ($rows as $id=>$row) {
-                    if (is_int($id) && $id > 0 && is_string($row['amount'] ?? null) && strlen($row['amount']) <= 18
+                    if (is_int($id) && $id > 0 && is_array($row) && count($row) === 2
+                        && is_string($row['amount'] ?? null) && preg_match('/^(?:[0-9]{1,10}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})?$/D', $row['amount'])
                         && is_string($row['revision'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $row['revision'])) {
                         $draft['credit_amounts'][$id] = ['revision'=>$row['revision'], 'amount'=>$row['amount']];
+                    } else {
+                        unset($draft['credit_amounts']);
+                        break;
                     }
                 }
             }
