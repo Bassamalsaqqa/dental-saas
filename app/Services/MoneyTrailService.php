@@ -189,7 +189,7 @@ class MoneyTrailService
         );
     }
 
-    private function financeRows(int $clinicId, array $where): array
+    private function documentSources(): \CodeIgniter\Database\BaseBuilder
     {
         $builder = $this->db->table('finances f');
         $exams = 'f.examination_id';
@@ -199,7 +199,21 @@ class MoneyTrailService
                 . ' AND ft.clinic_id = f.clinic_id AND ft.patient_id = f.patient_id', 'left');
             $exams .= ", CASE WHEN f.source_entity_type = 'examination' THEN f.source_entity_id END, ft.examination_id";
         }
-        $builder->select(ExaminationError::predicate($this->db, 'f.clinic_id', $exams) . ' AS entered_in_error', false)
+        return $builder->select(ExaminationError::predicate($this->db, 'f.clinic_id', $exams) . ' AS entered_in_error', false);
+    }
+
+    public function documentNeedsReview(array $invoice): bool
+    {
+        if (empty($invoice['examination_id']) && !in_array($invoice['source_entity_type'] ?? '', ['examination','treatment'], true)) {
+            return false;
+        }
+        return (bool)$this->documentSources()->where(['f.clinic_id'=>$invoice['clinic_id'], 'f.id'=>$invoice['id']])
+            ->get()->getRow('entered_in_error');
+    }
+
+    private function financeRows(int $clinicId, array $where): array
+    {
+        $builder = $this->documentSources()
             ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
             ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
             ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
@@ -229,12 +243,12 @@ class MoneyTrailService
                 $source = ($invoice['source_entity_type'] ?? '') === $kind
                     ? (int)$invoice['source_entity_id'] : (int)($invoice[$kind.'_id'] ?? 0);
                 if (!$allowed || !$source) continue;
-                $record = $this->db->table($kind.'s')
-                    ->join('patients p', "p.id = {$kind}s.patient_id AND p.clinic_id = {$kind}s.clinic_id AND p.deleted_at IS NULL")
-                    ->where(['p.clinic_id'=>$clinic, 'p.id'=>$patient, $kind.'s.id'=>$source]);
-                if ($this->db->fieldExists('deleted_at', $kind.'s')) $record->where($kind.'s.deleted_at', null);
-                $exam = $kind === 'examination' ? 'examinations.id' : 'treatments.examination_id';
-                $record->where(ExaminationError::predicate($this->db, $kind.'s.clinic_id', $exam).' = 0', null, false);
+                $record = $this->db->table($kind.'s src')
+                    ->join('patients p', "p.id = src.patient_id AND p.clinic_id = src.clinic_id AND p.deleted_at IS NULL")
+                    ->where(['p.clinic_id'=>$clinic, 'p.id'=>$patient, 'src.id'=>$source]);
+                if ($this->db->fieldExists('deleted_at', $kind.'s')) $record->where('src.deleted_at', null);
+                $exam = $kind === 'examination' ? 'src.id' : 'src.examination_id';
+                $record->where(ExaminationError::predicate($this->db, 'src.clinic_id', $exam).' = 0', null, false);
                 if (!$record->countAllResults()) continue;
                 $lines[] = ['finance_id'=>$id, 'linked_'.$kind=>$source];
             }
@@ -282,8 +296,8 @@ class MoneyTrailService
         $builder->select(ExaminationError::chargePredicate($this->db, 'ccl') . ' AS entered_in_error', false);
         if ($invoice) {
             $rows = $builder->select('u.first_name AS provider_first_name, u.last_name AS provider_last_name')
-                ->join('users u', 'u.id = ccl.provider_user_id AND EXISTS (
-                    SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = ccl.clinic_id AND cu.user_id = u.id
+                ->join($this->db->escapeIdentifiers($this->db->prefixTable('users')).' u', 'u.id = ccl.provider_user_id AND EXISTS (
+                    SELECT 1 FROM '.$this->db->escapeIdentifiers($this->db->prefixTable('clinic_users')).' cu WHERE cu.clinic_id = ccl.clinic_id AND cu.user_id = u.id
                 )', 'left', false)
                 ->orderBy('ccl.service_date')->orderBy('ccl.id')->get()->getResultArray();
             // Retain billed values even when old patient references disagree. Never expose another chart.

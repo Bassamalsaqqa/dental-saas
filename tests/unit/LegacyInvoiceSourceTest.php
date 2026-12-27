@@ -1,0 +1,43 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Services\ExaminationError;
+use App\Services\MoneyTrailService;
+use CodeIgniter\Test\CIUnitTestCase;
+
+final class LegacyInvoiceSourceTest extends CIUnitTestCase
+{
+    #[\PHPUnit\Framework\Attributes\TestWith([''])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['qa_'])]
+    public function testLegacyInvoiceAndCorrectionLinks(string $prefix): void
+    {
+        $db = \Config\Database::connect(['DBDriver'=>'SQLite3', 'database'=>':memory:', 'DBPrefix'=>$prefix, 'DBDebug'=>true], false);
+        $db->query("CREATE TABLE {$prefix}finances (id, clinic_id, patient_id, examination_id, source_entity_type, source_entity_id)");
+        $db->query("CREATE TABLE {$prefix}examination_note_addenda (clinic_id, examination_id, reason)");
+        $db->query("CREATE TABLE {$prefix}patients (id, clinic_id, deleted_at)");
+        $db->query("CREATE TABLE {$prefix}examinations (id, clinic_id, patient_id)");
+        $db->query("CREATE TABLE {$prefix}treatments (id, clinic_id, patient_id, examination_id)");
+        $db->query("INSERT INTO {$prefix}patients VALUES (7,1,NULL)");
+        $db->query("INSERT INTO {$prefix}examinations VALUES (9,1,7)");
+        $db->query("INSERT INTO {$prefix}treatments VALUES (3,1,7,9), (4,2,7,9), (5,1,8,9)");
+        $db->query("INSERT INTO {$prefix}examination_note_addenda VALUES (1,9,?), (2,10,?)", [ExaminationError::REASON,ExaminationError::REASON]);
+        $trail = new MoneyTrailService($db);
+        foreach ([[9,null,null,true],[null,'examination',9,true],[null,'treatment',3,true],
+            [null,'manual',9,false],[null,'examination',10,false],[null,'treatment',4,false],[null,'treatment',5,false]] as $id=>$case) {
+            [$exam,$type,$source,$blocked] = $case;
+            $row = ['id'=>$id+1,'clinic_id'=>1,'patient_id'=>7,'examination_id'=>$exam,
+                'source_entity_type'=>$type,'source_entity_id'=>$source];
+            $db->table('finances')->insert($row);
+            self::assertSame($blocked,$trail->documentNeedsReview($row));
+            self::assertSame([],$trail->correctionSources($row,true,true));
+        }
+        helper('navigation');
+        $db->query("INSERT INTO {$prefix}examinations VALUES (11,1,7)");
+        $links = $trail->correctionSources(['id'=>8,'clinic_id'=>1,'patient_id'=>7,'source_entity_type'=>'examination',
+            'source_entity_id'=>11],true,true);
+        self::assertCount(1,$links);
+        self::assertStringContainsString('examination/11',array_key_first($links));
+        $db->close();
+    }
+}

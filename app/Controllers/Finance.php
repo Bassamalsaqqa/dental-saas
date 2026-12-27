@@ -4831,7 +4831,7 @@ class Finance extends BaseController
     private function reviewInvoiceSource(array &$finance, ?array &$examination, array $lines): bool
     {
         if ($finance['transaction_type'] !== 'invoice' || (!array_filter(array_column($lines, 'entered_in_error'))
-            && !\App\Services\ExaminationError::blocked($this->db, (int)$finance['clinic_id'], (int)($finance['examination_id'] ?? 0), false))) {
+            && !(new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance))) {
             return false;
         }
         $examination = null;

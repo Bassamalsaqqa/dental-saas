@@ -44,19 +44,24 @@ class ClinicalAppointmentContextService
         return $appointment;
     }
 
+    private function table(string $name): string
+    {
+        return $this->db->escapeIdentifiers($this->db->prefixTable($name));
+    }
+
     /** Called within the clinical write transaction. Never infer a doctor from the actor or payee. */
     public function attribution(int $clinicId, int $patientId, ?array $visit, array $input): array
     {
         $revision = null;
         if ($visit) {
-            $result = $this->db->query('SELECT * FROM appointments
+            $result = $this->db->query('SELECT * FROM '.$this->table('appointments').'
                 WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
                 [$clinicId, $patientId, $visit['id']]);
             $locked = $result ? $result->getRowArray() : null;
             if (!$locked || AppointmentEffectiveSchedule::needsChair($locked)) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
             $head = null;
             if ((new AppointmentEffectiveSchedule($this->db))->ready()) {
-                $result = $this->db->query('SELECT revision, provider_user_id FROM appointment_schedule_amendments
+                $result = $this->db->query('SELECT revision, provider_user_id FROM '.$this->table('appointment_schedule_amendments').'
                     WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
                     [$clinicId, $visit['id']]);
                 if (!$result) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
@@ -87,9 +92,9 @@ class ClinicalAppointmentContextService
             'treatment' => 'treatment_id',
         };
         $suffix = $lock ? ' FOR UPDATE' : '';
-        if ($this->db->query("SELECT id FROM clinical_charge_lines WHERE clinic_id=? AND $column=?
+        if ($this->db->query("SELECT id FROM ".$this->table('clinical_charge_lines')." WHERE clinic_id=? AND $column=?
             AND (finance_id IS NOT NULL OR status='invoiced') LIMIT 1$suffix", [$clinic, $id])->getRowArray()) return true;
-        return $kind === 'examination' && $this->db->query("SELECT id FROM finances
+        return $kind === 'examination' && $this->db->query("SELECT id FROM ".$this->table('finances')."
             WHERE clinic_id=? AND examination_id=? LIMIT 1$suffix", [$clinic, $id])->getRowArray() !== null;
     }
 
@@ -97,7 +102,7 @@ class ClinicalAppointmentContextService
     public function assertTreatmentPatientChange(int $clinic, int $id): void
     {
         if (!$this->db->transDepth || $this->billed($clinic, 'treatment', $id, true)
-            || $this->db->query('SELECT id FROM inventory_usage WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
+            || $this->db->query('SELECT id FROM '.$this->table('inventory_usage').' WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
                 [$clinic, $id])->getRowArray()) {
             throw new DomainException(lang('Treatment.patientLinked'));
         }
@@ -150,9 +155,9 @@ class ClinicalAppointmentContextService
             }
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
             if ($visit && $model instanceof \App\Models\ExaminationModel && $this->db->query(
-                $this->db->table('examinations')->select('id')
+                $this->db->table('examinations e')->select('id')
                     ->where(['clinic_id' => $clinicId, 'patient_id' => $row['patient_id'], 'appointment_id' => $visit['id'], 'deleted_at' => null])
-                    ->where('NOT ' . ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id', true), null, false)
+                    ->where('NOT ' . ExaminationError::predicate($this->db, 'e.clinic_id', 'e.id', true), null, false)
                     ->whereIn('status', $model::VISIT_STATUSES)->limit(1)->getCompiledSelect() . ' FOR UPDATE'
             )->getRowArray()) {
                 throw new DomainException(lang('DoctorScheduleSettings.existingExam'));
