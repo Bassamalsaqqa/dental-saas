@@ -126,7 +126,8 @@ final class FinanceBookedCurrency
             $unit = $data->booked_currency;
             $id = $data->receipt_id ?? null;
             // An expense edit without a new payment writes two nulls.
-            if ($action === 'update' && property_exists($data, 'receipt_id') && $id === null && $unit === null) continue;
+            if ($action === 'update' && $documentType === 'expense' && property_exists($data, 'receipt_id')
+                && $id === null && $unit === null) continue;
             if (!in_array($unit, self::UNITS, true)) return null;
             if ($id === null) {
                 if (!in_array($action, ['create', 'currency_evidence'], true)) return null;
@@ -134,7 +135,7 @@ final class FinanceBookedCurrency
                 continue;
             }
             $id = ClinicSchedulingSettings::positiveInt($id, PHP_INT_MAX);
-            if (!$id) return null;
+            if (!$id || (string)$id !== (string)$data->receipt_id) return null;
             // Expense creation books the document and its initial payment in one event,
             // including historic entries predating the initial_expense_payment detail.
             if ($action === 'create') {
@@ -248,15 +249,16 @@ final class FinanceBookedCurrency
         $actions = implode("','", self::BOOKING_EVENTS);
         $units = implode("','", self::UNITS);
         // Match bookingProof. Compare canonical text before any numeric conversion.
+        $expense = "EXISTS (SELECT 1 FROM {$documents} doc
+            WHERE doc.clinic_id=booking.clinic_id AND doc.id=booking.entity_id AND doc.transaction_type='expense')";
         $invalid = "CASE
             WHEN booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' THEN 1
             WHEN {$recorded} IS NULL THEN booking.action='currency_evidence'
-            WHEN booking.action='update' AND JSON_TYPE({$raw})='NULL' AND JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency'))='NULL' THEN 0
+            WHEN booking.action='update' AND JSON_TYPE({$raw})='NULL' AND JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency'))='NULL' AND {$expense} THEN 0
             WHEN BINARY {$recorded} NOT IN ('{$units}') THEN 1
             WHEN {$absent} THEN booking.action NOT IN ('create','currency_evidence')
             WHEN JSON_TYPE({$raw}) NOT IN ('INTEGER','STRING') THEN 1
-            WHEN booking.action='create' AND NOT EXISTS (SELECT 1 FROM {$documents} doc
-                WHERE doc.clinic_id=booking.clinic_id AND doc.id=booking.entity_id AND doc.transaction_type='expense') THEN 1
+            WHEN booking.action='create' AND NOT {$expense} THEN 1
             ELSE NOT EXISTS (SELECT 1 FROM {$payments} paid
                 WHERE paid.clinic_id=booking.clinic_id AND paid.finance_id=booking.entity_id
                     AND paid.id BETWEEN 1 AND ".PHP_INT_MAX." AND BINARY {$proved}=CAST(paid.id AS CHAR)) END";

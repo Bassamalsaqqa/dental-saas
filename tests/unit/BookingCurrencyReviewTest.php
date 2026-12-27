@@ -94,9 +94,9 @@ final class BookingCurrencyReviewTest extends TestCase
         self::assertSame('unresolved', $run([], [$setting], [$created])['decision']);
         self::assertSame([0=>['ILS'],1=>['ILS']], \App\Services\FinanceBookedCurrency::bookingProof([$created], 'expense'));
         self::assertSame('unresolved', $run([], [$setting], [['metadata'=>'{"booked_currency":null}'] + $audit])['decision']);
-        self::assertSame('verified', $run([], [$setting], [
-            ['action'=>'update','metadata'=>'{"booked_currency":null,"receipt_id":null}'] + $audit,
-        ])['decision']);
+        $edit = ['action'=>'update','metadata'=>'{"booked_currency":null,"receipt_id":null}'] + $audit;
+        self::assertSame('unresolved', $run([], [$setting], [$edit])['decision']);
+        self::assertSame([], \App\Services\FinanceBookedCurrency::bookingProof([$edit], 'expense'));
         foreach (['1x', true, 1.0, '01', '9999999999999999999999'] as $invalid) {
             try {
                 $run(['finance_id'=>$invalid]);
