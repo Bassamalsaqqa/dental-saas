@@ -191,3 +191,51 @@ if (!function_exists('ui_badge_text')) {
         return ui_mb_upper(ui_mb_substr($value, 0, max(1, $length)));
     }
 }
+
+function money_trail_label(?string $type): string
+{
+    $type = trim((string) $type);
+    if ($type === '') {
+        return lang('UI.patientNa');
+    }
+    $label = lang('Finance.' . $type);
+    return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
+}
+
+function money_trail_provider(array $row): string
+{
+    $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
+    if ($name !== '') {
+        return $name;
+    }
+    $snapshot = trim((string) ($row['provider_name_snapshot'] ?? ''));
+    return $snapshot !== '' ? $snapshot : lang('UI.moneyTrailProvider');
+}
+
+function inventory_usage_summary(array $row): string
+{
+    $items = json_decode((string) ($row['items_used'] ?? ''), true);
+    if (!is_array($items) || $items === []) {
+        return lang('UI.moneyTrailInventoryUsage');
+    }
+
+    $labels = [];
+    foreach (array_slice($items, 0, 2) as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+        $name = trim((string) ($item['item_name'] ?? ''));
+        $qty = trim((string) ($item['quantity_used'] ?? ''));
+        if ($name === '') {
+            continue;
+        }
+        $labels[] = $qty !== '' ? $name . ' x' . $qty : $name;
+    }
+
+    if ($labels === []) {
+        return lang('UI.moneyTrailInventoryUsage');
+    }
+
+    $remaining = count($items) - count($labels);
+    return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
+}

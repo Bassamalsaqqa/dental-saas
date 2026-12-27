@@ -142,42 +142,9 @@ $sameDayClinicalByDate = [];
 $inventoryUsageByTreatmentId = [];
 $inventoryUsageByExaminationId = [];
 
-$providerPayoutName = static function (array $row): string {
-    $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-    if ($name !== '') {
-        return $name;
-    }
+$providerPayoutName = money_trail_provider(...);
 
-    $snapshot = trim((string) ($row['provider_name_snapshot'] ?? ''));
-    return $snapshot !== '' ? $snapshot : lang('UI.moneyTrailProvider');
-};
-
-$inventoryUsageSummary = static function (array $row): string {
-    $items = json_decode((string) ($row['items_used'] ?? ''), true);
-    if (!is_array($items) || $items === []) {
-        return lang('UI.moneyTrailInventoryUsage');
-    }
-
-    $labels = [];
-    foreach (array_slice($items, 0, 2) as $item) {
-        if (!is_array($item)) {
-            continue;
-        }
-        $name = trim((string) ($item['item_name'] ?? ''));
-        $qty = trim((string) ($item['quantity_used'] ?? ''));
-        if ($name === '') {
-            continue;
-        }
-        $labels[] = $qty !== '' ? $name . ' x' . $qty : $name;
-    }
-
-    if ($labels === []) {
-        return lang('UI.moneyTrailInventoryUsage');
-    }
-
-    $remaining = count($items) - count($labels);
-    return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
-};
+$inventoryUsageSummary = inventory_usage_summary(...);
 
 if (isset($workspace_history)) {
     $sameDayClinicalByDate = $workspace_history['same_day'];

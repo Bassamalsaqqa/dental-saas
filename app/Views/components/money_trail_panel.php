@@ -12,32 +12,10 @@ $returnTo = $return_to ?? null;
 
 $moneyLabel = static fn(string $key): string => lang('UI.' . $key);
 $formatMoney = static fn($value, $unit): string => \App\Services\ProviderCurrencySummary::native($value, $unit);
-$financeType = static function (?string $type): string {
-    $type = trim((string) $type);
-    if ($type === '') {
-        return lang('UI.patientNa');
-    }
-    $label = lang('Finance.' . $type);
-    return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
-};
+$financeType = money_trail_label(...);
 $financeRowAmount = \App\Services\MoneyTrailService::financeTotal(...);
-$providerName = static function (array $row): string {
-    $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-    if ($name !== '') {
-        return $name;
-    }
-    $snapshot = trim((string) ($row['provider_name_snapshot'] ?? ''));
-    return $snapshot !== '' ? $snapshot : lang('UI.moneyTrailProvider');
-};
-$providerStatusLabel = static function (?string $status): string {
-    $status = trim((string) $status);
-    if ($status === '') {
-        return lang('UI.patientNa');
-    }
-
-    $label = lang('Finance.' . $status);
-    return $label === 'Finance.' . $status ? ucfirst(str_replace('_', ' ', $status)) : $label;
-};
+$providerName = money_trail_provider(...);
+$providerStatusLabel = money_trail_label(...);
 $stats = [];
 if ($chargeLines) $stats[$moneyLabel('moneyTrailCapturedWork')] = $summary['captured_charges_display'] ?? '—';
 if ($payoutRows) {

@@ -124,32 +124,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             $billedInventoryUsageByTreatmentId[$usageTreatmentId][] = $usageRow;
         }
     }
-    $summarizeInventoryUsage = static function (array $row): string {
-        $items = json_decode((string) ($row['items_used'] ?? ''), true);
-        if (!is_array($items) || $items === []) {
-            return lang('UI.moneyTrailInventoryUsage');
-        }
-
-        $labels = [];
-        foreach (array_slice($items, 0, 2) as $item) {
-            if (!is_array($item)) {
-                continue;
-            }
-            $name = trim((string) ($item['item_name'] ?? ''));
-            $qty = trim((string) ($item['quantity_used'] ?? ''));
-            if ($name === '') {
-                continue;
-            }
-            $labels[] = $qty !== '' ? $name . ' x' . $qty : $name;
-        }
-
-        if ($labels === []) {
-            return lang('UI.moneyTrailInventoryUsage');
-        }
-
-        $remaining = count($items) - count($labels);
-        return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
-    };
+    $summarizeInventoryUsage = inventory_usage_summary(...);
     $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang($isInvoice ? 'Finance.invoiceSettlementOverview' : 'Finance.transactionSummary');
     $recordPaymentTitle = $isExpense ? lang('Finance.recordExpensePayment') : lang('Finance.recordInvoicePayment');
     $markFullyPaidLabel = $isExpense ? lang('Finance.markExpenseAsFullyPaid') : lang('Finance.markInvoiceAsFullyPaid');

@@ -67,6 +67,35 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         ]);
     }
 
+    public function testTrailLabelsAndTimelineSearch(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            self::assertSame(lang('UI.patientNa'), money_trail_label('  '));
+            self::assertSame('Legacy type', money_trail_label(' legacy_type '));
+            self::assertSame(lang('Finance.payment'), money_trail_label('payment'));
+            self::assertSame(lang('UI.moneyTrailProvider'), money_trail_provider([]));
+            $provider = ['id' => 9, 'finance_id' => 7, 'created_at' => '2026-10-15', 'provider_name_snapshot' => ' Former '];
+            self::assertSame('Former', money_trail_provider($provider));
+            $provider += ['provider_first_name' => ' Lina', 'provider_last_name' => 'Ali '];
+            self::assertSame('Lina Ali', money_trail_provider($provider));
+            foreach (['{', '[]', '[null,{},{"item_name":"Third"}]'] as $json) {
+                self::assertSame(lang('UI.moneyTrailInventoryUsage'), inventory_usage_summary(['items_used' => $json]));
+            }
+            $usage = ['id' => 10, 'treatment_id' => 3, 'usage_date' => '2026-10-14',
+                'items_used' => '[null,{"item_name":" شاش ","quantity_used":"0"},{"item_name":"Third"}]'];
+            self::assertSame('شاش x0 +2', inventory_usage_summary($usage));
+            $context = ['patientContextReturnTo' => 'patient/1', 'providerPayoutName' => money_trail_provider(...),
+                'inventoryUsageSummary' => inventory_usage_summary(...),
+                'moneyTrailForPatient' => ['provider_payouts' => [$provider], 'inventory_usage_rows' => [$usage]]];
+            foreach (['provider_payout' => ['Lina Ali', $provider], 'inventory_usage' => ['شاش x0', $usage]] as $type => [$query, $row]) {
+                $key = ['event_type' => $type, 'id' => $row['id'], 'event_at' => $row['created_at'] ?? $row['usage_date'],
+                    'source_rank' => array_search($type, \App\Services\PatientWorkspaceHistoryService::TYPES, true), 'source_order' => 0];
+                $page = \App\Services\PatientWorkspaceTimelinePresenter::page($context, [$key], null, $query);
+                self::assertSame([$row['id']], array_column($page['items'], 'id'));
+            }
+        });
+    }
+
     public function testOnlyMatchedChargeReferencesLinkToInvoices(): void
     {
         $this->bilingual(function (string $locale): void {
