@@ -223,7 +223,7 @@ final class FinanceBookedCurrency
         $proved = "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))";
         $actions = implode("','", self::BOOKING_EVENTS);
         $scope = $receipt === null
-            ? "(booking.action='create' OR (booking.action='currency_evidence' AND ({$proved} IS NULL OR JSON_TYPE(JSON_EXTRACT(booking.metadata, '$.receipt_id'))='NULL')))"
+            ? "(booking.action='create' OR (booking.action='currency_evidence' AND ({$proved} IS NULL OR JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))='NULL')))"
             : "booking.action IN ('{$actions}') AND {$proved}=CAST({$receipt} AS CHAR)";
         $at = $this->at($clinic, $bookedAt);
         return "COALESCE((SELECT CASE WHEN COUNT(DISTINCT BINARY {$recorded})=1

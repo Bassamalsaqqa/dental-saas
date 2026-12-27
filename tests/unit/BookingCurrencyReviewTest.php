@@ -80,10 +80,38 @@ final class BookingCurrencyReviewTest extends TestCase
             self::assertSame('unresolved', $run([], $bad)['decision']);
         }
         $audit = ['clinic_id'=>7,'entity_id'=>1,'entity_type'=>'finance','action'=>'currency_evidence'];
+        foreach (['0', '[]', '{"booked_currency":"ILS","receipt_id":"01"}'] as $raw) {
+            self::assertSame('unresolved', $run([], [], [['metadata'=>$raw] + $audit])['decision']);
+        }
+        self::assertSame('unresolved', $run([], [], [
+            ['action'=>'payment','metadata'=>'{"booked_currency":"ILS"}'] + $audit,
+        ])['decision']);
+        foreach (['1x', true, 1.0, '01', '9999999999999999999999'] as $invalid) {
+            try {
+                $run(['finance_id'=>$invalid]);
+                self::fail('Malformed parent accepted.');
+            } catch (\InvalidArgumentException $error) {
+                self::assertNotEmpty($error->getMessage());
+            }
+        }
         $proof = $run([], [], [['metadata'=>'{"booked_currency":"ILS","receipt_id":1}'] + $audit]);
         self::assertSame(['attested_history','audit'], array_column($proof['rows'],'evidence'));
         self::assertSame('contradictory', $run([], [], [['metadata'=>'{"booked_currency":"EUR"}'] + $audit])['decision']);
         self::assertSame('unresolved', $run([], [], [['metadata'=>'{'] + $audit])['decision']);
+    }
+
+    public function testConflictingVerifiedSiblingsAndAmbiguousLocalTimeAreExcluded(): void
+    {
+        $report = BookingCurrencyReview::preview(7, [], [
+            ['id'=>'1','finance_id'=>'2','booked_currency'=>'ILS'] + self::RECEIPT,
+            ['id'=>2,'finance_id'=>2,'booked_currency'=>'USD','currency'=>'USD'] + self::RECEIPT,
+        ]);
+        self::assertSame(['contradictory'=>2], $report['counts']);
+        self::assertSame([], $report['totals_cents']);
+        $zone = new \DateTimeZone('America/New_York');
+        $report = BookingCurrencyReview::group(7, [['through'=>'2026-11-01'] + self::HISTORY], $zone, $zone,
+            ['id'=>1,'transaction_type'=>'invoice','created_at'=>'2026-11-01 01:30:00'] + self::RECEIPT, [], [], []);
+        self::assertSame('unresolved', $report['decision']);
     }
 
     public function testConversionUsesExactStoredRateAndHalfCentBoundary(): void
@@ -101,7 +129,8 @@ final class BookingCurrencyReviewTest extends TestCase
     public function testRejectsWrongClinicDuplicateRecordsAndBadEvidence(): void
     {
         $row = ['id'=>1] + self::RECEIPT;
-        foreach ([[[], [$row,$row]], [[], [['clinic_id'=>8] + $row]],
+        foreach ([[[], [$row,['id'=>2,'finance_id'=>1] + self::RECEIPT]], [[['source'=>"\xff"] + self::HISTORY], [$row]],
+            [[], [$row,$row]], [[], [['clinic_id'=>8] + $row]],
             [[['clinic_id'=>8] + self::HISTORY], [$row]], [[['source'=>''] + self::HISTORY], [$row]]] as [$history,$rows]) {
             try {
                 BookingCurrencyReview::preview(7, $history, $rows);

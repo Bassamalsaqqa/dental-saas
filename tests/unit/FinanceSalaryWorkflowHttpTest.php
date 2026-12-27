@@ -8686,10 +8686,30 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNull($units->documentUnit($this->clinic, $id));
         try {
             $recover(['through'=>'2025-01-01']+$range, ['from'=>'2025-01-02','source'=>"\xff"]+$range);
-            self::fail('Invalid second source must roll back document evidence.');
-        } catch (\JsonException) {
-            self::assertNull($units->documentUnit($this->clinic, $id));
+            self::fail('Invalid source must fail before writing evidence.');
+        } catch (\InvalidArgumentException) {
+            self::assertSame(0, $events());
         }
+        $inserts = 0;
+        $fail = static function ($query) use (&$inserts) {
+            $sql = str_replace('`', '', (string)$query);
+            if (stripos($sql, 'INSERT INTO activity_logs') !== false && str_contains($sql, 'currency_evidence')
+                && ++$inserts === 2) {
+                throw new \RuntimeException('Synthetic second evidence failure');
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $fail);
+        try {
+            $recover($range);
+            self::fail('Expected second evidence failure.');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Synthetic second evidence failure', $error->getMessage());
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $fail);
+        }
+        self::assertSame(2, $inserts);
+        self::assertSame(0, $events());
+        self::assertNull($units->documentUnit($this->clinic, $id));
         $payment = $db->table('finance_payments');
         $payment->where('id',$receipt)->update(['exchange_rate'=>2]);
         self::assertSame('unresolved', $recover($range));

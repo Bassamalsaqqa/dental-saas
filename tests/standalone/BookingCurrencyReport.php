@@ -6,7 +6,7 @@ use App\Services\InvoiceCorrectionMoney as Money;
 
 // Fixed synthetic examples only. No application bootstrap, connection, input or apply mode.
 if (PHP_SAPI !== 'cli' || $argc !== 1) exit(2);
-foreach (['BookingCurrencyReview','FinanceBookedCurrency','InvoiceCorrectionMoney'] as $service) {
+foreach (['ClinicSchedulingSettings','BookingCurrencyReview','FinanceBookedCurrency','InvoiceCorrectionMoney'] as $service) {
     require dirname(__DIR__, 2)."/app/Services/$service.php";
 }
 

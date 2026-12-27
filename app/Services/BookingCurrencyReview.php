@@ -10,6 +10,12 @@ namespace App\Services;
  */
 final class BookingCurrencyReview
 {
+    private static function id(mixed $value): int
+    {
+        return ClinicSchedulingSettings::positiveInt($value, PHP_INT_MAX)
+            ?? throw new \InvalidArgumentException('Invalid currency evidence identity.');
+    }
+
     public static function preview(int $clinic, array $ranges, iterable $records): array
     {
         return self::classify($clinic, $ranges, $records, true);
@@ -19,19 +25,21 @@ final class BookingCurrencyReview
     {
         if ($clinic < 1) throw new \InvalidArgumentException('Invalid clinic.');
         foreach ($ranges as $range) {
-            if (($range['clinic_id'] ?? null) !== $clinic
+            if (self::id($range['clinic_id'] ?? null) !== $clinic
                 || !self::day($range['from'] ?? null) || !self::day($range['through'] ?? null)
                 || $range['from'] > $range['through'] || !is_string($range['source'] ?? null)
-                || trim($range['source']) === '' || !self::unit($range['unit'] ?? null)) {
+                || !preg_match('//u', $range['source']) || trim($range['source']) === '' || !self::unit($range['unit'] ?? null)) {
                 throw new \InvalidArgumentException('Invalid clinic currency history.');
             }
         }
 
-        $rows = $counts = $totals = $groups = $blocked = [];
+        $rows = $counts = $totals = $groups = $blocked = $groupUnits = [];
+        $grouped = null;
         foreach ($records as $record) {
-            $id = $record['id'] ?? null;
-            if (($record['clinic_id'] ?? null) !== $clinic || !is_int($id)
-                || $id < 1 || isset($rows[$id])) {
+            $id = self::id($record['id'] ?? null);
+            $grouped ??= array_key_exists('finance_id', $record);
+            if (self::id($record['clinic_id'] ?? null) !== $clinic || isset($rows[$id])
+                || $grouped !== array_key_exists('finance_id', $record)) {
                 throw new \InvalidArgumentException('Expected one row per clinic record.');
             }
             $day = $record['booking_day'] ?? null;
@@ -85,12 +93,8 @@ final class BookingCurrencyReview
                 $status = 'unresolved';
                 $unit = null;
             }
-            // A receipt and its siblings must be recoverable together. A verified foreign
-            // booking stays visible in its own unit, but cannot join an ILS repair.
-            $group = array_key_exists('finance_id', $record) ? $record['finance_id'] : $id;
-            if ((!is_int($group) && !is_string($group)) || !preg_match('/^[1-9][0-9]*$/D', (string)$group)) {
-                throw new \InvalidArgumentException('Invalid currency review group.');
-            }
+            $group = $grouped ? self::id($record['finance_id']) : $id;
+            $groupUnits[$group] = ($groupUnits[$group] ?? []) + $units;
             $groups[$id] = $group;
             if ($status === 'contradictory') {
                 $blocked[$group] = 'contradictory';
@@ -105,7 +109,11 @@ final class BookingCurrencyReview
             $status = $row['status'];
             $unit = $row['unit'];
             $amount = $row['amount_cents'];
-            if ($status === 'inferable' && isset($blocked[$groups[$id]])) {
+            if (count($groupUnits[$groups[$id]]) > 1) {
+                $blocked[$groups[$id]] = $rows[$id]['status'] = $status = 'contradictory';
+                $rows[$id]['reason'] = 'conflicting_units';
+                $rows[$id]['unit'] = $unit = null;
+            } elseif ($status === 'inferable' && isset($blocked[$groups[$id]])) {
                 $rows[$id]['status'] = $status = $blocked[$groups[$id]] === 'foreign' ? 'contradictory' : $blocked[$groups[$id]];
                 $rows[$id]['reason'] = 'blocked_by_sibling';
                 $rows[$id]['unit'] = $unit = null;
@@ -138,44 +146,55 @@ final class BookingCurrencyReview
 
     private static function timestamp(mixed $stamp, \DateTimeZone $zone): ?\DateTimeImmutable
     {
-        if (!is_string($stamp) || !self::day(substr($stamp, 0, 10))) return null;
+        if (!is_string($stamp) || strlen($stamp) !== 19 || !self::day(substr($stamp, 0, 10)) || str_contains($stamp, "\0")) return null;
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $stamp, $zone);
-        return $date && $date->format('Y-m-d H:i:s') === $stamp ? $date : null;
+        if (!$date || $date->format('Y-m-d H:i:s') !== $stamp) return null;
+        // A wall clock time during a backward transition can denote two instants.
+        $instant = $date->getTimestamp();
+        foreach ($zone->getTransitions($instant - 86400, $instant + 86400) ?: [] as $transition) {
+            $candidate = $instant + $date->getOffset() - $transition['offset'];
+            if ($candidate !== $instant && $date->setTimestamp($candidate)->format('Y-m-d H:i:s') === $stamp) return null;
+        }
+        return $date;
     }
 
     /** One complete synthetic document and all its settlements. No connection or writes. */
     public static function group(int $clinic, array $ranges, \DateTimeZone $storedZone, \DateTimeZone $clinicZone,
         array $parent, array $payments, array $settings, array $events): array
     {
-        $id = (int)($parent['id'] ?? 0);
+        $id = self::id($parent['id'] ?? null);
         foreach ($settings as $setting) {
-            if ((int)$setting['clinic_id'] !== $clinic || $setting['setting_key'] !== 'currency') {
+            if (self::id($setting['clinic_id'] ?? null) !== $clinic || $setting['setting_key'] !== 'currency') {
                 throw new \InvalidArgumentException('Wrong currency setting scope.');
             }
         }
         $malformed = false;
         foreach ($events as $event) {
-            if ((int)$event['clinic_id'] !== $clinic || $event['entity_type'] !== 'finance'
-                || (int)$event['entity_id'] !== $id || !in_array($event['action'], FinanceBookedCurrency::BOOKING_EVENTS, true)) {
+            if (self::id($event['clinic_id'] ?? null) !== $clinic || $event['entity_type'] !== 'finance'
+                || self::id($event['entity_id'] ?? null) !== $id || !in_array($event['action'], FinanceBookedCurrency::BOOKING_EVENTS, true)) {
                 throw new \InvalidArgumentException('Wrong booking event scope.');
             }
-            $metadata = json_decode($event['metadata'] ?? '', true);
-            $receipt = $metadata['receipt_id'] ?? null;
-            if ((!empty($event['metadata']) && !is_array($metadata))
-                || ($event['action'] === 'currency_evidence' && !isset($metadata['booked_currency']))
-                || (isset($metadata['booked_currency']) && $receipt !== null
-                    && ((!is_int($receipt) && !is_string($receipt)) || !preg_match('/^[1-9][0-9]*$/D', (string)$receipt)))) {
+            $raw = $event['metadata'] ?? null;
+            $metadata = is_string($raw) ? json_decode($raw) : null;
+            if ($raw !== null && !is_object($metadata)) {
+                $malformed = true;
+                continue;
+            }
+            if (($event['action'] === 'currency_evidence' && !isset($metadata->booked_currency))
+                || (isset($metadata->booked_currency) && (isset($metadata->receipt_id)
+                    ? !ClinicSchedulingSettings::positiveInt($metadata->receipt_id, PHP_INT_MAX)
+                    : !in_array($event['action'], ['create', 'currency_evidence'], true)))) {
                 $malformed = true;
             }
         }
-        $proof = FinanceBookedCurrency::bookingProof($events);
+        $proof = $malformed ? [] : FinanceBookedCurrency::bookingProof($events);
         $setting = $settings[0] ?? [];
         $since = self::timestamp($setting['updated_at'] ?? $setting['created_at'] ?? null, $storedZone);
         $records = $details = $seen = $units = [];
         foreach (array_merge([$parent], array_values($payments)) as $index=>$entry) {
-            $key = $index ? (int)$entry['id'] : 0;
-            if ($id < 1 || (int)$entry['clinic_id'] !== $clinic || isset($seen[$key])
-                || ($index && ($key < 1 || (int)$entry['finance_id'] !== $id))) {
+            $key = $index ? self::id($entry['id'] ?? null) : 0;
+            if ($id < 1 || self::id($entry['clinic_id'] ?? null) !== $clinic || isset($seen[$key])
+                || ($index && ($key < 1 || self::id($entry['finance_id'] ?? null) !== $id))) {
                 throw new \InvalidArgumentException('Invalid document or receipt identity.');
             }
             $seen[$key] = true;
@@ -203,7 +222,7 @@ final class BookingCurrencyReview
             $kind = ($index ? 'receipt.' : 'document.') . (is_string($type) ? $type : 'unknown');
             $records[$index] = ['clinic_id'=>$clinic, 'id'=>$index+1, 'finance_id'=>$id, 'booking_day'=>$day,
                 'booked_currency'=>$booked, 'related_units'=>$values] + $entry;
-            $details[$index] = ['kind'=>$kind, 'id'=>(int)$entry['id'], 'receipt_id'=>$key ?: null,
+            $details[$index] = ['kind'=>$kind, 'id'=>self::id($entry['id'] ?? null), 'receipt_id'=>$key ?: null,
                 'booking_day'=>$day, 'recorded_unit'=>$booked, 'evidence'=>$source, 'evidence_units'=>$values,
                 'currency'=>$entry['currency'] ?? null, 'amount_original'=>$entry['amount_original'] ?? null,
                 'exchange_rate'=>$entry['exchange_rate'] ?? null];
