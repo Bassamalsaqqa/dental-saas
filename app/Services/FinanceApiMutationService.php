@@ -224,13 +224,13 @@ class FinanceApiMutationService
 
             (new InvoiceReminderService($this->db))->assertNoProcessingForMutation($clinicId, $id);
 
-            if (in_array($existing['transaction_type'] ?? '', ReceiptAllocation::DIRECT_TYPES, true)) {
-                $payload = ReceiptAllocation::preserveServiceType($payload);
-            }
-
             if (array_intersect_key($payload, array_flip(ReceiptAllocation::EDITABLE_DETAILS))
                 && (new MoneyTrailService($this->db))->documentNeedsReview($existing, true)) {
-                $payload = MoneyTrailService::preserveConcealedDetails($payload, $existing);
+                $payload = MoneyTrailService::preserveConcealedDetails($payload);
+            }
+
+            if (in_array($existing['transaction_type'] ?? '', ReceiptAllocation::DIRECT_TYPES, true)) {
+                $payload = ReceiptAllocation::preserveServiceType($payload);
             }
 
             // Preserve explicit FX inputs before removing identical roundtrip fields.

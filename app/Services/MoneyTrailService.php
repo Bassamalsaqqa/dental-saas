@@ -256,13 +256,12 @@ class MoneyTrailService
     }
 
     /** An API client may send the display copy back. It never replaces the stored evidence. */
-    public static function preserveConcealedDetails(array $payload, array $original): array
+    public static function preserveConcealedDetails(array $payload): array
     {
-        $visible = self::concealDocument($original);
+        $visible = self::concealDocument([]);
         foreach (ReceiptAllocation::EDITABLE_DETAILS as $field) {
             if (!array_key_exists($field, $payload)) continue;
-            if (!InvoiceLifecyclePolicy::sameValue($field, $payload[$field], $visible[$field])
-                && !InvoiceLifecyclePolicy::sameValue($field, $payload[$field], $original[$field] ?? null)) {
+            if ($payload[$field] !== $visible[$field]) {
                 throw new \DomainException(lang('Finance.sourceReviewRequired'));
             }
             unset($payload[$field]);

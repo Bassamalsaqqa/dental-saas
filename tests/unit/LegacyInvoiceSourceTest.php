@@ -12,11 +12,19 @@ final class LegacyInvoiceSourceTest extends CIUnitTestCase
     {
         $original = ['description'=>'Private', 'notes'=>'Evidence', 'service_type'=>'treatment', 'service_details'=>'Source'];
         $copy = MoneyTrailService::concealDocument($original);
-        self::assertSame(['id'=>1], MoneyTrailService::preserveConcealedDetails($copy + ['id'=>1], $original));
-        self::assertSame([], MoneyTrailService::preserveConcealedDetails($original, $original));
+        self::assertSame(['id'=>1], MoneyTrailService::preserveConcealedDetails($copy + ['id'=>1]));
+        self::assertSame([], MoneyTrailService::preserveConcealedDetails([]));
+        foreach ($original as $field=>$hidden) {
+            foreach ([$hidden, 'Replacement', null] as $value) {
+                try {
+                    MoneyTrailService::preserveConcealedDetails([$field=>$value]);
+                    self::fail('Only the displayed placeholder may round-trip');
+                } catch (\DomainException $error) {
+                    self::assertSame(lang('Finance.sourceReviewRequired'), $error->getMessage());
+                }
+            }
+        }
         self::assertSame('Evidence', $original['notes']);
-        $this->expectException(\DomainException::class);
-        MoneyTrailService::preserveConcealedDetails(['notes'=>'Replacement'], $original);
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith([''])]
