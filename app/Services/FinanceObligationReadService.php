@@ -368,8 +368,8 @@ final class FinanceObligationReadService
         $sql = $this->projection($clinic, $asOf, true);
         $issued = $this->issuedSince($from, $asOf);
         return $this->db->query("SELECT id, transaction_id, COALESCE(transaction_date, DATE(created_at)) issued_on,
-                booked_currency, CASE WHEN history_unknown=0 THEN gross-credits END billed
-            FROM ({$sql}) balances WHERE {$issued} AND payment_status<>'cancelled'
+                booked_currency, CASE WHEN history_unknown=0 AND payment_status IS NOT NULL THEN gross-credits END billed
+            FROM ({$sql}) balances WHERE {$issued} AND (history_unknown OR COALESCE(payment_status,'')<>'cancelled')
             ORDER BY issued_on DESC, id DESC LIMIT {$limit} OFFSET {$offset}")->getResultArray();
     }
 

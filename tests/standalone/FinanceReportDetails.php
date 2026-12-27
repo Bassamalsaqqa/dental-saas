@@ -1,5 +1,15 @@
 <?php
 // Exercise the Studio report and export contract with synthetic rows, no framework or database.
+namespace App\Services {
+    class FinanceObligationReadService {
+        public function billedInvoices(): array {
+            return [
+                ['transaction_id'=>'INV-2','issued_on'=>'2024-02-20','booked_currency'=>' ils ','billed'=>'12.50'],
+                ['transaction_id'=>'INV-3','issued_on'=>'2024-02-21','booked_currency'=>'?','billed'=>null],
+            ];
+        }
+    }
+}
 namespace App\Controllers {
     class BaseController { protected $request; }
     trait ClinicalPrint {}
@@ -75,6 +85,11 @@ namespace {
     }
     foreach (['en','ar'] as $locale) {
         foreach (['Finance','Studio'] as $group) $labels[$group] = require APPPATH . "Language/$locale/$group.php";
+        $csv = (new ReflectionMethod($report, 'billingExport'))->invoke($report, 1, '2024-02-15', '2024-03-10');
+        $lines = iterator_to_array($csv);
+        check(str_getcsv($lines[3])[3] === 'ILS', 'Normalized billed currency');
+        check(array_slice(str_getcsv(trim($lines[4])), 2) === [lang('Finance.providerCurrencyUnavailable'),
+            lang('Finance.providerCurrencyUnknown')], 'Unavailable billed evidence');
         foreach (['billed','gross_collections'] as $detail) {
             $html = $report->render($detail,true);
             preg_match_all('/href="([^"]+)"/', $html, $links);
