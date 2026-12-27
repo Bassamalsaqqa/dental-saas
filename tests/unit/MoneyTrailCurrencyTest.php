@@ -67,6 +67,20 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         ]);
     }
 
+    public function testOnlyMatchedChargeReferencesLinkToInvoices(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $charge = ['status'=>'invoiced','currency'=>'ILS','net_production_amount'=>'10.00'];
+            $trail = $this->buildTrail([
+                ['id'=>1,'finance_id'=>1234,'matched_invoice'=>null] + $charge,
+                ['id'=>2,'finance_id'=>5678,'matched_invoice'=>5678] + $charge,
+            ]);
+            $html = html_entity_decode($this->renderTrail($trail, $locale === 'ar'), ENT_QUOTES | ENT_HTML5);
+            self::assertStringNotContainsString('finance/1234', $html);
+            self::assertStringContainsString('finance/5678', $html);
+        });
+    }
+
     public function testSingleKnownCurrencyPreservesScalarsAndNativeDisplay(): void
     {
         $this->bilingual(function (string $locale): void {

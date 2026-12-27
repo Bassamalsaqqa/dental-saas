@@ -130,7 +130,7 @@ class MoneyTrailService
             }
         }
 
-        foreach ($chargeLineFinanceIds ? $this->financeRows($clinicId, ['f.id'=>$chargeLineFinanceIds]) : [] as $row) {
+        foreach ($chargeLineFinanceIds ? $this->financeRows($clinicId, ['f.id'=>$chargeLineFinanceIds, 'f.patient_id'=>$treatment['patient_id']]) : [] as $row) {
             $row['context_note'] = 'clinical_charge_line';
             $financeRows[] = $row;
         }
@@ -157,15 +157,18 @@ class MoneyTrailService
         }
 
         $chargeLineRows = $this->chargeLineRows($clinicId, ['ccl.id' => $chargeLineIds]);
-        $financeIds = array_values(array_unique(array_filter(array_map(
-            static fn(array $row): int => (int) ($row['matched_invoice'] ?? 0),
-            $chargeLineRows
-        ))));
+        $owners = [];
+        foreach ($chargeLineRows as $line) {
+            if (!empty($line['matched_invoice'])) $owners[$line['matched_invoice']] = (int)$line['patient_id'];
+        }
         $treatmentIds = array_values(array_unique(array_filter(array_map(
             static fn(array $row): int => (int) ($row['treatment_id'] ?? 0),
             $chargeLineRows
         ))));
-        $financeRows = $financeIds ? $this->financeRows($clinicId, ['f.id' => $financeIds]) : [];
+        $financeRows = $owners ? array_values(array_filter(
+            $this->financeRows($clinicId, ['f.id'=>array_keys($owners)]),
+            static fn(array $row): bool => $owners[$row['id']] === (int)$row['patient_id']
+        )) : [];
         $financeIds = $this->ids($financeRows);
 
         return $this->buildTrail(
@@ -318,7 +321,7 @@ class MoneyTrailService
         if (!$this->includePayouts) return [];
         $builder = $this->db->table('provider_payouts pp')
             ->select('pp.*, f.transaction_id, f.transaction_type, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
-            ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
+            ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id AND f.patient_id = pp.patient_id', 'inner')
             ->join('users u', ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
@@ -327,7 +330,7 @@ class MoneyTrailService
         }
 
         if ($financeIds !== []) {
-            $builder->where('pp.patient_id = f.patient_id', null, false)->whereIn('pp.finance_id', $financeIds);
+            $builder->whereIn('pp.finance_id', $financeIds);
         } elseif ($where === []) {
             return [];
         }

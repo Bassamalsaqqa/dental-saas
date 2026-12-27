@@ -163,7 +163,9 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         self::assertTrue($this->db->table('patients')->insert($other));
         $otherId = $this->patientIds[] = (int)$this->db->insertID();
         $this->db->table('finances')->where('id',$invoice)->update(['patient_id'=>$otherId]);
-        $invalid = $checkout->review($clinic,$visit)['money_trail'];
+        $mismatch = $checkout->review($clinic,$visit);
+        self::assertSame('needs_review', $mismatch['billing_state']);
+        $invalid = $mismatch['money_trail'];
         foreach (['finance_rows','payment_rows','provider_payouts'] as $key) self::assertSame([], $invalid[$key]);
         self::assertSame([], $review()['document_ids']);
     }

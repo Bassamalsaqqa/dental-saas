@@ -206,7 +206,8 @@ final class AppointmentCheckoutService
             if (!empty($line['entered_in_error']) && empty($line['finance_id']) && $line['status'] !== 'invoiced') {
                 continue;
             }
-            if (!empty($line['charge_conflict']) || (($line['status'] ?? '') === 'invoiced' && empty($line['finance_id']))) {
+            if (!empty($line['charge_conflict']) || (!empty($line['finance_id']) && empty($line['matched_invoice']))
+                || (($line['status'] ?? '') === 'invoiced' && empty($line['finance_id']))) {
                 $billing = 'needs_review';
                 break;
             }
