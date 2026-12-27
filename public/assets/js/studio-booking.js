@@ -143,14 +143,18 @@ async function load(event) {
   time.disabled=!preserveSavedTime;feedback.textContent=message;feedback.hidden=false;retry.hidden=false;
   if(preserveSavedTime)markReady();
  }
- if(!date.value||!duration.value||duration.validity?.valid===false||!resource?.value||resource.disabled||!room?.value||room.disabled){
+ const partial = !config.editing && (!resource?.value || !room?.value);
+ if(!date.value||date.validity?.valid===false||!duration.value||duration.validity?.valid===false||!resource||resource.disabled||!room||room.disabled||
+    (config.editing && (!resource.value || !room.value))){
   if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
   options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
  }
  options([{value:'',label:config.labels.loading}]);time.disabled=true;
  try{
-  const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);url.searchParams.set('provider_user_id',resource.value);
-  url.searchParams.set('room_id',room.value);
+  const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);
+  if(partial)url.searchParams.set('partial','1');
+  if(resource.value)url.searchParams.set('provider_user_id',resource.value);
+  if(room.value)url.searchParams.set('room_id',room.value);
   if(config.editing)url.searchParams.set('intent','edit');
   else if(hasClinicalProcedure()){url.searchParams.set('intent','upcoming');const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');const procVal=String(procInput?.value??config.clinicalProcedureId??'').trim();if(/^[1-9]\d*$/.test(procVal))url.searchParams.set('clinical_procedure_id',procVal);}
   if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}
@@ -192,8 +196,13 @@ async function load(event) {
 time.addEventListener('change',()=>{
  if(suggestion) suggestion.hidden=true;
  if(time.value)feedback.hidden=true;
- if(config.editing)return;
- if(config.selectedTime)preferredTime=normalizeValidTime(time.value);
+ preferredTime=normalizeValidTime(time.value);
+});
+booking?.addEventListener?.('reset', () => {
+ request++;
+ abort?.abort();
+ initialized = false;
+ preferredTime = normalizeValidTime(config.selectedTime) || String(config.selectedTime || '');
 });
 walkIn?.addEventListener('change', load);
 booking?.addEventListener?.('studio:refresh-slots',load);

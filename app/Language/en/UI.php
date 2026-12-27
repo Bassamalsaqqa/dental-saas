@@ -926,6 +926,7 @@ return [
     'appointmentChairHelp' => 'These columns are named in Booking settings. Selecting a column does not assign a doctor account or create a provider payment.',
     'appointmentSelectDoctor' => 'Select doctor',
     'appointmentSelectTime' => 'Select time',
+    'appointmentSelectDateDuration' => 'Choose a date and duration first',
     'appointmentSelectPrerequisites' => 'Choose a doctor, room, date and duration first',
     'appointmentEnterValidDateFirst' => 'Enter a valid date first',
     'appointmentLoadingTimeSlots' => 'Loading time slots...',

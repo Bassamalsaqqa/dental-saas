@@ -929,6 +929,7 @@ return [
     'appointmentChairHelp' => 'تُسمّى هذه الأعمدة في إعدادات الحجز. اختيار عمود لا يعيّن حساب طبيب ولا ينشئ دفعة لمقدم خدمة.',
     'appointmentSelectDoctor' => 'اختر الطبيب',
     'appointmentSelectTime' => 'اختر الوقت',
+    'appointmentSelectDateDuration' => 'اختار التاريخ والمدة أولاً',
     'appointmentSelectPrerequisites' => 'اختر الطبيب والغرفة والتاريخ والمدة أولاً',
     'appointmentEnterValidDateFirst' => 'أدخل تاريخاً صحيحاً أولاً',
     'appointmentLoadingTimeSlots' => 'جارٍ تحميل الأوقات المتاحة...',

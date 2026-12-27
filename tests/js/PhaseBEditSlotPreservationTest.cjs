@@ -509,22 +509,32 @@ const flush = () => new Promise(r => setImmediate(r));
       const requests=[];
       mountStudioBooking(parsed,url=>new Promise(resolve=>requests.push({url:new URL(url),resolve})));
       if (scenario==='clinic-multiple' || scenario==='clinic-create') {
-        assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,0);checks+=3;
-        const choices = [[parsed.resourceEl,'11'], [parsed.roomEl,'31']];
+        assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,1);checks+=3;
+        const first = requests[0].url.searchParams;
+        assert.equal(first.get('partial'),'1');
+        assert.ok(!first.has('provider_user_id') && !first.has('room_id')); checks+=2;
+        const available = {ok:true,json:async()=>[{value:'10:15',display:'10:15'}]};
+        requests[0].resolve(available); await flush();
+        parsed.timeEl.value = '10:15';
+        parsed.timeEl.dispatchEvent({type:'change'});
+        const choices = [[parsed.resourceEl,'11','provider_user_id'], [parsed.roomEl,'31','room_id']];
         if (scenario === 'clinic-create') choices.reverse();
         parsed.durEl.value = '37';
         for (const [field, value] of choices) {
-          assert.equal(requests.length,0); checks++;
           field.value = value;
           field.dispatchEvent({type:'change'});
         }
-        assert.equal(requests.length,1); checks++;
-        assert.equal(requests[0].url.searchParams.get('duration'),'37'); checks++;
+        assert.equal(requests.length,3);
+        assert.equal(requests[1].url.searchParams.get(choices[0][2]),choices[0][1]);
+        assert.ok(!requests[1].url.searchParams.has(choices[1][2]));
+        assert.equal(requests[2].url.searchParams.get('duration'),'37'); checks+=4;
+        requests[2].resolve(available); await flush();
+        requests[1].resolve({ok:true,json:async()=>[]}); await flush();
+        assert.equal(parsed.timeEl.value,'10:15'); checks++;
         parsed.durEl.value = '481';
         parsed.durEl.validity = {valid:false};
         parsed.durEl.dispatchEvent({type:'input'});
-        assert.equal(parsed.timeEl.disabled,true);assert.equal(requests.length,1);checks+=2;
-        requests[0].resolve({ok:true,json:async()=>[]}); await flush();
+        assert.equal(parsed.timeEl.disabled,true);assert.equal(requests.length,3);checks+=2;
       }
       else if (scenario==='clinic-locked') { assert.equal(requests.length,0);assert.equal(parsed.roomEl.disabled,true);assert.equal(parsed.roomEl.value,'31');assert.ok(parsed.html.includes('Original room'));checks+=4; }
       else {

@@ -1559,10 +1559,10 @@ class Appointment extends BaseController
         };
 
         $editContextToken = $adviceIntent === 'edit' && is_string($rawEditContext) ? $rawEditContext : null;
-        $providerUserId = $this->request->getGet('provider_user_id');
+        $rawProvider = $this->request->getGet('provider_user_id');
 
         $duration = \App\Services\ClinicSchedulingSettings::positiveInt($duration, 480);
-        $providerUserId = $providerUserId === null || $providerUserId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($providerUserId);
+        $providerUserId = \App\Services\ClinicSchedulingSettings::positiveInt($rawProvider);
         $excludeId = $adviceIntent === 'edit' ? \App\Services\ClinicSchedulingSettings::positiveInt($rawExcludeId) : null;
         if (!$duration) {
             return $this->response->setStatusCode(422)->setJSON(['error' => lang('DoctorSchedulingOutcome.invalid')]);
@@ -1575,7 +1575,7 @@ class Appointment extends BaseController
             if ($rawProcedureId !== null && $rawProcedureId !== '' && $clinicalProcedureId === null) {
                 throw new \DomainException('INVALID_PROCEDURE');
             }
-            if ($rawRoom !== null && $roomId === null) {
+            if (($rawRoom !== null && $roomId === null) || ($rawProvider !== null && $providerUserId === null)) {
                 throw new \DomainException('RESOURCE_UNAVAILABLE');
             }
             $timeSlots = $this->schedulingService->availableSlots(
@@ -1588,7 +1588,8 @@ class Appointment extends BaseController
                 $editContextToken,
                 $roomId,
                 requireBookableResources: true,
-                intent: $adviceIntent
+                intent: $adviceIntent,
+                partialAdvice: $this->request->getGet('partial') === '1'
             );
         } catch (\DomainException $e) {
             [$code, $key] = match ($e->getMessage()) {

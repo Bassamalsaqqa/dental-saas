@@ -20,7 +20,14 @@ final class ClinicScheduleAvailabilityService
     public static function conflicts(array $visits, string $date, string $time, int $duration,
         DateTimeZone $zone, int $doctor, int $room, int $capacity): bool
     {
-        if ($capacity < 1 || self::validateAppointmentInterval($date, $time, $duration, $zone)) return true;
+        return self::conflictsForChoices($visits, $date, $time, $duration, $zone, [$doctor=>true], [$room=>true], $capacity);
+    }
+
+    /** Candidate maps are keyed by eligible ID. The same pair must be free throughout. */
+    public static function conflictsForChoices(array $visits, string $date, string $time, int $duration,
+        DateTimeZone $zone, array $doctors, array $rooms, int $capacity): bool
+    {
+        if (!$doctors || !$rooms || $capacity < 1 || self::validateAppointmentInterval($date, $time, $duration, $zone)) return true;
         $start = (int) substr($time, 0, 2) * 60 + (int) substr($time, 3, 2);
         $changes = [];
         foreach ($visits as $visit) {
@@ -31,8 +38,9 @@ final class ClinicScheduleAvailabilityService
             $until = $from + $length;
             if ($until >= 1440) return true;
             if ($from >= $start + $duration || $until <= $start) continue;
-            if (self::validateAppointmentInterval($date, substr($raw, 0, 5), $length, $zone)
-                || (int) $visit['provider_user_id'] === $doctor || (int) $visit['room_id'] === $room) return true;
+            if (self::validateAppointmentInterval($date, substr($raw, 0, 5), $length, $zone)) return true;
+            unset($doctors[(int) $visit['provider_user_id']], $rooms[(int) $visit['room_id']]);
+            if (!$doctors || !$rooms) return true;
             $changes[$from] = ($changes[$from] ?? 0) + 1;
             $changes[$until] = ($changes[$until] ?? 0) - 1;
         }

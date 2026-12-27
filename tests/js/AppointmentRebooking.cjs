@@ -66,5 +66,15 @@ class Option {
     await slots(4);
     assert(suggestion.hidden && !time.value);
     assert.equal(controls['booking-slot-feedback'].textContent, 'No times');
+    room.value = '';
+    room.dispatchEvent(new Event('change'));
+    requests[5].resolve({ok:false, json:async () => ({error:'Try again'})});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(controls['booking-slot-retry'].hidden, false);
+    controls['booking-slot-retry'].dispatchEvent(new Event('click'));
+    await slots(6, '11:45');
+    assert.equal(time.value, '11:45');
+    assert.equal(room.value, '');
+    assert.equal(provider.value, '3');
     console.log('Replacement slot selection and conflict recovery passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -997,7 +997,8 @@ class AppointmentSchedulingService
         ?string $editContextToken = null,
         ?int $roomId = null,
         bool $requireBookableResources = false,
-        string $intent = 'create'
+        string $intent = 'create',
+        bool $partialAdvice = false
     ): array {
         $validClinicId = ClinicSchedulingSettings::positiveInt($clinicId);
         $validDuration = ClinicSchedulingSettings::positiveInt($duration, 480);
@@ -1037,7 +1038,9 @@ class AppointmentSchedulingService
         $providers = array_column($context['providers'], null, 'user_id');
         $rooms = array_column($context['rooms'], null, 'id');
         $provider = $providers[$validProvId] ?? null;
-        if (!$provider || !isset($rooms[$roomId])) {
+        if (!$providers || !$rooms
+            || ((!$partialAdvice || $providerUserId !== null) && !$provider)
+            || ((!$partialAdvice || $roomId !== null) && !isset($rooms[$roomId]))) {
             if ($requireBookableResources) throw new DomainException('RESOURCE_UNAVAILABLE');
             return [];
         }
@@ -1055,6 +1058,8 @@ class AppointmentSchedulingService
         }
 
         $appointments = $this->reservations($validClinicId, $date, $validExcludeId, false);
+        $doctorChoices = $validProvId === null ? $providers : [$validProvId=>true];
+        $roomChoices = $roomId === null ? $rooms : [$roomId=>true];
         $slotIncrement = 15;
         $timeSlots = [];
 
@@ -1075,8 +1080,8 @@ class AppointmentSchedulingService
                     continue;
                 }
 
-                $hasOverlap = ClinicScheduleAvailabilityService::conflicts(
-                    $appointments, $date, $slotTime, $validDuration, $tz, $validProvId, $roomId, $capacity
+                $hasOverlap = ClinicScheduleAvailabilityService::conflictsForChoices(
+                    $appointments, $date, $slotTime, $validDuration, $tz, $doctorChoices, $roomChoices, $capacity
                 );
 
                 if (!$hasOverlap) {
@@ -1085,9 +1090,9 @@ class AppointmentSchedulingService
                         'display'            => function_exists('formatTime') ? formatTime($slotTime) : $slotTime,
                         'remaining_capacity' => 1,
                         'chair_capacity'     => 1,
-                        'chair_name'         => $provider['name'],
+                        'chair_name'         => $provider['name'] ?? null,
                         'provider_user_id'   => $validProvId,
-                        'doctor_name'        => $provider['name'],
+                        'doctor_name'        => $provider['name'] ?? null,
                         'room_id'            => $roomId,
                     ];
                 }

@@ -320,6 +320,34 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         self::assertSame(0,$this->memoryDb->transDepth);
     }
 
+    public function testPartialAdviceRequiresOneEligiblePairForTheWholeInterval(): void
+    {
+        $this->rooms[] = ['id'=>32,'clinic_id'=>7,'is_active'=>1,'name'=>'Room 2'];
+        $service = $this->service();
+        $slots = fn ($doctor=null, $room=null) => array_column($service->availableSlots(
+            7, '2026-12-02', 30, $doctor, roomId:$room, partialAdvice:true
+        ), null, 'value');
+        $this->rows = [$this->booked(['duration'=>15])];
+        $free = $slots()['10:00'];
+        self::assertNull($free['provider_user_id']);
+        self::assertNull($free['room_id']);
+        self::assertArrayHasKey('10:00', $slots(13));
+        self::assertArrayHasKey('10:00', $slots(null,32));
+        self::assertArrayNotHasKey('10:00', $slots(11));
+        self::assertArrayNotHasKey('10:00', $slots(null,31));
+        self::assertSame([], $slots(0));
+        self::assertSame([], $slots(null,99));
+        self::assertSame([], $service->availableSlots(7,'2026-12-02',30));
+        foreach ([[13,31],[11,32]] as [$doctor,$room]) {
+            $this->rows[1] = $this->booked(['id'=>41,'appointment_time'=>'10:15','duration'=>15,
+                'provider_user_id'=>$doctor,'room_id'=>$room]);
+            $day = $slots();
+            self::assertArrayNotHasKey('10:00', $day);
+            self::assertArrayHasKey('10:30', $day);
+        }
+        self::assertSame([], $this->writes);
+    }
+
     public function testIndependentDoctorAndRoomConflictsMatchReadOnlyAdviceAndReleaseAdjacency(): void
     {
         foreach ([[11,32],[12,31],[null,32],[12,null]] as [$doctor,$room]) {
