@@ -743,6 +743,7 @@ return [
     'openBalance' => 'الرصيد المفتوح',
     'overdueBills' => 'فواتير متأخرة',
     'overdueBalance' => 'الرصيد المتأخر',
+    'balancesAsOf' => 'الأرصدة حتى',
     'asOfDate' => 'حتى تاريخ',
     'newSupplierExpense' => 'مصروف مورد جديد',
     'noSupplierPayables' => 'لا توجد فواتير موردين مستحقة.',

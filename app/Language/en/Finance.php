@@ -743,6 +743,7 @@ return [
     'openBalance' => 'Open Balance',
     'overdueBills' => 'Overdue Bills',
     'overdueBalance' => 'Overdue Balance',
+    'balancesAsOf' => 'Balances as of',
     'asOfDate' => 'As of Date',
     'newSupplierExpense' => 'New Supplier Expense',
     'noSupplierPayables' => 'No supplier bills to pay.',

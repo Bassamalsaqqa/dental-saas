@@ -25,7 +25,6 @@ $buckets = ['current'=>'currentBucket', 'days_1_30'=>'days1To30', 'days_31_60'=>
 <header class="money-heading">
     <div>
         <h1><?= esc(lang('Studio.financialAnalysis')) ?></h1>
-        <p><bdi dir="ltr"><?= esc(formatDate($start_date)) ?></bdi> · <bdi dir="ltr"><?= esc(formatDate($end_date)) ?></bdi></p>
     </div>
     <div class="money-export-actions">
         <?php if (!empty($can_export_finance) && has_permission('finance','export')): ?>
@@ -64,7 +63,6 @@ $buckets = ['current'=>'currentBucket', 'days_1_30'=>'days1To30', 'days_31_60'=>
 <?php
 $periodUrl = base_url('finance/reports?' . http_build_query(['start_date' => $start_date, 'end_date' => $end_date]));
 $periodLabel = formatDate($start_date) . ' · ' . formatDate($end_date);
-$closeLabel = lang('Finance.asOfDate') . ' ' . formatDate($end_date);
 $clinicOwes = $owner['clinic_owes_by_currency'] ?? null;
 $clinicOwesLabel = $money(null);
 if ($clinicOwes !== null) {
@@ -76,23 +74,32 @@ if ($clinicOwes !== null) {
 }
 ?>
 <section class="money-partner-summary">
-    <dl>
-        <?php foreach ([
-            ['moneyReceived', $owner['money_in'] ?? null, $periodLabel, $periodUrl . '&event_direction=in#analysis-events', ''],
-            ['moneyPaid', $owner['money_out'] ?? null, $periodLabel, $periodUrl . '&event_direction=out#analysis-events', ''],
-            ['recordedFunds', $closing['total_liquid_funds'] ?? null, $closeLabel, '#analysis-treasury', 'cash'],
-            ['patientsOwe', $owner['customers_owe_us'] ?? null, $closeLabel, '#analysis-ar', 'balances'],
-            ['clinicOwes', $owner['we_owe_others'] ?? null, $closeLabel, '#analysis-balances', 'balances'],
-        ] as [$label, $amount, $date, $href, $target]): ?>
+    <?php foreach ([
+        'movement' => [
+            ['moneyReceived', $owner['money_in'] ?? null, $periodUrl . '&event_direction=in#analysis-events', ''],
+            ['moneyPaid', $owner['money_out'] ?? null, $periodUrl . '&event_direction=out#analysis-events', ''],
+        ],
+        'balances' => [
+            ['recordedFunds', $closing['total_liquid_funds'] ?? null, '#analysis-treasury', 'cash'],
+            ['patientsOwe', $owner['customers_owe_us'] ?? null, '#analysis-ar', 'balances'],
+            ['clinicOwes', $owner['we_owe_others'] ?? null, '#analysis-balances', 'balances'],
+        ],
+    ] as $group => $items): ?>
+    <h2 id="summary-<?= $group ?>">
+        <?= esc(lang($group === 'movement' ? 'Finance.treasuryMovementTitle' : 'Finance.balancesAsOf')) ?>
+        <bdi dir="ltr"><?= esc($group === 'movement' ? $periodLabel : formatDate($end_date)) ?></bdi>
+    </h2>
+    <dl aria-labelledby="summary-<?= $group ?>">
+        <?php foreach ($items as [$label, $amount, $href, $target]): ?>
             <div>
                 <dt>
                     <a class="button secondary" href="<?= esc($href, 'attr') ?>" <?= $target !== '' ? 'data-analysis-target="' . esc($target, 'attr') . '"' : '' ?>><?= esc(lang('Finance.' . $label)) ?></a>
-                    <small class="block"><?= esc($date) ?></small>
                 </dt>
                 <dd dir="ltr"><?= esc($label === 'clinicOwes' ? $clinicOwesLabel : $money($amount)) ?></dd>
             </div>
         <?php endforeach; ?>
     </dl>
+    <?php endforeach ?>
 </section>
 <nav class="analysis-task-navigation" aria-label="<?= esc(lang('Studio.financialAnalysis'), 'attr') ?>">
     <?php foreach (['cash'=>'analysisCashQuestion','balances'=>'analysisBalancesQuestion','events'=>'analysisEventsQuestion'] as $key=>$label): ?>

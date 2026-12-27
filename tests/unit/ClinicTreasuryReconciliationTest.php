@@ -1064,6 +1064,10 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         }
         $money = static fn ($amount) => number_format($amount, 2, '.', ',') . ' ILS';
         $summary = [];
+        foreach (['movement'=>2, 'balances'=>3] as $group=>$count) {
+            self::assertCount(1, $xpath->query("//h2[@id='summary-$group']/bdi[@dir='ltr']"));
+            self::assertCount($count, $xpath->query("//dl[@aria-labelledby='summary-$group']/div/dt/a[@href]"));
+        }
         foreach ($xpath->query('//section[@class="money-partner-summary"]/dl/div') as $item) {
             $summary[$xpath->evaluate('string(dt/a)', $item)] = $xpath->evaluate('string(dd)', $item);
         }

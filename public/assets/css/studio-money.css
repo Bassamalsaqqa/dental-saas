@@ -36,6 +36,8 @@
 .money-record-balance{flex-wrap:wrap}
 .money-record-balance dd{overflow-wrap:normal;word-break:normal}
 
+.analysis-workspace .money-partner-summary h2 { margin-block-end:8px; font-size:var(--studio-font-18,18px) }
+.analysis-workspace .money-partner-summary dl + h2 { margin-block-start:16px }
 .analysis-workspace .money-partner-summary dt .button { min-block-size: 44px; }
 
 .statement-scroll { max-inline-size: 100%; overflow-x: auto; }
