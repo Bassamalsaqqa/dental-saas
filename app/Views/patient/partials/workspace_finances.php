@@ -171,9 +171,8 @@ if ($largeLedger) {
             </div>
         </div>
     <?php else: ?>
-    <div class="patient-empty" data-ledger-empty>
-
-        <p ><?= esc(lang($largeLedger ? 'Studio.emptyList' : 'UI.patientNoFinancialRecords')) ?></p>
+    <div class="patient-empty" data-ledger-empty role="status"<?= !empty($removedReceipts) ? ' hidden' : '' ?>>
+        <p><?= esc(lang($largeLedger || !empty($removedReceipts) ? 'Studio.noMatchingRecords' : 'UI.patientNoFinancialRecords')) ?></p>
     </div>
     <?php endif; ?>
     <?php if (!empty($removedReceipts)): ?>

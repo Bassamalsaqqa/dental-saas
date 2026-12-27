@@ -12,6 +12,17 @@ const render = (locale, mode) => execFileSync('php', [
 const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' reviewed invoice conceals the service and retains payment history', () => {
+        assert.match(render(locale, 'ordinary-source'), /PrivateProcedure/);
+        const reviewed = render(locale, 'review-source');
+        assert.doesNotMatch(reviewed, /PrivateProcedure/);
+        assert.match(reviewed, /href="#payment-history"/);
+    });
+    test(locale + ' removed-only ledger has a hidden no-match message for filters', () => {
+        const html = render(locale, 'ledger-removed');
+        assert.match(html, /data-ledger-empty[^>]*hidden>/);
+        assert.match(html, locale === 'ar' ? /لا توجد سجلات مطابقة/ : /No matching records/);
+    });
     test(locale + ' ledger sorts amounts numerically before pagination without sources', () => {
         const html = render(locale, 'ledger-amount');
         const ids = Array.from(html.matchAll(/data-ledger-row="settlement-(\d+)"/g), m => Number(m[1]));
@@ -183,6 +194,19 @@ test('a secondary action reopens before visibility and focus checks', async () =
     await after.back();
     assert.equal(details.open,true);
     assert.deepEqual(after.focus,[[32,'correct']]);
+});
+
+test('a filtered row keeps its secondary actions closed on return', async () => {
+    const before = ledger();
+    await before.click(1);
+    const after = ledger({stored:before.stored, hidden:[32]});
+    const link = after.rows[1].links[1];
+    const details = {open:false};
+    link.style = {};
+    link.closest = selector => selector.includes('details.ledger-payment-actions') ? details : null;
+    await after.back();
+    assert.equal(details.open,false);
+    assert.deepEqual(after.focus,[]);
 });
 
 test('an invalid clinic date keeps the user on the ledger before saving a return reference', async () => {

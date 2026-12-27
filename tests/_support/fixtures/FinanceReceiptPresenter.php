@@ -122,7 +122,7 @@ class ReceiptView
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
         }
-        if (in_array($mode, ['ledger', 'ledger-source', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
+        if (in_array($mode, ['ledger-removed', 'ledger', 'ledger-source', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
             $patientContextReturnTo = 'patient/42';
             $isRtl = $GLOBALS['locale'] === 'ar';
             $patient = ['id'=>42];
@@ -143,6 +143,10 @@ class ReceiptView
                     'method_label'=>lang('Finance.cash'), 'status_label'=>lang('Finance.payment'),
                     'can_correct_settlement'=>$mode !== 'ledger-refunds', 'can_void_settlement'=>$id === 31,
                 ];
+            }
+            if ($mode === 'ledger-removed') {
+                $removedReceipts = [$financialLedgerRows[0]];
+                $financialLedgerRows = [];
             }
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
@@ -216,6 +220,10 @@ class ReceiptView
             'amount' => 100, 'discount_amount' => 0, 'tax_amount' => 0, 'amount_paid' => 20,
             'payment_method' => 'cash', 'payment_status' => 'partial',
         ];
+        if (in_array($mode, ['review-source', 'ordinary-source'], true)) {
+            $finance['service_type'] = 'PrivateProcedure';
+            $sourceReviewRequired = $mode === 'review-source';
+        }
         foreach (\App\Services\FinanceTreasuryService::ACCOUNTS as $account) {
             $liquidity_account_options[$account] = lang('Finance.liquidityAccount.' . $account);
         }

@@ -237,6 +237,7 @@ window.addEventListener('pageshow', event => {
   if (!link) return;
   const active = document.activeElement;
   if (active !== document.body && active !== link && active !== document.getElementById(tab + '-tab')) return;
+  if (row && !row.getClientRects().length) return;
   const disclosure = link.closest('details.ledger-payment-actions,details.ledger-removed');
   if (disclosure && !disclosure.hidden && link.style.display !== 'none') disclosure.open = true;
   if (!link.getClientRects().length) return;

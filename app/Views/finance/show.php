@@ -519,7 +519,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <div class="fr-layout">
     <div class="fr-main">
         <section class="fr-panel">
-            <h2><?= esc($ui['details']) ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?></h2>
+            <h2><?= esc($ui['details']) ?><?php if (!$isInvoice || empty($sourceReviewRequired)): ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?><?php endif ?></h2>
             <?php if (!$isInvoice): ?><p><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></p><?php endif ?>
 <dl class="fr-context">
     <div><dt><?= esc(lang($recordedOnly ? 'ReceiptLink.recordedStatus' : 'Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div>
