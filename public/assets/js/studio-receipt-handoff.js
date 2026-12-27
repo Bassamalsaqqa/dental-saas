@@ -152,12 +152,12 @@ window.initReceiptHandoff = (form, panel) => {
             !Array.isArray(credit.targets) || !credit.targets.length ||
             !credit.targets.every(id => data.rows.some(row => row.id === id)) ||
             (credit.available !== null && !(cents(credit.available) > 0))) return;
-        offer.querySelector('bdi').textContent = credit.available === null ? '' : credit.available + ' ' + credit.unit;
+        offer.querySelector('bdi').textContent = credit.available === null ? labels.unavailable : credit.available + ' ' + credit.unit;
         apply.hidden = credit.canApply !== true;
         offer.querySelector('span').hidden = !apply.hidden;
         if (!apply.hidden) {
             const url = new URL(apply.dataset.creditBase + '/' + current + '/credit', location.href);
-            if (credit.targets.length === 1) url.searchParams.set('invoice', credit.targets[0]);
+            url.searchParams.set('invoice', credit.targets[0]);
             apply.href = url.href;
         }
         offer.hidden = false;

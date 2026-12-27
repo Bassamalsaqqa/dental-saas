@@ -38,6 +38,7 @@ function openFromHash({ credit = false, hash = '#record-payment', trigger = true
   return { calls, button, replacements, focused };
 }
 test('credit precedes the cash modal while recovery keeps focus', () => {
+  assert.deepEqual(openFromHash({credit:true, ariaDisabled:'true'}).focused, []);
   const result = openFromHash({credit:true});
   assert.deepEqual(result.calls, []);
   assert.deepEqual(result.focused, ['credit']);

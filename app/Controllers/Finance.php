@@ -3196,10 +3196,10 @@ class Finance extends BaseController
         $data['receive'] = $data['kind'] === 'patient' && $this->request->getGet('task') === 'receive'
             && $data['start'] === '' && $data['end'] === '' && $this->hasActorPermission('finance', 'edit');
         if ($data['kind'] === 'patient' && $data['account'] && $this->hasActorPermission('finance', 'edit')) {
-            $ids = $data['receive'] ? array_column($data['statement']['open_invoices']['rows'] ?? [], 'id')
-                : array_keys($data['current_settlements']);
+            $rows = $data['receive'] ? ($data['statement']['open_invoices']['rows'] ?? []) : [];
+            $ids = $data['receive'] ? array_column($rows, 'id') : array_keys($data['current_settlements']);
             $data['creditOffer'] = (new \App\Services\ReceiptAllocation($this->db))->creditOffer(
-                (int)session('active_clinic_id'), (int)$data['account']['id'], $ids);
+                (int)session('active_clinic_id'), (int)$data['account']['id'], $ids, annotated: isset($rows[0]['eligible']) ? $rows : null);
         }
         if ($this->request->getGet('lookup') === 'invoices') {
             if (!$data['receive'] || !$data['account'] || !isset($data['statement']['open_invoices'])) {

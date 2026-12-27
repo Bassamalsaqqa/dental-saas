@@ -58,7 +58,7 @@
                             <div><?= esc(lang('Finance.remainingNow')) ?> <strong><bdi dir="ltr"><?= esc($row['due'] . ' ' . $open['currency']) ?></bdi></strong></div>
                         </div>
                         <?php if ($offerHere): ?>
-                            <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer + ['target'=>$row['id'], 'focus'=>$single]]) ?>
+                            <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer + ['target'=>$row['id'], 'describeInvoice'=>true, 'focus'=>$single]]) ?>
                         <?php endif ?>
                         <a class="button <?= $offerHere ? 'secondary' : 'primary' ?>" href="<?= esc($invoice . '#record-payment', 'attr') ?>" <?= $single && !$offerHere ? 'autofocus' : '' ?> aria-describedby="receive-patient receive-invoice-<?= (int) $row['id'] ?>">
                             <?= esc(lang($offerHere ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?>

@@ -33,7 +33,7 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        draft, applied:'applied', creditLeft:'credit', invalidSplit:'invalid', changedSplit:'review', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        draft, unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', changedSplit:'review', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -118,9 +118,11 @@ test('existing credit precedes new money, clears on change and never links finan
     assert.equal(app.focus().href, 'https://clinic.invalid/patient/7/credit?invoice=81');
     app.node('next').click();
     app.requests[1].respond(page(7, {page:2, rows:[{...invoices[0], id:2}, invoices[1]],
-        creditOffer:{...creditOffer, targets:[2,9]}}));
+        creditOffer:{...creditOffer, targets:[2,9], available:null}}));
     await settle();
     assert.equal(app.focus().href, 'https://clinic.invalid/patient/7/credit?invoice=2');
+    assert.equal(apply.href, app.focus().href);
+    assert.equal(offer.querySelector('bdi').textContent, 'unavailable');
     app.pick('8');
     assert.equal(offer.hidden, true);
     assert.equal(apply.href, undefined);

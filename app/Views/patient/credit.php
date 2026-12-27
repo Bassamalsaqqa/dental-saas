@@ -10,7 +10,7 @@ $path = 'patient/'.(int)$patient['id'].'/credit';
 $back = site_url($return).'#account-credit';
 $retry = !empty($retry);
 $available ??= array_sum(array_column($sources, 'free'));
-$limited ??= count($sources) === \App\Services\ReceiptAllocation::MAX_LEG_COUNT;
+$limited ??= false;
 ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
@@ -56,7 +56,7 @@ $limited ??= count($sources) === \App\Services\ReceiptAllocation::MAX_LEG_COUNT;
         <?php if ($limited): ?><p class="form-notice"><?= $t('creditLimit') ?></p><?php endif ?>
         <?php if ($review): ?>
             <section aria-labelledby="credit-preview-title" data-credit-preview>
-                <h2 id="credit-preview-title"><?= $t('creditProposal') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
+                <h2 id="credit-preview-title" tabindex="-1" <?= !empty($post) && !$message ? 'autofocus' : '' ?>><?= $t('creditProposal') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
                 <p><?= $t('creditDue') ?> <strong><bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></strong>
                     · <?= $t('creditLeft') ?> <strong><bdi dir="ltr"><?= $money($available - $review['total']) ?></bdi></strong></p>
                 <?php if (count($sources) > 1 && $available > $review['total']): ?>
@@ -64,7 +64,7 @@ $limited ??= count($sources) === \App\Services\ReceiptAllocation::MAX_LEG_COUNT;
                         <p><?= $t('receipt') ?> <bdi><?= esc($source['number']) ?></bdi>
                             · <?= $t('creditUsed') ?> <bdi dir="ltr"><?= $money($source['free'] - Money::cents($review['sources'][$id]['available_after'])) ?></bdi></p>
                     <?php endforeach ?>
-                    <?php if (count($review['sources']) > 3): ?><p><?= $t('creditDistribution') ?> · <?= count($review['sources']) ?> <?= $t('receipt') ?></p><?php endif ?>
+                    <?php if (count($review['sources']) > 3): ?><p><?= $t('creditDistribution') ?> · <bdi><?= count($review['sources']) ?></bdi></p><?php endif ?>
                 <?php endif ?>
                 <p><?= $t('creditNet') ?></p>
             </section>

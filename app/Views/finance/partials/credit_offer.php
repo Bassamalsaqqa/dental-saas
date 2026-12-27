@@ -1,6 +1,6 @@
 <?php
 // A finance-only operator can see the balance, but cannot open a patient review.
-$target = $offer['target'] ?? (count($offer['targets']) === 1 ? $offer['targets'][0] : null);
+$target = $offer['target'] ?? $offer['targets'][0];
 $query = http_build_query(['invoice'=>$target, 'return_to'=>$offer['return'] ?? null]);
 $href = site_url('patient/'.$offer['patient'].'/credit').($query ? '?'.$query : '');
 ?>
@@ -9,6 +9,7 @@ $href = site_url('patient/'.$offer['patient'].'/credit').($query ? '?'.$query : 
         <button type="button" class="button secondary" data-credit-review="<?= esc($href, 'attr') ?>">
     <?php else: ?>
         <a class="button primary" <?= !empty($offer['return']) ? 'data-ledger-action="'.(isset($offer['target']) ? 'apply-credit' : 'credit').'"' : '' ?>
+           <?php if (!empty($offer['describeInvoice'])): ?>aria-describedby="receive-patient receive-invoice-<?= (int)$target ?>"<?php endif ?>
            data-credit-offer href="<?= esc($href, 'attr') ?>"
            <?= !empty($offer['quick']) ? 'data-quick-payment' : '' ?>
            <?= !empty($offer['focus']) ? 'autofocus' : '' ?>>

@@ -630,7 +630,7 @@
       return;
     }
     const credit = !provider && trigger?.parentElement?.querySelector('[data-credit-offer]');
-    if (credit && !trigger.disabled) {
+    if (credit && !trigger.disabled && trigger.getAttribute('aria-disabled') !== 'true') {
       consumeFragment();
       credit.focus();
       return;

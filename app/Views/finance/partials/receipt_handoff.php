@@ -6,7 +6,7 @@
             'kind' => 'patient', 'task' => 'receive',
             'account' => preg_match('/^[1-9][0-9]*$/D', $receiptPatientId) ? $receiptPatientId : null,
         ]));
-        $handoff = ['fields' => \App\Services\ReceiptDraft::FIELDS, 'summary' => lang('ReceiptHandoff.summary', ['count' => '%COUNT%', 'total' => '%TOTAL%']),
+        $handoff = ['unavailable' => lang('Finance.providerCurrencyUnavailable'), 'fields' => \App\Services\ReceiptDraft::FIELDS, 'summary' => lang('ReceiptHandoff.summary', ['count' => '%COUNT%', 'total' => '%TOTAL%']),
             'loading' => lang('Studio.loadingList'), 'remaining' => lang('Finance.remainingNow')];
         if (!empty($offerAllocation) && ($paymentDraft['after_payment'] ?? '') === 'distribute') {
             $handoff['draft'] = ['patient'=>$paymentDraft['patient_id'], 'rows'=>$paymentDraft['distribution'] ?? []];

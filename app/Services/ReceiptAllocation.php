@@ -517,7 +517,7 @@ final class ReceiptAllocation
     }
 
     /** Only finance viewers with edit authority reach these collection controls. */
-    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null): ?array
+    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null, ?array $annotated = null): ?array
     {
         if (!$invoiceIds || $patient <= 0 || !self::correctionsAvailable($this->db)) return null;
         $access = new PermissionService($this->db);
@@ -529,12 +529,18 @@ final class ReceiptAllocation
         $sources = $ledger ? self::creditSources($ledger[0], $ledger[1], $unit)
             : $this->availableSources($clinic, $patient, $unit, $today);
         if (!$sources) return null;
+        // Only reuse server-annotated choices from this patient's statement snapshot.
         $targets = [];
+        $eligible = $annotated === null ? null : array_column($annotated, 'eligible', 'id');
         foreach (array_chunk($invoiceIds, 100) as $ids) {
-            $rows = array_map(static fn($id) => ['id'=>$id], $ids);
-            $choices = $this->annotateChoices($clinic, $patient, $unit, $today, compact('rows'));
-            foreach ($choices['rows'] as $row) {
-                if ($row['eligible']) $targets[] = (int)$row['id'];
+            $flags = $eligible;
+            if ($flags === null) {
+                $rows = array_map(static fn($id) => ['id'=>$id], $ids);
+                $choices = $this->annotateChoices($clinic, $patient, $unit, $today, compact('rows'));
+                $flags = array_column($choices['rows'], 'eligible', 'id');
+            }
+            foreach ($ids as $id) {
+                if (($flags[$id] ?? false) === true) $targets[] = (int)$id;
             }
         }
         if (!$targets) return null;

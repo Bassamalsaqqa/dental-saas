@@ -1016,7 +1016,7 @@ class Patient extends BaseController
         $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages', 'available', 'limited');
         if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
             + ['revision'=>$review['current'] ?? null, 'expires'=>time() + 600], 600);
-        return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
+        return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message', 'post'));
     }
 
     public function show($id)
