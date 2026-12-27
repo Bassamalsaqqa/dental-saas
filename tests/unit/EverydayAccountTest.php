@@ -75,7 +75,7 @@ final class EverydayAccountTest extends CIUnitTestCase
             [$visible, $history] = $actions->rows([$receipt], [['id'=>8, 'finance_id'=>7, 'type'=>'void',
                 'amount'=>$amount, 'booked_unit'=>'ILS']], [], [], [], [], []);
             self::assertCount($count, $history);
-            if (!$count) self::assertSame('unknown', $visible[0]['receipt_status']['key']);
+            if (!$count) self::assertSame('unknown', array_column($visible, 'receipt_status', 'row_id')['finance-7']['key']);
         }
     }
 
