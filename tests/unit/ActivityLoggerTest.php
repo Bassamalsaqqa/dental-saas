@@ -39,6 +39,9 @@ final class ActivityLoggerTest extends CIUnitTestCase
                         'finance' => [['receipt'=>25]],
                         default => [],
                     };
+                    if (in_array($type, ['appointment', 'finance'], true)) {
+                        self::assertSame([17, 'create', $type, 9, 'Entered', null], $logger->$method('create', 9, 'Entered'));
+                    }
                     foreach ($actions + ['unknown'=>'SystemActivity'] as $action => $suffix) {
                         $args = $action === 'low_stock' ? [] : ['name'=>lang('UI.notificationUnknownUser')];
                         $text = lang('UI.notificationMessage'.$suffix, $args);
