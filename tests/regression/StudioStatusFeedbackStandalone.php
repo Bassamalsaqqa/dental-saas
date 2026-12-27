@@ -103,6 +103,7 @@ if (PHP_SAPI === 'cli' && $argc === 2 && $argv[1] === '--render') {
             $assert(str_contains($html, 'action="/controlplane/impersonation/exit" method="post"')
                 && str_contains($html, 'name="impersonation_visit" value="'.$visit['id'].'"')
                 && str_contains($html, 'name="csrf"') && str_contains($html, esc($copy[$locale]['returnControlPlane'])), 'Bound support exit');
+            $assert(str_contains($html, '<bdi dir="ltr">#7</bdi>') && str_contains($html, '<bdi dir="ltr">#3</bdi>'), 'Bound operator and clinic');
             $assert(!preg_match('~/auth/|/clinic/select|/controlplane/dashboard~', $html), 'Wrong support recovery');
         }
         $html = $render($support, 403, $other);

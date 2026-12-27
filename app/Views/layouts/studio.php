@@ -76,7 +76,7 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 <a class="skip" href="#main"><?= esc(lang('Studio.skip')) ?></a>
 <div class="application clinic-shell<?= $useDock ? ' with-dock' : '' ?>" id="application">
 <div class="workspace" id="studio-workspace">
-<?= view('components/studio_impersonation_banner', ['studioImpersonating'=>$studioImpersonating, 'clinic'=>$clinic ?? []]) ?>
+<?= view('components/studio_impersonation_banner', ['studioImpersonating'=>$studioImpersonating, 'operatorName'=>$studioName, 'clinic'=>$clinic ?? []]) ?>
 <?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>
 <main id="main" class="canvas">
 <?php if (class_exists(\App\Filters\SubscriptionFilter::class, false) && ($notice = \App\Filters\SubscriptionFilter::notice()) !== ''): ?>

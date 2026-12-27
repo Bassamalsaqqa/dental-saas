@@ -42,7 +42,7 @@ $errors = !$retry && $sources && $invoices && in_array($message, ['invalidAmount
     <form class="studio-form" method="post" action="<?= esc(site_url($path).'?'.http_build_query(['return_to'=>$return]), 'attr') ?>" data-unsaved-form>
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>
-        <input type="hidden" name="rendered_clinic_id" value="<?= (int)$clinic ?>">
+        <input type="hidden" name="rendered_clinic_id" value="<?= (int)$renderedClinicId ?>">
         <input type="hidden" name="key" value="<?= esc($key, 'attr') ?>">
         <div class="form-field">
             <label for="credit-invoice"><?= $t('target') ?></label>

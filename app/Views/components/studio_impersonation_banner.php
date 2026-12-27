@@ -6,6 +6,7 @@
             <strong>
                 <span class="studio-security-label"><?= esc(lang('Studio.platformViewingClinic')) ?></span>
                 <span class="studio-security-compact"><?= esc(lang('Studio.deskPlatform')) ?></span>
+                <bdi><?= esc($operatorName ?? '') ?></bdi>
             </strong>
             <div class="studio-security-clinic">
                 <bdi dir="ltr">#<?= (int) session('active_clinic_id') ?></bdi>

@@ -838,22 +838,22 @@ class Patient extends BaseController
     /** Reuse the patient ledger for discovery. Only a locked review can authorize an application. */
     public function applyCredit($id)
     {
-        $clinic = (int)session('active_clinic_id');
+        $renderedClinicId = (int)session('active_clinic_id');
         $actor = (int)session('user_id');
         $id = \App\Services\ClinicSchedulingSettings::positiveInt($id);
         $db = $this->patientModel->db;
         $access = new \App\Services\PermissionService($db);
         $post = $this->request->is('post');
-        if (!$id || !$access->allowsClinicWork($actor, $clinic)
+        if (!$id || !$access->allowsClinicWork($actor, $renderedClinicId)
             || !$access->hasPermission($actor, 'finance', 'view') || !$access->hasPermission($actor, 'finance', 'edit')
             || ($post && (!StudioContext::matchesSubmission($this->request)
-                || $this->request->getPost('rendered_clinic_id') !== (string)$clinic))) {
+                || $this->request->getPost('rendered_clinic_id') !== (string)$renderedClinicId))) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        $patient = $this->patientModel->select('id, patient_id, first_name, last_name')->where('clinic_id', $clinic)->find($id);
+        $patient = $this->patientModel->select('id, patient_id, first_name, last_name')->where('clinic_id', $renderedClinicId)->find($id);
         if (!$patient) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         $this->response->noCache();
-        $scope = "credit_{$clinic}_{$actor}_{$id}_" . StudioContext::marker() . '_';
+        $scope = "credit_{$renderedClinicId}_{$actor}_{$id}_" . StudioContext::marker() . '_';
         $service = new \App\Services\ReceiptAllocation($db);
         $return = $this->request->getGet('return_to');
         if (!is_string($return) || !PatientHistoryReturn::isDestination($id, $return)
@@ -880,12 +880,12 @@ class Patient extends BaseController
                 && $draft['note'] === $held['draft']['note'] && $draft['invoice'] === $held['draft']['invoice'];
             if (!$exact && !empty($held['retry'])) {
                 $draft = $held['draft'];
-                return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
+                return view('patient/credit', $held['display'] + compact('patient', 'renderedClinicId', 'key', 'draft', 'return')
                     + ['message'=>'creditUncertain', 'retry'=>true]);
             }
             if ($exact) {
                 try {
-                    $result = $service->applyCredit($clinic, $actor, $id, $held['terms'], $held['revision']);
+                    $result = $service->applyCredit($renderedClinicId, $actor, $id, $held['terms'], $held['revision']);
                     return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $result['replayed'] ? 'creditReplayed' : 'creditSaved');
                 } catch (\App\Services\FinanceSettlementConflict $error) {
                     $message = $service::conflictMessageKey($error->reason);
@@ -893,18 +893,18 @@ class Patient extends BaseController
                         unset($held['revision'], $held['retry']);
                         $held['display']['review'] = null;
                         session()->set($scope.$key, $held);
-                        return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
+                        return view('patient/credit', $held['display'] + compact('patient', 'renderedClinicId', 'key', 'draft', 'return', 'message'));
                     }
                 } catch (\Throwable $error) {
                     // Preserve the original tempdata deadline and key for exact recovery only.
                     session()->set($scope.$key, ['retry'=>true] + $held);
-                    return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
+                    return view('patient/credit', $held['display'] + compact('patient', 'renderedClinicId', 'key', 'draft', 'return')
                         + ['message'=>'creditUncertain', 'retry'=>true]);
                 }
             }
         }
-        $today = \App\Services\ClinicWorkflowFormatter::forClinic($db, $clinic)->currentDate();
-        $unit = (new \App\Services\FinanceBookedCurrency($db))->reportingUnit($clinic);
+        $today = \App\Services\ClinicWorkflowFormatter::forClinic($db, $renderedClinicId)->currentDate();
+        $unit = (new \App\Services\FinanceBookedCurrency($db))->reportingUnit($renderedClinicId);
         if (!$unit || !$service::correctionsAvailable($db)) {
             return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $unit ? 'writesDisabled' : 'locked');
         }
@@ -913,12 +913,12 @@ class Patient extends BaseController
         if ($target !== null && !$invoiceId) {
             return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
         }
-        $sources = $service->availableSources($clinic, $id, $unit, $today);
+        $sources = $service->availableSources($renderedClinicId, $id, $unit, $today);
         $available = array_sum(array_column($sources, 'free'));
         $limited = count($sources) > $service::MAX_LEG_COUNT;
         $sources = array_slice($sources, 0, $service::MAX_LEG_COUNT, true);
-        $choices = $service->annotateChoices($clinic, $id, $unit, $today,
-            (new \App\Services\FinanceStatementReadService($db))->openInvoices($clinic, $id, $unit, $page, true, $invoiceId));
+        $choices = $service->annotateChoices($renderedClinicId, $id, $unit, $today,
+            (new \App\Services\FinanceStatementReadService($db))->openInvoices($renderedClinicId, $id, $unit, $page, true, $invoiceId));
         $invoices = array_column(array_filter($choices['rows'], static fn($row) => $row['eligible']), null, 'id');
         if ($invoiceId && !isset($invoices[$invoiceId])) {
             return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
@@ -945,7 +945,7 @@ class Patient extends BaseController
             $terms = compact('key', 'unit', 'splits') + array_diff_key($draft, ['amounts'=>true]);
             if (!$message) {
                 try {
-                    $review = $service->applyCredit($clinic, $actor, $id, $terms);
+                    $review = $service->applyCredit($renderedClinicId, $actor, $id, $terms);
                     if ($review['date'] !== $today || $review['change']['number'] !== $invoices[$draft['invoice']]['number']
                         || $review['change']['before'] !== $invoices[$draft['invoice']]['due']
                         || array_slice($review['identity'], 0, 3) !== [$patient['patient_id'], $patient['first_name'], $patient['last_name']]) {
@@ -972,7 +972,7 @@ class Patient extends BaseController
         $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages', 'available', 'limited');
         if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
             + ['revision'=>$review['current'] ?? null, 'expires'=>time() + 600], 600);
-        return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message', 'post'));
+        return view('patient/credit', $display + compact('patient', 'renderedClinicId', 'key', 'draft', 'return', 'message', 'post'));
     }
 
     public function show($id)

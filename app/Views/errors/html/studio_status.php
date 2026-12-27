@@ -36,6 +36,7 @@ try {
         // Never create a visit while handling a failed request. The exit controller
         // rechecks the operator, clinic, authority and binding before changing mode.
         if ($statusSession->get('impersonation_visit') !== null) {
+            $visit = $statusSession->get('impersonation_visit');
             $visitId = \App\Libraries\ImpersonationVisit::forForm();
             $csrf = csrf_field();
         }
@@ -89,7 +90,10 @@ $errorAssetVersion = require __DIR__ . '/asset_version.php';
     <section class="status-panel" aria-labelledby="status-title">
         <div class="status-context"><?= $statusCopy('Response') ?> <?= esc($statusPageCode) ?></div>
         <?php if ($visitId !== null): ?>
-            <div class="status-context"><?= esc(lang('Studio.platformViewingClinic', [], $statusLocale)) ?></div>
+            <div class="status-context">
+                <?= esc(lang('Studio.deskPlatform', [], $statusLocale)) ?> <bdi dir="ltr">#<?= (int) $visit['operator'] ?></bdi>
+                · <?= esc(lang('Studio.platformViewingClinic', [], $statusLocale)) ?> <bdi dir="ltr">#<?= (int) $visit['clinic'] ?></bdi>
+            </div>
         <?php endif ?>
         <h1 id="status-title"><?= $statusCopy($statusMessage.'Title') ?></h1>
         <p class="status-description"><?= $statusCopy($statusMessage.'Help') ?></p>
