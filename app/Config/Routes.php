@@ -218,54 +218,34 @@ $routes->group('dashboard', ['filter' => ['auth', 'tenant', 'subscription']], fu
 });
 
 // Patient routes
-$routes->group('patient', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->get('/', 'Patient::index', ['filter' => 'permission:patients,view']);
-    $routes->get('create', 'Patient::create', ['filter' => 'permission:patients,create']);
-    $routes->post('store', 'Patient::store', ['filter' => 'permission:patients,create']);
-    $routes->get('search', 'Patient::search', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/quotation', 'Patient::quotation/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)', 'Patient::show/$1', ['filter' => 'permission:patients,view']);
-    $routes->match(['get', 'post'], '(:num)/credit', 'Patient::applyCredit/$1', ['filter' => 'permission:patients,view']);
-    $routes->post('(:num)/history-reference', 'Patient::historyReference/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/clinical-alerts', 'Patient::clinicalAlerts/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/imaging', 'Patient::imaging/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/odontogram-versions', 'Patient::odontogramVersions/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/odontogram-versions/(:num)', 'Patient::odontogramVersions/$1/$2', ['filter' => 'permission:patients,view']);
-    $routes->post('(:num)/whatsapp-identity', 'Patient::saveWhatsAppIdentity/$1', ['filter' => 'permission:patients,edit']);
-    $routes->get('(:num)/edit', 'Patient::edit/$1', ['filter' => 'permission:patients,edit']);
-    $routes->post('(:num)/update', 'Patient::update/$1', ['filter' => 'permission:patients,edit']);
-    $routes->delete('(:num)', 'Patient::delete/$1', ['filter' => 'permission:patients,delete']);
-    $routes->get('(:num)/data', 'Patient::getPatientData/$1', ['filter' => 'permission:patients,view']);
-    $routes->post('(:num)/attachments/upload', 'Patient::uploadAttachment/$1', ['filter' => 'permission:patients,edit']);
-    $routes->post('(:num)/attachments/(:num)/delete', 'Patient::deleteAttachment/$1/$2', ['filter' => 'permission:patients,edit']);
-    $routes->get('get-data', 'Patient::getData', ['filter' => 'permission:patients,view']);
-    $routes->post('get-data', 'Patient::getData', ['filter' => 'permission:patients,view']);
-    $routes->get('get-statistics', 'Patient::getStatistics', ['filter' => 'permission:patients,view']);
-});
-
-
-// Patient routes (plural alias)
-$routes->group('patients', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->get('/', 'Patient::index', ['filter' => 'permission:patients,view']);
-    $routes->get('create', 'Patient::create', ['filter' => 'permission:patients,create']);
-    $routes->post('store', 'Patient::store', ['filter' => 'permission:patients,create']);
-    $routes->get('search', 'Patient::search', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/quotation', 'Patient::quotation/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)', 'Patient::show/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/imaging', 'Patient::imaging/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/odontogram-versions', 'Patient::odontogramVersions/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/odontogram-versions/(:num)', 'Patient::odontogramVersions/$1/$2', ['filter' => 'permission:patients,view']);
-    $routes->post('(:num)/whatsapp-identity', 'Patient::saveWhatsAppIdentity/$1', ['filter' => 'permission:patients,edit']);
-    $routes->get('(:num)/edit', 'Patient::edit/$1', ['filter' => 'permission:patients,edit']);
-    $routes->post('(:num)/update', 'Patient::update/$1', ['filter' => 'permission:patients,edit']);
-    $routes->delete('(:num)', 'Patient::delete/$1', ['filter' => 'permission:patients,delete']);
-    $routes->get('(:num)/data', 'Patient::getPatientData/$1', ['filter' => 'permission:patients,view']);
-    $routes->post('(:num)/attachments/upload', 'Patient::uploadAttachment/$1', ['filter' => 'permission:patients,edit']);
-    $routes->post('(:num)/attachments/(:num)/delete', 'Patient::deleteAttachment/$1/$2', ['filter' => 'permission:patients,edit']);
-    $routes->get('get-data', 'Patient::getData', ['filter' => 'permission:patients,view']);
-    $routes->post('get-data', 'Patient::getData', ['filter' => 'permission:patients,view']);
-    $routes->get('get-statistics', 'Patient::getStatistics', ['filter' => 'permission:patients,view']);
-});
+foreach (['patient', 'patients'] as $prefix) {
+    $routes->group($prefix, ['filter' => ['auth', 'tenant', 'subscription']], static function ($routes) use ($prefix) {
+        $routes->get('/', 'Patient::index', ['filter' => 'permission:patients,view']);
+        $routes->get('create', 'Patient::create', ['filter' => 'permission:patients,create']);
+        $routes->post('store', 'Patient::store', ['filter' => 'permission:patients,create']);
+        $routes->get('search', 'Patient::search', ['filter' => 'permission:patients,view']);
+        $routes->get('(:num)/quotation', 'Patient::quotation/$1', ['filter' => 'permission:patients,view']);
+        $routes->get('(:num)', 'Patient::show/$1', ['filter' => 'permission:patients,view']);
+        if ($prefix === 'patient') {
+            $routes->match(['get', 'post'], '(:num)/credit', 'Patient::applyCredit/$1', ['filter' => 'permission:patients,view']);
+            $routes->post('(:num)/history-reference', 'Patient::historyReference/$1', ['filter' => 'permission:patients,view']);
+            $routes->get('(:num)/clinical-alerts', 'Patient::clinicalAlerts/$1', ['filter' => 'permission:patients,view']);
+        }
+        $routes->get('(:num)/imaging', 'Patient::imaging/$1', ['filter' => 'permission:patients,view']);
+        $routes->get('(:num)/odontogram-versions', 'Patient::odontogramVersions/$1', ['filter' => 'permission:patients,view']);
+        $routes->get('(:num)/odontogram-versions/(:num)', 'Patient::odontogramVersions/$1/$2', ['filter' => 'permission:patients,view']);
+        $routes->post('(:num)/whatsapp-identity', 'Patient::saveWhatsAppIdentity/$1', ['filter' => 'permission:patients,edit']);
+        $routes->get('(:num)/edit', 'Patient::edit/$1', ['filter' => 'permission:patients,edit']);
+        $routes->post('(:num)/update', 'Patient::update/$1', ['filter' => 'permission:patients,edit']);
+        $routes->delete('(:num)', 'Patient::delete/$1', ['filter' => 'permission:patients,delete']);
+        $routes->get('(:num)/data', 'Patient::getPatientData/$1', ['filter' => 'permission:patients,view']);
+        $routes->post('(:num)/attachments/upload', 'Patient::uploadAttachment/$1', ['filter' => 'permission:patients,edit']);
+        $routes->post('(:num)/attachments/(:num)/delete', 'Patient::deleteAttachment/$1/$2', ['filter' => 'permission:patients,edit']);
+        $routes->get('get-data', 'Patient::getData', ['filter' => 'permission:patients,view']);
+        $routes->post('get-data', 'Patient::getData', ['filter' => 'permission:patients,view']);
+        $routes->get('get-statistics', 'Patient::getStatistics', ['filter' => 'permission:patients,view']);
+    });
+}
 
 // Providers directory (Tenant Plane)
 $routes->group('providers', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
@@ -287,56 +267,32 @@ $routes->group('contracts', ['filter' => ['auth', 'tenant', 'subscription']], fu
 });
 
 // Examination routes
-$routes->group('examination', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->get('/', 'Examination::index', ['filter' => 'permission:examinations,view']);
-    $routes->get('create', 'Examination::create', ['filter' => 'permission:examinations,create']);
-    $routes->post('store', 'Examination::store', ['filter' => ['permission:examinations,create', 'studioform']]);
-    $routes->get('calendar', 'Examination::calendar', ['filter' => 'permission:examinations,view']);
-    $routes->get('calendar-events', 'Examination::getCalendarEvents', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)', 'Examination::show/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/edit', 'Examination::edit/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/update', 'Examination::update/$1', ['filter' => ['permission:examinations,edit', 'studioform']]);
-    $routes->post('(:num)/complete', 'Examination::complete/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/clinical-note/entered-in-error', 'Examination::markEnteredInError/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
-    $routes->post('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => ['permission:examinations,create', 'studioform']]);
-    $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
-    $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
-    $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('by-date', 'Examination::getExaminationsByDate', ['filter' => 'permission:examinations,view']);
-    $routes->post('getExaminationsData', 'Examination::getExaminationsData', ['filter' => 'permission:examinations,view']);
-    $routes->get('getExaminationsData', 'Examination::getExaminationsData', ['filter' => 'permission:examinations,view']);
-    $routes->get('getExaminationStats', 'Examination::getExaminationStats', ['filter' => 'permission:examinations,view']);
-});
-
-// Examination routes (plural alias)
-$routes->group('examinations', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->get('/', 'Examination::index', ['filter' => 'permission:examinations,view']);
-    $routes->get('create', 'Examination::create', ['filter' => 'permission:examinations,create']);
-    $routes->post('store', 'Examination::store', ['filter' => ['permission:examinations,create', 'studioform']]);
-    $routes->get('calendar', 'Examination::calendar', ['filter' => 'permission:examinations,view']);
-    $routes->get('calendar-events', 'Examination::getCalendarEvents', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)', 'Examination::show/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/edit', 'Examination::edit/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/update', 'Examination::update/$1', ['filter' => ['permission:examinations,edit', 'studioform']]);
-    $routes->post('(:num)/complete', 'Examination::complete/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->post('(:num)/clinical-note/entered-in-error', 'Examination::markEnteredInError/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
-    $routes->post('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => ['permission:examinations,create', 'studioform']]);
-    $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
-    $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
-    $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('by-date', 'Examination::getExaminationsByDate', ['filter' => 'permission:examinations,view']);
-    $routes->post('getExaminationsData', 'Examination::getExaminationsData', ['filter' => 'permission:examinations,view']);
-    $routes->get('getExaminationsData', 'Examination::getExaminationsData', ['filter' => 'permission:examinations,view']);
-    $routes->get('getExaminationStats', 'Examination::getExaminationStats', ['filter' => 'permission:examinations,view']);
-});
+foreach (['examination', 'examinations'] as $prefix) {
+    $routes->group($prefix, ['filter' => ['auth', 'tenant', 'subscription']], static function ($routes) {
+        $routes->get('/', 'Examination::index', ['filter' => 'permission:examinations,view']);
+        $routes->get('create', 'Examination::create', ['filter' => 'permission:examinations,create']);
+        $routes->post('store', 'Examination::store', ['filter' => ['permission:examinations,create', 'studioform']]);
+        $routes->get('calendar', 'Examination::calendar', ['filter' => 'permission:examinations,view']);
+        $routes->get('calendar-events', 'Examination::getCalendarEvents', ['filter' => 'permission:examinations,view']);
+        $routes->get('(:num)', 'Examination::show/$1', ['filter' => 'permission:examinations,view']);
+        $routes->get('(:num)/edit', 'Examination::edit/$1', ['filter' => 'permission:examinations,edit']);
+        $routes->post('(:num)/update', 'Examination::update/$1', ['filter' => ['permission:examinations,edit', 'studioform']]);
+        $routes->post('(:num)/complete', 'Examination::complete/$1', ['filter' => 'permission:examinations,edit']);
+        $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
+        $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
+        $routes->post('(:num)/clinical-note/entered-in-error', 'Examination::markEnteredInError/$1', ['filter' => 'permission:examinations,edit']);
+        $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
+        $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
+        $routes->post('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => ['permission:examinations,create', 'studioform']]);
+        $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
+        $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
+        $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);
+        $routes->get('by-date', 'Examination::getExaminationsByDate', ['filter' => 'permission:examinations,view']);
+        $routes->post('getExaminationsData', 'Examination::getExaminationsData', ['filter' => 'permission:examinations,view']);
+        $routes->get('getExaminationsData', 'Examination::getExaminationsData', ['filter' => 'permission:examinations,view']);
+        $routes->get('getExaminationStats', 'Examination::getExaminationStats', ['filter' => 'permission:examinations,view']);
+    });
+}
 
 // Odontogram routes
 $routes->group('odontogram', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
@@ -419,87 +375,56 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
 });
 
 // Appointment routes
-$routes->group('appointment', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->post('calendar/filter', 'Appointment::filterVisits/calendar', ['filter' => 'permission:appointments,calendar']);
-    $routes->get('/', 'Appointment::index', ['filter' => 'permission:appointments,view']);
-    $routes->get('create', 'Appointment::create', ['filter' => 'permission:appointments,create']);
-    $routes->post('store', 'Appointment::store', ['filter' => ['permission:appointments,create', 'studioform']]);
-    $routes->get('calendar', 'Appointment::calendar', ['filter' => 'permission:appointments,calendar']);
-    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
-    $routes->get('(:num)', 'Appointment::show/$1', ['filter' => 'permission:appointments,view']);
-    $routes->get('(:num)/edit', 'Appointment::edit/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/update', 'Appointment::update/$1', ['filter' => ['permission:appointments,edit', 'studioform']]);
-    $routes->delete('(:num)', 'Appointment::delete/$1', ['filter' => 'permission:appointments,delete']);
-    $routes->post('(:num)/confirm', 'Appointment::confirm/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/complete', 'Appointment::complete/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/cancel', 'Appointment::cancel/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/transition', 'Appointment::transition/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/contact-attempt', 'Appointment::contactAttempt/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->get('available-time-slots', 'Appointment::getAvailableTimeSlots', ['filter' => 'permission:appointments,view']);
-    $routes->get('calendar-events', 'Appointment::getCalendarEvents', ['filter' => 'permission:appointments,view']);
-    $routes->get('loadMoreAppointments', 'Appointment::loadMoreAppointments', ['filter' => 'permission:appointments,view']);
-});
-
-// Appointment routes (plural alias)
-$routes->group('appointments', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->post('filter', 'Appointment::filterVisits/view', ['filter' => 'permission:appointments,view']);
-    $routes->get('/', 'Appointment::index', ['filter' => 'permission:appointments,view']);
-    $routes->get('create', 'Appointment::create', ['filter' => 'permission:appointments,create']);
-    $routes->post('store', 'Appointment::store', ['filter' => ['permission:appointments,create', 'studioform']]);
-    $routes->get('calendar', 'Appointment::calendar', ['filter' => 'permission:appointments,calendar']);
-    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
-    $routes->get('(:num)', 'Appointment::show/$1', ['filter' => 'permission:appointments,view']);
-    $routes->get('(:num)/edit', 'Appointment::edit/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/update', 'Appointment::update/$1', ['filter' => ['permission:appointments,edit', 'studioform']]);
-    $routes->delete('(:num)', 'Appointment::delete/$1', ['filter' => 'permission:appointments,delete']);
-    $routes->post('(:num)/confirm', 'Appointment::confirm/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/complete', 'Appointment::complete/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/cancel', 'Appointment::cancel/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/transition', 'Appointment::transition/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->post('(:num)/contact-attempt', 'Appointment::contactAttempt/$1', ['filter' => 'permission:appointments,edit']);
-    $routes->get('available-time-slots', 'Appointment::getAvailableTimeSlots', ['filter' => 'permission:appointments,view']);
-    $routes->get('calendar-events', 'Appointment::getCalendarEvents', ['filter' => 'permission:appointments,view']);
-    $routes->get('loadMoreAppointments', 'Appointment::loadMoreAppointments', ['filter' => 'permission:appointments,view']);
-});
+foreach (['appointment', 'appointments'] as $prefix) {
+    $routes->group($prefix, ['filter' => ['auth', 'tenant', 'subscription']], static function ($routes) use ($prefix) {
+        if ($prefix === 'appointment') {
+            $routes->post('calendar/filter', 'Appointment::filterVisits/calendar', ['filter' => 'permission:appointments,calendar']);
+        } else {
+            $routes->post('filter', 'Appointment::filterVisits/view', ['filter' => 'permission:appointments,view']);
+        }
+        $routes->get('/', 'Appointment::index', ['filter' => 'permission:appointments,view']);
+        $routes->get('create', 'Appointment::create', ['filter' => 'permission:appointments,create']);
+        $routes->post('store', 'Appointment::store', ['filter' => ['permission:appointments,create', 'studioform']]);
+        $routes->get('calendar', 'Appointment::calendar', ['filter' => 'permission:appointments,calendar']);
+        $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
+        $routes->get('(:num)', 'Appointment::show/$1', ['filter' => 'permission:appointments,view']);
+        $routes->get('(:num)/edit', 'Appointment::edit/$1', ['filter' => 'permission:appointments,edit']);
+        $routes->post('(:num)/update', 'Appointment::update/$1', ['filter' => ['permission:appointments,edit', 'studioform']]);
+        $routes->delete('(:num)', 'Appointment::delete/$1', ['filter' => 'permission:appointments,delete']);
+        $routes->post('(:num)/confirm', 'Appointment::confirm/$1', ['filter' => 'permission:appointments,edit']);
+        $routes->post('(:num)/complete', 'Appointment::complete/$1', ['filter' => 'permission:appointments,edit']);
+        $routes->post('(:num)/cancel', 'Appointment::cancel/$1', ['filter' => 'permission:appointments,edit']);
+        $routes->post('(:num)/transition', 'Appointment::transition/$1', ['filter' => 'permission:appointments,edit']);
+        $routes->post('(:num)/contact-attempt', 'Appointment::contactAttempt/$1', ['filter' => 'permission:appointments,edit']);
+        $routes->get('available-time-slots', 'Appointment::getAvailableTimeSlots', ['filter' => 'permission:appointments,view']);
+        $routes->get('calendar-events', 'Appointment::getCalendarEvents', ['filter' => 'permission:appointments,view']);
+        $routes->get('loadMoreAppointments', 'Appointment::loadMoreAppointments', ['filter' => 'permission:appointments,view']);
+    });
+}
 
 // Treatment routes
-$routes->group('treatment', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
-    $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
-    $routes->post('store', 'Treatment::store', ['filter' => ['permission:treatments,create', 'studioform']]);
-    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
-    $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
-    $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
-    $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => ['permission:treatments,edit', 'studioform']]);
-    $routes->post('(:num)/amend', 'Treatment::update/$1/amend', ['filter' => ['permission:treatments,edit', 'studioform']]);
-    $routes->delete('(:num)', 'Treatment::delete/$1', ['filter' => 'permission:treatments,delete']);
-    $routes->post('(:num)/complete', 'Treatment::complete/$1', ['filter' => 'permission:treatments,edit']);
-    $routes->post('(:num)/accept', 'Treatment::accept/$1', ['filter' => 'permission:treatments,edit']);
-    $routes->get('stats', 'Treatment::getTreatmentStats', ['filter' => 'permission:treatments,view']);
-    $routes->get('get-treatments', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-    $routes->post('get-treatments', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-    $routes->post('getTreatmentsData', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-    $routes->get('getTreatmentsData', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-});
-
-// Treatment routes (plural alias)
-$routes->group('treatments', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
-    $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
-    $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
-    $routes->post('store', 'Treatment::store', ['filter' => ['permission:treatments,create', 'studioform']]);
-    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
-    $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
-    $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
-    $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => ['permission:treatments,edit', 'studioform']]);
-    $routes->delete('(:num)', 'Treatment::delete/$1', ['filter' => 'permission:treatments,delete']);
-    $routes->post('(:num)/complete', 'Treatment::complete/$1', ['filter' => 'permission:treatments,edit']);
-    $routes->post('(:num)/accept', 'Treatment::accept/$1', ['filter' => 'permission:treatments,edit']);
-    $routes->get('stats', 'Treatment::getTreatmentStats', ['filter' => 'permission:treatments,view']);
-    $routes->get('get-treatments', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-    $routes->post('get-treatments', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-    $routes->post('getTreatmentsData', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-    $routes->get('getTreatmentsData', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
-});
+foreach (['treatment', 'treatments'] as $prefix) {
+    $routes->group($prefix, ['filter' => ['auth', 'tenant', 'subscription']], static function ($routes) use ($prefix) {
+        $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
+        $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
+        $routes->post('store', 'Treatment::store', ['filter' => ['permission:treatments,create', 'studioform']]);
+        $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
+        $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
+        $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
+        $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => ['permission:treatments,edit', 'studioform']]);
+        if ($prefix === 'treatment') {
+            $routes->post('(:num)/amend', 'Treatment::update/$1/amend', ['filter' => ['permission:treatments,edit', 'studioform']]);
+        }
+        $routes->delete('(:num)', 'Treatment::delete/$1', ['filter' => 'permission:treatments,delete']);
+        $routes->post('(:num)/complete', 'Treatment::complete/$1', ['filter' => 'permission:treatments,edit']);
+        $routes->post('(:num)/accept', 'Treatment::accept/$1', ['filter' => 'permission:treatments,edit']);
+        $routes->get('stats', 'Treatment::getTreatmentStats', ['filter' => 'permission:treatments,view']);
+        $routes->get('get-treatments', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
+        $routes->post('get-treatments', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
+        $routes->post('getTreatmentsData', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
+        $routes->get('getTreatmentsData', 'Treatment::getTreatmentsData', ['filter' => 'permission:treatments,view']);
+    });
+}
 
 // Prescription routes
 $routes->group('prescription', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
