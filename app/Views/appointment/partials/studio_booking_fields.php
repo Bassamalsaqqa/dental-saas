@@ -32,6 +32,7 @@ $bookingValue = static fn(string $key, $default = null) => $editing ? ($edit_ret
 $rawSelectedProvider=$bookingValue('provider_user_id',$editing?($currentProviderUserId??''):($provider_id_prefill??''));
 $selectedProviderId=($rawSelectedProvider!==''&&is_numeric($rawSelectedProvider))?(int)$rawSelectedProvider:'';
 
+$queueReady = !empty($bookingContext['queue_ready']);
 $currentRoomId = (string) ($appointment['room_id'] ?? '');
 $selectedRoomId = $bookingValue('room_id', $editing ? $currentRoomId : ($room_id_prefill ?? ''));
 $selectedRoomId = is_scalar($selectedRoomId) ? (string) $selectedRoomId : '';
@@ -142,7 +143,7 @@ $bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('
 <?php
 $noticeSuffix = $v4Can('patients','view') ? 'PatientPending' : 'PatientSelected';
 $bookingNotice = lang('Studio.booking'.$noticeSuffix);
-$arrivalNotice = lang('Studio.'.(!empty($bookingContext['queue_ready']) ? 'queue' : 'arrival').$noticeSuffix);
+$arrivalNotice = lang('Studio.'.($queueReady ? 'queue' : 'arrival').$noticeSuffix);
 ?>
 <p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>"
    data-booked="<?= esc($bookingNotice, 'attr') ?>" data-arrival="<?= esc($arrivalNotice, 'attr') ?>"<?= empty($pending_patient) ? ' hidden' : '' ?>>
@@ -189,8 +190,8 @@ if ($patientId !== '') {
 </header>
 <?php if (!$editing && !$requiresUpcoming && $v4Can('appointments', 'edit')): ?>
 <label class="button secondary" hidden data-walk-in>
-    <input type="checkbox" id="bookingWalkIn" data-today="<?= esc($clinicToday, 'attr') ?>" data-type-label="<?= esc(lang('Studio.arrivalType'), 'attr') ?>" data-queue-ready="<?= !empty($bookingContext['queue_ready']) ? '1' : '0' ?>" name="walk_in" value="1" disabled
-        data-save="<?= esc(lang('Studio.queueNow'), 'attr') ?>" <?= ($booking_retry['draft']['walk_in'] ?? '') === '1' ? 'checked' : '' ?>>
+    <input type="checkbox" id="bookingWalkIn" data-today="<?= esc($clinicToday, 'attr') ?>" data-type-label="<?= esc(lang('Studio.arrivalType'), 'attr') ?>" data-queue-ready="<?= $queueReady ? '1' : '0' ?>" name="walk_in" value="1" disabled
+        data-save="<?= esc(lang($queueReady ? 'Studio.queueNow' : 'Studio.recordArrival'), 'attr') ?>" <?= ($booking_retry['draft']['walk_in'] ?? '') === '1' ? 'checked' : '' ?>>
     <?= esc(lang('Studio.walkIn')) ?>
 </label>
 <?php endif ?>

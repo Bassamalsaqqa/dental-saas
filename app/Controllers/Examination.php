@@ -436,7 +436,9 @@ class Examination extends BaseController
 
     private function resolveReturnTo(int $patientId, $returnToRaw, int $appointmentId = 0): ?string
     {
-        if ($appointmentId > 0 && $returnToRaw === 'appointment/' . $appointmentId && has_permission('appointments', 'view')) {
+        if ($patientId > 0 && $appointmentId > 0
+            && in_array($returnToRaw, ["appointment/$appointmentId", "appointment/$appointmentId?return_to=dashboard"], true)
+            && has_permission('appointments', 'view')) {
             return $returnToRaw;
         }
         if (!is_string($returnToRaw)) return null;

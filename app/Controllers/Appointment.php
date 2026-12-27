@@ -744,7 +744,7 @@ class Appointment extends BaseController
         $encounter = (new ClinicalEncounterActionResolver())->resolve(
             (int) $clinicId, $appointment, $checkout['examinations'] ?? null,
             has_permission('examinations', 'view'), has_permission('examinations', 'create'),
-            $returnToContext, has_permission('patients', 'view')
+            $returnToContext . ($returnTo === 'dashboard' ? '?return_to=dashboard' : ''), has_permission('patients', 'view')
         );
         $linkedExaminations = array_map(
             static fn(array $row): array => [

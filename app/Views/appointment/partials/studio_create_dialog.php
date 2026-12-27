@@ -19,7 +19,7 @@ $editing=false; $appointment=[]; $requested_date=$dialogDefaultDate; include APP
     <p data-intake-saved-name></p>
     <nav>
         <?php if ($canReadBooking): ?>
-            <a class="button primary" data-intake-record data-arrival="<?= esc(lang('Studio.viewArrival'), 'attr') ?>"><?= esc(lang('UI.appointmentDetails')) ?></a>
+            <a class="button primary" data-intake-record data-arrival="<?= esc(lang($queueReady ? 'Studio.viewArrival' : 'Studio.viewVisit'), 'attr') ?>"><?= esc(lang('UI.appointmentDetails')) ?></a>
             <a class="button secondary" data-intake-schedule><?= esc(lang('Studio.schedule')) ?></a>
         <?php endif ?>
         <button class="button secondary" type="button" data-intake-another data-arrival="<?= esc(lang('Studio.nextArrival'), 'attr') ?>"><?= esc(lang('Studio.bookAnother')) ?></button>

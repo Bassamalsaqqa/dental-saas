@@ -85,7 +85,7 @@ $renderer = new class {
         }
         $next_booking = ['id'=>22, 'appointment_date'=>'2027-05-12','appointment_time'=>'12:15'];
         $return_to = 'dashboard';
-        $booking_context = ['providers'=>[['user_id'=>2,'name'=>'Test']], 'rooms'=>[['id'=>31,'name'=>'Room']]];
+        $booking_context = ['queue_ready'=>!empty($GLOBALS['queueReady']), 'providers'=>[['user_id'=>2,'name'=>'Test']], 'rooms'=>[['id'=>31,'name'=>'Room']]];
         $selected_patient = ['id'=>35,'first_name'=>'Synthetic','last_name'=>'Patient','patient_id'=>'P35','phone'=>'123'];
         $clinic_today = '2027-05-08';
         $requested_date = $draft['appointment_date'];
@@ -156,7 +156,11 @@ foreach (['en','ar'] as $locale) {
     check(lang('Studio.walkInSaved') !== lang('Studio.walkInArrived'), 'Direct arrival differs from queue entry');
     $walkIn = true;
     $arrival = $renderer->render('create', $source, $draft);
-    $walkIn = false;
+    $queueReady = true;
+    $queued = $renderer->render('create', $source, $draft);
+    $queueReady = $walkIn = false;
+    check(str_contains($arrival, 'data-save="'.lang('Studio.recordArrival').'"')
+        && str_contains($queued, 'data-save="'.lang('Studio.queueNow').'"'), "Queue-specific save action $locale");
     check(str_contains($arrival, lang('Studio.walkInHours')) && str_contains($arrival, 'id="bookingWalkIn"')
         && str_contains($arrival, 'href="#bookingWalkIn">'.lang('Studio.walkIn').'</a>')
         && !str_contains($arrival, 'href="#appointmentTime"'), "Walk-in recovery $locale");

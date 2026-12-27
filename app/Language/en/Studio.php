@@ -456,6 +456,8 @@ return [
     'arrivedAt' => 'Arrival',
     'useForVisit' => 'Use for visit',
     'arrivalType' => 'Visit type *',
+    'recordArrival' => 'Record arrival',
+    'viewVisit' => 'View visit',
     'viewArrival' => 'View waiting patient',
     'nextArrival' => 'Add another walk-in',
     'busyNow' => 'Unavailable for this visit',
