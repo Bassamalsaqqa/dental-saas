@@ -699,6 +699,39 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testLegacyTimezoneUsageDatesAndExpense(): void
+    {
+        $this->grantInventory('view', 'edit');
+        $this->setting('timezone', 'US/Eastern');
+        $this->login();
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Eastern',
+            'category'=>'supplies', 'quantity'=>4, 'unit_price'=>5, 'status'=>'active', 'expiry_date'=>'2030-01-07']);
+        $id = (int)$this->db->insertID();
+        $service = new InventoryUsageService($this->db);
+        try {
+            foreach (['04:59:59'=>['2030-01-07','2030-01-07'], '05:00:00'=>['2030-01-08','2030-01-06']] as $utc=>[$today,$date]) {
+                \CodeIgniter\I18n\Time::setTestNow('2030-01-08 '.$utc, 'UTC');
+                $this->get('/inventory/usage')->assertSee('id="usage_date" min="1000-01-01" value="'.$today.'"', false);
+                $options = ['request_key'=>$service->requestKey($this->clinic)];
+                $payload = ['usage_date'=>$date, 'items'=>[['item_id'=>$id, 'quantity'=>1]]];
+                $saved = $service->record($this->clinic, $payload, $this->actor, $options);
+                self::assertTrue($saved['success']);
+                self::assertSame($today === '2030-01-08', str_contains($saved['warning'], '2030-01-07'));
+                $retry = $service->record($this->clinic, $payload, $this->actor, $options);
+                self::assertTrue($retry['replayed']);
+                self::assertSame($saved['warning'], $retry['warning']);
+                self::assertSame($date, $this->db->table('inventory_usage')->where(['clinic_id'=>$this->clinic,
+                    'id'=>$saved['usage_id']])->get()->getRow('usage_date'));
+                $expense = $this->db->table('finances')->select('transaction_date,paid_date,total_amount')
+                    ->where(['clinic_id'=>$this->clinic, 'source_entity_type'=>'inventory_usage',
+                        'source_entity_id'=>$saved['usage_id']])->get()->getResultArray();
+                self::assertSame([['transaction_date'=>$date, 'paid_date'=>$date, 'total_amount'=>'5.00']], $expense);
+            }
+        } finally {
+            \CodeIgniter\I18n\Time::setTestNow();
+        }
+    }
+
     public function testExpiryChangesAtClinicMidnight(): void
     {
         $this->grantInventory('view');
