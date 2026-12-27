@@ -110,8 +110,11 @@ $medicalAlerts=[
 </section>
 <section class="form-section registration-additional">
     <div class="form-section-toggle">
-        <h2><?= esc(lang('Studio.optionalDetails')) ?></h2>
-        <?php if(!$studioEditing): ?><button type="button" id="optionalEnabled" class="button secondary" aria-expanded="<?= $optionalEnabled?'true':'false' ?>" aria-controls="optionalSection" data-show="<?= esc(lang('Studio.showOptionalDetails'),'attr') ?>" data-hide="<?= esc(lang('Studio.hideOptionalDetails'),'attr') ?>"><?= esc(lang('Studio.'.($optionalEnabled?'hideOptionalDetails':'showOptionalDetails'))) ?></button><?php endif; ?>
+        <?php if ($studioEditing): ?>
+            <h2><?= esc(lang('Studio.optionalDetails')) ?></h2>
+        <?php else: ?>
+            <h2><button type="button" id="optionalEnabled" class="button secondary" aria-expanded="<?= $optionalEnabled?'true':'false' ?>" aria-controls="optionalSection" data-show="<?= esc(lang('Studio.showOptionalDetails'),'attr') ?>" data-hide="<?= esc(lang('Studio.hideOptionalDetails'),'attr') ?>"><?= esc(lang('Studio.'.($optionalEnabled?'hideOptionalDetails':'showOptionalDetails'))) ?></button></h2>
+        <?php endif ?>
     </div>
     <div id="optionalSection" class="<?= $optionalEnabled?'':'hidden' ?>">
         <div class="registration-details">

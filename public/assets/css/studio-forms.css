@@ -198,6 +198,7 @@
 .phone-pages .button { margin-top:8px }
 .patient-registration:has([data-intake-identity]) { max-inline-size:62rem; margin-inline:auto }
 .patient-registration .registration-heading { padding:0 }
+.patient-registration .registration-heading [data-form-cancel] { flex:none; width:fit-content; min-height:44px; padding:8px 14px }
 /* Use the available field width in both the page and the booking dialog.
    Give the native date segments and the full choice label their own rows. */
 @container intake (max-width:29rem) {
@@ -211,8 +212,7 @@
     .studio-form [data-intake-identity] .registration-fields { grid-template-columns:minmax(0,1fr) }
 }
 @container (max-width:29rem) {
-    /* The disclosure itself names the optional details in both languages. */
-    [data-intake-identity]+.registration-additional .form-section-toggle h2 { display:none }
+    [data-intake-identity]+.registration-additional .form-section-toggle h2,
     [data-intake-identity]+.registration-additional .form-section-toggle .button { width:100% }
 }
 @container registration (max-width:29rem) {

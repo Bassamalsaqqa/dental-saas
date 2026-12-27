@@ -187,6 +187,11 @@ namespace {
         checkForm($quick);
         verify(substr_count($quick, 'name="no_phone"') === 1 && substr_count($quick, 'name="registration_key"') === 1,
             'Quick-create did not reuse the issued optional intake form');
+        foreach ([$html, $short, $quick] as $intake) {
+            verify(substr_count($intake, '<h2><button type="button" id="optionalEnabled"') === 1, 'One named disclosure heading');
+            verify(str_contains($intake, 'aria-controls="optionalSection"') && str_contains($intake, 'id="medical-alerts-title"'),
+                'Intake disclosure must retain medical alerts');
+        }
         verify(str_contains($short, 'name="no_phone"') && str_contains($short, 'name="short_intake"'), 'Missing phone choice');
         verify(strpos($short, 'id="optionalSection"') < strpos($short, 'id="date_of_birth"'), 'Birth date should be optional');
         verify(!preg_match('/<(input|select) id="(gender|date_of_birth|phone)"[^>]* required/', $short), 'Short intake still requires optional details');

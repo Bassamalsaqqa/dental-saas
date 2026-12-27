@@ -241,7 +241,7 @@
     .patient-identity-contact, .patient-identity-actions { flex: 1 1 auto; }
     .patient-identity-contact, .patient-identity-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between; }
     .patient-identity-avatar { font-size: var(--studio-font-18, 18px); }
-    .patient-identity-actions > * { flex: 1 1 auto; text-align: center; }
+    .patient-identity-actions > button { flex: 1 1 auto; text-align: center; }
     .patient-identity-facts a { flex-wrap: wrap; min-height: 44px; }
     .patient-command-workspace { padding: 14px; }
     .patient-command-workspace h2 { display: none; }
