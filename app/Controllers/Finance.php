@@ -5230,7 +5230,7 @@ class Finance extends BaseController
             $rows = $reader->billedInvoices($clinic, $start, $end, 100, $offset);
             foreach ($rows as $row) {
                 $unit = \App\Services\ProviderCurrencySummary::currency($row['booked_currency'] ?? null);
-                yield $this->csvRow([$row['transaction_id'], $row['issued_on'], $row['billed'] ?? lang('Finance.providerCurrencyUnavailable'),
+                yield $this->csvRow([$row['transaction_id'], $row['issued_on'], $row['billed'] ?? lang('Finance.historicalBalanceUnavailable'),
                     $unit === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $unit], [2]);
             }
             if (count($rows) < 100) break;

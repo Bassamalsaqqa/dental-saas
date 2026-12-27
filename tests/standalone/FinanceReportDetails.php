@@ -50,8 +50,8 @@ namespace {
         public function extend($key) {}
         public function getData() { return $this->data; }
         public array $data;
-        public function render($detail, $export) {
-            $invoice = ['transaction_id'=>'INV-1','issued_on'=>'2024-02-21','booked_currency'=>'ILS','billed'=>'24.00'];
+        public function render($detail, $export, $billed = '24.00') {
+            $invoice = ['transaction_id'=>'INV-1','issued_on'=>'2024-02-21','booked_currency'=>'ILS','billed'=>$billed];
             $this->data = ['detail'=>$detail,'can_export_finance'=>$export,'start_date'=>'2024-02-15','end_date'=>'2024-03-10',
                 'monthly_periods'=>['2024-02','2024-03'],'monthly_revenue_labels'=>['Feb','Mar'],'monthly_revenue_values'=>[25,0],
                 'stats'=>['voided_receipts'=>2.0],'reporting_currency'=>'ILS','event_size'=>25,'event_count'=>26,
@@ -88,8 +88,11 @@ namespace {
         $csv = (new ReflectionMethod($report, 'billingExport'))->invoke($report, 1, '2024-02-15', '2024-03-10');
         $lines = iterator_to_array($csv);
         check(str_getcsv($lines[3])[3] === 'ILS', 'Normalized billed currency');
-        check(array_slice(str_getcsv(trim($lines[4])), 2) === [lang('Finance.providerCurrencyUnavailable'),
+        check(array_slice(str_getcsv(trim($lines[4])), 2) === [lang('Finance.historicalBalanceUnavailable'),
             lang('Finance.providerCurrencyUnknown')], 'Unavailable billed evidence');
+        $unknown = strstr($report->render('billed', true, null), 'record-panel analysis-ledger');
+        check(substr_count($unknown, '<td><bdi>'.lang('Finance.historicalBalanceUnavailable').'</bdi></td>') === 25
+            && !str_contains($unknown, lang('Finance.providerCurrencyUnavailable')), 'Unknown history with known ILS');
         foreach (['billed','gross_collections'] as $detail) {
             $html = $report->render($detail,true);
             preg_match_all('/href="([^"]+)"/', $html, $links);

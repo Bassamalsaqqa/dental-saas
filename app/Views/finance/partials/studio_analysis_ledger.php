@@ -28,7 +28,8 @@ $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_b
                             <a href="<?= esc(workflow_context_url('finance/' . (int) $row['id']), 'attr') ?>"><?= esc($row['transaction_id']) ?></a>
                         <?php else: ?><?= esc($row['transaction_id']) ?><?php endif ?></td>
                         <td><bdi><?= esc(formatDate($row['issued_on'])) ?></bdi></td>
-                        <td><bdi><?= esc(ProviderCurrencySummary::native($row['billed'], $row['booked_currency'])) ?></bdi></td>
+                        <td><bdi><?= esc($row['billed'] === null ? lang('Finance.historicalBalanceUnavailable')
+                            : ProviderCurrencySummary::native($row['billed'], $row['booked_currency'])) ?></bdi></td>
                     </tr>
                 <?php endforeach ?>
                 <?php if (!$ledger_rows): ?><tr><td colspan="3"><?= esc(lang('Finance.noDataAvailable')) ?></td></tr><?php endif ?>
