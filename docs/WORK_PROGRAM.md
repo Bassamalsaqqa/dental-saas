@@ -4,6 +4,8 @@
 
 ## Everyday clinic work · December 26 · [draft PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) · issue 36
 
+**December 27 · local visit and bill controls.** Empty board lanes size to content. Unpaid bill creation and editable bills omit the method with JavaScript and retain the selection when switching back to payment. Existing server fallback preserves the saved method on edit. Offline create/edit controls and browser script syntax passed. Next verify rendered EN/AR layouts, unpaid submission, retry and no-JS behavior independently. No SQL, publication or deployment.
+
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
 **December 27 · local discount follow-up.** Expense edits recognize the exact localized excessive discount error and API validation uses the same translation. Offline EN/AR model-to-controller checks cover rejection and safe fallback. [Earlier synthetic QA at `16644499`](ui-evidence/everyday/review-38/README.md#local-follow-up-at-16644499) matched 11 invoice maps and seven report cases, with slower HTTP medians on all three routes. Next verify edit and API retries on an isolated fixture and investigate timing separately.

@@ -26,14 +26,12 @@ window.initStudioFinanceEntry=(root=document)=>{
     paidDate=form.elements.paid_date,
     newBill=Boolean(status && !form.hasAttribute('data-expense-edit'));
 
-  function syncNewBillPayment() {
+  function syncBillPayment() {
     if (!status || paid.readOnly) return;
     const paidNow = status.value !== 'pending';
+    method.closest('.form-field').hidden = !paidNow;
+    method.disabled = !paidNow;
     if (newBill) {
-      if (form.querySelector('[data-purchase]')) {
-        method.closest('.form-field').hidden = !paidNow;
-        method.disabled = !paidNow;
-      }
       paidAmountField.hidden = !paidNow;
       paid.disabled = !paidNow;
     }
@@ -139,11 +137,11 @@ window.initStudioFinanceEntry=(root=document)=>{
     }
   }
   method?.addEventListener('change',liquidity);
-  status?.addEventListener('change',()=>{liquidity();syncPaid();syncStatusHelp();syncNewBillPayment();});
+  status?.addEventListener('change',()=>{liquidity();syncPaid();syncStatusHelp();syncBillPayment();});
   paid?.addEventListener('input',liquidity);
   liquidity();
   syncStatusHelp();
-  syncNewBillPayment();
+  syncBillPayment();
 
   supplier?.addEventListener('change', syncSupplier);
 

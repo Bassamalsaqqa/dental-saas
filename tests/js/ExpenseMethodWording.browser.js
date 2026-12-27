@@ -26,13 +26,18 @@ async(page, createNoJsContext)=>{
    const verify=async state=>{
     const paying=state!=='pending';
     assert(await status.inputValue()===state,`Unexpected status at ${locale}/${width}: ${state}`);
-    assert(await methodHelp.innerText()===labels[state+'MethodHelp'],`Incorrect ${state} wording at ${locale}/${width}`);
+    assert(await methodHelp.textContent()===labels[state+'MethodHelp'],`Incorrect ${state} wording at ${locale}/${width}`);
+    assert(await methodSelect.isVisible()===paying && await methodHelp.isVisible()===paying,'Unexpected method field visibility');
+    assert(await methodSelect.isEnabled()===paying,'Unexpected method availability');
+    assert(await methodSelect.evaluate(field=>new FormData(field.form).has(field.name))===paying,'Unexpected submitted method');
     assert(await methodSelect.evaluate(field=>field.required)===paying,'Payment method requirement disagrees with status');
     assert(await account.isVisible()===paying,'Liquidity account visibility disagrees with status');
    };
    await verify('pending');
+   await status.selectOption('partial');
+   await verify('partial');
    await methodSelect.selectOption('bank_transfer');
-   for(const state of ['partial','paid','pending']){
+   for(const state of ['paid','pending','partial']){
     await status.selectOption(state);
     await verify(state);
     assert(await methodSelect.inputValue()==='bank_transfer','Status help overwrote the chosen payment method');
@@ -45,6 +50,10 @@ async(page, createNoJsContext)=>{
    await verify('pending');
    assert(await p.locator('[data-native-errors]').isVisible(),'Missing retry errors');
    assert(await methodSelect.inputValue()==='bank_transfer','Retry lost the selected method');
+
+   await status.selectOption('paid');
+   await verify('paid');
+   assert(await methodSelect.inputValue()==='bank_transfer','Retry method lost when paying');
 
    results.push({
     locale,
@@ -62,7 +71,9 @@ async(page, createNoJsContext)=>{
    const noJs=await noJsContext.newPage();
    for(const locale of ['en','ar']){
     await noJs.goto(`http://127.0.0.1:57526/expense-pending-${locale}.html`);
-    assert(await noJs.locator('#paymentMethod').inputValue()==='bank_transfer','No-JS retry method was lost');
+    const method=noJs.locator('#paymentMethod');
+    assert(await method.isVisible() && await method.isEnabled() && await method.getAttribute('required')===null,'No-JS method must remain visible and optional');
+    assert(await method.inputValue()==='bank_transfer','No-JS retry method was lost');
     const labels=JSON.parse(await noJs.locator('#finance-entry-labels').textContent());
     assert(await noJs.locator('#expensePaymentMethodHelp').textContent()===labels.pendingMethodHelp,'No-JS initial unpaid wording is incorrect');
     assert(await noJs.locator('#entry-payment-status').inputValue()==='pending','No-JS pending re-entry was lost');

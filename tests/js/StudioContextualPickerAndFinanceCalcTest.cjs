@@ -8,12 +8,14 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
 
 // Method defaults follow the current selection until an operator chooses an account.
-{
+for (const editing of [false,true]) {
   const field = value => Object.assign(new EventTarget(), {value});
   const method = field('cash'), status = field('partial'), account = field('');
+  const wrapper = {};
+  method.closest = selector => selector === '.form-field' ? wrapper : null;
   const inputs = {'select[name=payment_status]':status, '#expenseLiquidityAccount':account,
     '#expenseLiquidityAccountField':{}, '[data-expense-paid-amount]':{}};
-  const form = Object.assign(new EventTarget(), {dataset:{}, hasAttribute:()=>false,
+  const form = Object.assign(new EventTarget(), {dataset:{}, hasAttribute:key=>editing && key==='data-expense-edit',
     elements:{payment_method:method,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
   const document = {querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
   vm.runInNewContext(fs.readFileSync(path.join(root,'public/assets/js/studio-finance-entry.js'),'utf8'),{window:{},document});
@@ -30,7 +32,16 @@ const root = path.resolve(__dirname, '../..');
   select(method,'check','undeposited_checks');
   select(account,'','bank');
   select(status,'pending','');
-  select(status,'partial','bank');
+  assert.equal(wrapper.hidden,true);
+  assert.equal(method.disabled,true);
+  assert.equal(method.required,false);
+  for (const state of ['partial','paid']) {
+    select(status,state,'bank');
+    assert.equal(wrapper.hidden,false);
+    assert.equal(method.disabled,false);
+    assert.equal(method.required,true);
+    assert.equal(method.value,'check');
+  }
 }
 
 // The supplier's canonical name wins only for a linked bill.
