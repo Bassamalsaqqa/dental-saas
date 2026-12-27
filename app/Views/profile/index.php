@@ -39,6 +39,7 @@ $invalid = static fn(string $field): string => isset($errors[$field])
 <details class="form-section">
     <summary><?= esc(lang('UserRole.effectiveAccess')) ?></summary>
     <p><?= esc(implode(' • ', $effectiveAccess)) ?></p>
+<p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
 </details>
 <?php endif ?>
 <?php if (isset($earnings)): ?>

@@ -1,5 +1,6 @@
 <?php
 $commission_review = !empty($commission_review);
+$canAllocateProvider = !empty($canAllocateProvider);
 $contextual = !empty($contextual);
 $selectedPatient = $selected_patient ?? (!empty($patients[0]) ? $patients[0] : null);
 $transactionTypePreset = (string) ($transaction_type_preset ?? '');
@@ -185,7 +186,7 @@ $showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examina
         <textarea name="service_details" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Finance.serviceDetailsPlaceholder')) ?>"><?= esc($previous('service_details')) ?></textarea>
     </div>
 
-    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $commission_review, $isRtlPartial, $idPrefix, $financeRetry): string {
+    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $canAllocateProvider, $commission_review, $isRtlPartial, $idPrefix, $financeRetry): string {
         ob_start();
         ?>
         <div class="context-field-stack">
@@ -209,6 +210,7 @@ $showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examina
                     <input type="text" id="<?= esc($fieldId('totalAmountLive')) ?>" data-finance-total readonly class="<?= esc($inputClass) ?>" value="0.00">
                 </div>
             </div>
+            <?php if ($canAllocateProvider): ?>
             <?= view('finance/partials/provider_split_section', [
                 'commission_review' => $commission_review,
                 'clinic_providers' => $clinic_providers ?? [],
@@ -217,6 +219,7 @@ $showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examina
                 'is_rtl' => $isRtlPartial,
                 'id_prefix' => $idPrefix,
             ]) ?>
+            <?php endif ?>
         </div>
         <?php
         return (string) ob_get_clean();

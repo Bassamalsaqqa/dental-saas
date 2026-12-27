@@ -146,7 +146,7 @@ class Finance extends BaseController
             $clinic=(int)session('active_clinic_id');$actor=$this->resolveActorUserId();
             if($clinic<=0||$actor<=0)return $this->response->setStatusCode(403)->setJSON(['success'=>false,'error'=>'TENANT_CONTEXT_REQUIRED']);
             if (in_array($this->request->getGet('operation'), ['provider_mark_paid', 'provider_payment'], true)
-                && (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
+                && (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('edit'))) {
                 return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
             }
             $targets=explode(',',(string)$this->request->getGet('targets'));
@@ -207,11 +207,11 @@ class Finance extends BaseController
         return $this->clinicUserModel->getActiveUserDirectoryByClinic($clinicId);
     }
 
-    private function getExpenseCategoryOptions(): array
+    private function getExpenseCategoryOptions(string $action = 'view'): array
     {
         $options = [];
         foreach (explode(',', FinanceModel::EXPENSE_CATEGORY_LIST) as $key) {
-            if ($key === 'salaries' && !$this->teamEarningsAllowed()) continue;
+            if ($key === 'salaries' && !$this->teamEarningsAllowed($action)) continue;
             $options[$key] = lang('Finance.expenseCategory.' . $key);
         }
         return $options;
@@ -651,7 +651,7 @@ class Finance extends BaseController
             $suppliers[] = ['id'=>$existing, 'name'=>$finance['counterparty_name']];
         }
         return [
-            'expense_category_options' => $this->getExpenseCategoryOptions(),
+            'expense_category_options' => $this->getExpenseCategoryOptions($finance ? 'edit' : 'create'),
             'supplier_directory' => $suppliers,
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
         ];
@@ -660,7 +660,7 @@ class Finance extends BaseController
     private function buildExpenseViewData(?array $finance = null, ?array $patient = null): array
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        $employees = !$finance && $clinicId > 0 && config('ClinicOperations')->employeeSalaryPayees && $this->teamEarningsAllowed()
+        $employees = !$finance && $clinicId > 0 && config('ClinicOperations')->employeeSalaryPayees && $this->teamEarningsAllowed('create')
             ? new \App\Services\FinanceEmployeePayees($this->db) : null;
         $hasSettlementEntries = ($clinicId > 0 && !empty($finance['id']))
             ? $this->financePaymentModel->hasSettlementEntries($clinicId, (int) $finance['id'])
@@ -1036,6 +1036,7 @@ class Finance extends BaseController
             'finances' => [], // Data will be loaded via AJAX
             // Summary stats are loaded asynchronously via GET finance/stats.
             'teamEarnings' => $this->teamEarningsAllowed(),
+            'canAllocateProvider' => $this->teamEarningsAllowed('create'),
             'can_access_finance_reports' => $reports,
             'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
             'receipt_day' => $receiptDay,
@@ -1114,6 +1115,7 @@ class Finance extends BaseController
             'title' => 'New Financial Transaction',
             'can_initial_receipt' => config('FinanceCheckout')->enabled && $this->hasActorPermission('finance', 'edit'),
             'checkout_request_key' => bin2hex(random_bytes(24)),
+            'canAllocateProvider' => $this->teamEarningsAllowed('create'),
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             'loadSelect2' => true,
             'base_currency' => settings()->get('currency', 'ILS'),
@@ -1218,7 +1220,7 @@ class Finance extends BaseController
 
     public function storeExpense()
     {
-        if (!$this->expenseAllowed($this->request->getPost('expense_category'))) {
+        if (!$this->expenseAllowed($this->request->getPost('expense_category'), 'create')) {
             return $this->response->setStatusCode(403);
         }
         $clinicId = session()->get('active_clinic_id');
@@ -1564,7 +1566,7 @@ class Finance extends BaseController
 
     public function employees()
     {
-        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
+        if (!$this->teamEarningsAllowed('edit')) return $this->response->setStatusCode(403);
         $store = new FinanceEmployeePayees($this->db);
         if (!$store->writable()) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -1579,7 +1581,7 @@ class Finance extends BaseController
 
     public function createEmployee()
     {
-        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
+        if (!$this->teamEarningsAllowed('edit')) return $this->response->setStatusCode(403);
         $store = new FinanceEmployeePayees($this->db);
         if (!$store->writable()) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -1611,7 +1613,7 @@ class Finance extends BaseController
 
     public function setEmployeeStatus(int $id)
     {
-        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
+        if (!$this->teamEarningsAllowed('edit')) return $this->response->setStatusCode(403);
         $store = new FinanceEmployeePayees($this->db);
         $active = $this->request->getPost('is_active');
         if (!$store->writable() || !in_array($active, ['0', '1'], true)) {
@@ -1635,7 +1637,7 @@ class Finance extends BaseController
 
     public function store()
     {
-        if (!$this->expenseAllowed($this->request->getPost('expense_category'))) {
+        if (!$this->expenseAllowed($this->request->getPost('expense_category'), 'create')) {
             return $this->response->setStatusCode(403);
         }
         $clinicId = session()->get('active_clinic_id');
@@ -1874,7 +1876,8 @@ class Finance extends BaseController
             }
 
             (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, $baseCurrency);
-            if ($this->request->getPost('provider_split_enabled') === '1' && !$this->clinicWorkAllowed()) {
+            if (filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN)
+                && (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('create'))) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
             }
             if ($this->financeModel->insert($financeData)) {
@@ -2351,7 +2354,7 @@ class Finance extends BaseController
 
         $finance = $this->visibleDocument((int)$clinicId, $id);
         // S4-02f: Enforce clinic ownership
-        if ($finance['clinic_id'] != $clinicId) {
+        if ($finance['clinic_id'] != $clinicId || !$this->expenseAllowed($finance['expense_category'] ?? null)) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found in current clinic');
         }
 
@@ -2366,7 +2369,7 @@ class Finance extends BaseController
             static fn(array $retry) => FinanceEditRetry::review($retry, $finance));
         $return = $retry ? ($retry['return_to'] ?? null) : $this->request->getGet('return_to');
         $paymentEditLock = \App\Services\ReceiptAllocation::directEditLockReason($this->db, (int) $clinicId, $finance);
-        $allocations = $paymentEditLock === null && $this->teamEarningsAllowed()
+        $allocations = $paymentEditLock === null && $this->teamEarningsAllowed('edit')
             ? $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id) : [];
         $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
             ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
@@ -2380,6 +2383,7 @@ class Finance extends BaseController
             'finance' => $finance,
             'patients' => $patient ? [$patient] : [],
             'examinations' => $examination ? [$examination] : [],
+            'canAllocateProvider' => $this->teamEarningsAllowed('edit'),
             'clinic_providers' => $paymentEditLock === null ? $this->getClinicProviders((int) $clinicId) : [],
             'directDraft' => $retry['draft'] ?? [],
             'directRetry' => $retry,
@@ -2526,7 +2530,7 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
+        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed('edit'))->where('clinic_id', $clinicId)->find($id);
 
         if (!$finance) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
@@ -2568,6 +2572,7 @@ class Finance extends BaseController
         $post = $this->request->getPost();
         $splitVersion = $post['provider_split_version'] ?? null;
         $providerFields = array_filter(array_keys($post), static fn ($key) => str_starts_with((string) $key, 'provider_'));
+        if ($providerFields && !$this->teamEarningsAllowed('edit')) return $this->response->setStatusCode(403);
         $currentAllocations = $providerFields
             ? $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id) : [];
         if (($post['parent_version'] ?? null) !== FinanceSettlementRequestService::parentVersion($finance)
@@ -3108,7 +3113,8 @@ class Finance extends BaseController
         $base = null;
         if ($accountId !== '') {
             $selection = $service->selectedStatement($clinic, $kind, $salaryKey ? (int) $anchor[2] : (int) $accountId,
-                $salaryKey ? $anchor[1] : null, $start, $through, $interactive && $this->hasActorPermission('finance', 'edit'),
+                $salaryKey ? $anchor[1] : null, $start, $through, $interactive && $this->hasActorPermission('finance', 'edit')
+                    && (!in_array($kind, ['provider','salary','employee'], true) || $this->teamEarningsAllowed('edit')),
                 $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit, $anchor[3] ?? null,
                 receive: $interactive && $kind === 'patient' && $this->request->getGet('task') === 'receive'
                     && $start === '' && $end === '' && $this->hasActorPermission('finance','edit'),
@@ -3150,7 +3156,7 @@ class Finance extends BaseController
             'teamEarnings' => $teamEarnings,
             'has_employee_statements' => $teamEarnings && $employeeDirectory->ready()
                 && ($employeeDirectory->writable() || $employeeDirectory->hasAssociations($clinic)),
-            'can_manage_employees' => $teamEarnings && $employeeDirectory->writable() && $this->hasActorPermission('finance', 'edit'),
+            'can_manage_employees' => $teamEarnings && $this->teamEarningsAllowed('edit') && $employeeDirectory->writable() && $this->hasActorPermission('finance', 'edit'),
         ];
     }
 
@@ -3582,7 +3588,7 @@ class Finance extends BaseController
 
     public function resolveCommission(int $id)
     {
-        if ($this->payoutReviewScope() === null) return $this->response->setStatusCode(403);
+        if (!$this->teamEarningsAllowed('edit') || $this->payoutReviewScope() === null) return $this->response->setStatusCode(403);
         $back = redirect()->to(site_url('finance/payouts'));
         try {
             (new \App\Services\ProviderDifference($this->db))->resolve((int)session('active_clinic_id'),
@@ -3716,7 +3722,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
+            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('edit'))) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -3818,7 +3824,7 @@ class Finance extends BaseController
                 ]);
             }
 
-            $row = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', (int) $clinicId)->find((int) $id);
+            $row = $this->financeModel->visibleDocuments($this->teamEarningsAllowed('edit'))->where('clinic_id', (int) $clinicId)->find((int) $id);
             if (!$row) {
                 return $this->response->setJSON([
                     'success' => false,
@@ -5487,7 +5493,7 @@ class Finance extends BaseController
     public function payoutReview($id, string $action)
     {
         $this->response->setHeader('Cache-Control', 'private, no-store');
-        $scope = $this->payoutReviewScope();
+        $scope = $this->teamEarningsAllowed('edit') ? $this->payoutReviewScope() : null;
         $entries = session('payout_reviews') ?? [];
         $attempt = $this->request->getPost('attempt');
         $record = $scope && (string) (int) $id === $id && (int) $id > 0 ? $this->payoutReviewRecord((int) $id) : null;
@@ -5537,16 +5543,16 @@ class Finance extends BaseController
         return $baseUrl . ($query !== '' ? '?' . $query : '') . '#receipt-links';
     }
 
-    private function expenseAllowed(mixed $category): bool
+    private function expenseAllowed(mixed $category, string $action = 'edit'): bool
     {
         $this->initPermissionService();
-        return $this->permissionService->permitsExpense($this->resolveActorUserId(), $category);
+        return $this->permissionService->permitsExpense($this->resolveActorUserId(), $category, $action);
     }
 
-    private function teamEarningsAllowed(): bool
+    private function teamEarningsAllowed(string $action = 'view'): bool
     {
         $this->initPermissionService();
-        return $this->permissionService->maySeeTeamEarnings($this->resolveActorUserId());
+        return $this->permissionService->maySeeTeamEarnings($this->resolveActorUserId(), $action);
     }
 
     private function clinicWorkAllowed(): bool

@@ -116,10 +116,20 @@ class PermissionService
         if ($doctor && isset($primary['finance'])) $primary['finance'] = self::doctorFinance($primary['finance']);
         foreach ($extras as $grants) {
             foreach ($grants as $module=>$actions) {
-                if ($doctor && $module === 'finance') {
+                // A reviewed cashier duty must supply its own ledger and transaction
+                // access. Never pool a doctor's legacy view with another role's write.
+                if ($doctor && $module === 'finance'
+                    && (!(isset($actions['view']) || isset($actions['read']))
+                        || !array_intersect_key($actions, array_flip(['create','edit','update'])))) {
                     $actions = array_intersect_key($actions, ['patient_balance'=>true]);
                 }
                 if ($actions) $primary[$module] = ($primary[$module] ?? []) + $actions;
+            }
+        }
+        if (self::inArchive()) {
+            foreach ($primary as $module=>$actions) {
+                $primary[$module] = array_filter($actions, static fn($key)=>!self::blockedDuringArchive($key), ARRAY_FILTER_USE_KEY);
+                if (!$primary[$module]) unset($primary[$module]);
             }
         }
         return $primary;
@@ -148,7 +158,9 @@ class PermissionService
             ->join('role_permissions rp', 'rp.role_id = r.id AND rp.granted = 1', 'left')
             ->join('permissions p', 'p.id = rp.permission_id', 'left')
             ->where('r.is_active', 1)->where('r.slug !=', 'super_admin')->orderBy('r.id')->orderBy('rp.permission_id');
-        $suffix = $lock ? ($nowait ? ' FOR UPDATE NOWAIT' : ' FOR UPDATE') : '';
+        // Current reads must block revocation until commit. Readers from unrelated
+        // clinics can share the same role and permission definitions.
+        $suffix = $lock ? ' LOCK IN SHARE MODE'.($nowait ? ' NOWAIT' : '') : '';
         $rows = $this->db->query($query->getCompiledSelect().$suffix)->getResultArray();
         $primary = (int)($rows[0]['primary_id'] ?? 0);
         $roles = $grants = [];
@@ -170,6 +182,7 @@ class PermissionService
             $slugs[$id] = $role['slug'];
         }
         return ['id'=>$primary,'slug'=>$slug,'doctor'=>$doctor,'slugs'=>$slugs,
+            'teamFinance'=>self::teamFinance($doctor, $grants[$primary]['finance'] ?? []),
             'grants'=>self::combineGrants($doctor, $grants[$primary] ?? [], $extras)];
     }
 
@@ -213,16 +226,21 @@ class PermissionService
         return $role ? (int) $role['id'] : null;
     }
 
-    private function blockedDuringArchive($action): bool
+    private static function inArchive(): bool
     {
-        return !in_array($action, ['view','print','export','reports','calendar','patient_balance'], true)
-            && class_exists(\App\Filters\SubscriptionFilter::class, false)
+        return class_exists(\App\Filters\SubscriptionFilter::class, false)
             && \App\Filters\SubscriptionFilter::readOnly();
+    }
+
+    public static function blockedDuringArchive($action): bool
+    {
+        return !in_array($action, ['view','read','print','export','reports','calendar','patient_balance'], true)
+            && self::inArchive();
     }
 
     public function hasPermission($userId, $module, $action)
     {
-        if ($this->blockedDuringArchive($action)) return false;
+        if (self::blockedDuringArchive($action)) return false;
         $isApi = (\App\Libraries\ApiRuntimeContext::getUserId() !== null || \App\Libraries\ApiRuntimeContext::getClinicId() !== null);
 
         // Platform Super Admin in Global Mode or validated WEB impersonation
@@ -254,21 +272,33 @@ class PermissionService
     }
 
     /** Additional payee scope. Callers still check the underlying view or write grant. */
-    public function permitsExpense(int $actor, mixed $category): bool
+    public function permitsExpense(int $actor, mixed $category, string $action = 'view'): bool
     {
-        return !is_string($category) || strtolower(trim($category)) !== 'salaries' || $this->maySeeTeamEarnings($actor);
+        return !is_string($category) || strtolower(trim($category)) !== 'salaries' || $this->maySeeTeamEarnings($actor, $action);
     }
 
-    public function maySeeTeamEarnings(int $actor): bool
+    /** Supplemental finance actions never authorize staff compensation. */
+    public static function teamFinance(bool $doctor, array $primaryFinance): array
+    {
+        return $doctor && !isset($primaryFinance['reports']) ? [] : $primaryFinance;
+    }
+
+    public function maySeeTeamEarnings(int $actor, string $action = 'view'): bool
     {
         $role = $this->effectiveRole($actor);
-        return $role && (!$role['doctor'] || isset($this->grants($role)['finance']['reports']));
+        if (!$role || self::blockedDuringArchive($action)) return false;
+        // The legacy path has no second source of grants. Preserve its caller's
+        // operation check, including authorized platform support.
+        if (!isset($role['teamFinance'])) {
+            return !$role['doctor'] || isset($this->grants($role)['finance']['reports']);
+        }
+        return $this->granted(['finance'=>$role['teamFinance']], 'finance', $action);
     }
 
     /** Sensitive operations requiring an actual grant, even during platform support. */
     public function hasExplicitGrant(int $actor, string $module, string $action): bool
     {
-        return !$this->blockedDuringArchive($action) && $this->hasPermissionForAction($actor, $module, $action);
+        return !self::blockedDuringArchive($action) && $this->hasPermissionForAction($actor, $module, $action);
     }
 
     protected function hasPermissionForAction($userId, $module, $action)
@@ -366,7 +396,7 @@ class PermissionService
 
     public function granted(array $grants, string $module, string $action): bool
     {
-        if ($this->blockedDuringArchive($action)) return false;
+        if (self::blockedDuringArchive($action)) return false;
         foreach ($this->getActionCandidates($action) as $candidate) {
             if (isset($grants[$module][$candidate])) {
                 return true;
@@ -398,11 +428,11 @@ class PermissionService
 
                 if ($isGlobal) {
                     $allowed = $this->isSuperAdmin($userId);
-                    return fn (string $module, string $action): bool => $allowed && !$this->blockedDuringArchive($action);
+                    return fn (string $module, string $action): bool => $allowed && !self::blockedDuringArchive($action);
                 }
 
                 if ($isImpersonating && $this->allowsClinicWork($userId, $clinicId)) {
-                    return fn (string $module, string $action): bool => !$this->blockedDuringArchive($action);
+                    return fn (string $module, string $action): bool => !self::blockedDuringArchive($action);
                 }
             }
 

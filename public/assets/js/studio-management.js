@@ -247,7 +247,7 @@ document.querySelectorAll('[data-role-access]').forEach(panel => {
             box.disabled = box.value === primary.value;
             box.closest('label').hidden = box.disabled;
             if (box.disabled) box.checked = false;
-            if (box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'access']);
+            if (box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'forStaff']);
         });
         summary.textContent = Object.values(access).join(' • ') || summary.dataset.empty;
     }

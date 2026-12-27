@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Config\Permissions;
+use App\Services\MembershipReview;
+use App\Services\PermissionService;
+
+if (PHP_SAPI !== 'cli') exit;
+require __DIR__.'/../../app/Config/Permissions.php';
+require __DIR__.'/../../app/Services/PermissionService.php';
+require __DIR__.'/../../app/Services/MembershipReview.php';
+require __DIR__.'/../../app/Services/ProviderDirectoryService.php';
+
+function lang(string $key): string
+{
+    global $labels;
+    return $labels[substr($key, 9)] ?? $key;
+}
+
+function check(bool $ok, string $message): void
+{
+    if (!$ok) throw new RuntimeException($message);
+}
+
+function grants(array $actions): array
+{
+    $rows = [];
+    foreach ($actions as $key) $rows[$key] = ['action'=>$key];
+    return ['finance'=>$rows];
+}
+
+$cashier = grants(Permissions::clinicDuties()['cashierDuty']['finance']);
+$doctorGrants = grants(['view','export']);
+$base = PermissionService::combineGrants(true, $doctorGrants, []);
+check(array_keys($base['finance']) === ['export','patient_balance'], 'historical doctor');
+foreach ([[grants(['create'])], [grants(['read']), grants(['update'])]] as $split) {
+    check(PermissionService::combineGrants(true, $doctorGrants, $split) === $base, 'no manufactured ledger');
+}
+$combined = PermissionService::combineGrants(true, $doctorGrants, [$cashier]);
+check($combined === ['finance'=>$base['finance'] + $cashier['finance']], 'complete cashier with independent balance');
+check(PermissionService::combineGrants(true, $cashier, []) === $cashier, 'custom dentist cashier');
+check(PermissionService::teamFinance(true, $cashier['finance']) === [], 'dentist payroll denied');
+check(PermissionService::teamFinance(false, []) === [], 'reception payroll denied');
+check(PermissionService::teamFinance(false, $cashier['finance']) === $cashier['finance'], 'primary cashier preserved');
+check(!PermissionService::supplementary(['slug'=>'cashier','is_active'=>1], grants(['view','reports'])), 'reports excluded');
+foreach (['en','ar'] as $locale) {
+    $labels = require __DIR__."/../../app/Language/$locale/UserRole.php";
+    $summary = MembershipReview::labels($combined);
+    check(!isset($summary['team.view']) && $summary['finance.view'] === $labels['ledgerDuty'], 'ordinary cashier ledger');
+    $primary = MembershipReview::labels($combined, $cashier['finance']);
+    check(isset($primary['team.edit'], $primary['team.view'], $primary['team.create']), 'primary compensation actions');
+    $aliases = MembershipReview::labels(['inventory'=>grants(['read','update'])['finance']]);
+    foreach (['read'=>'view','update'=>'edit'] as $key=>$alias) {
+        check(str_ends_with($aliases['inventory.'.$key], $labels['permissionAction.'.$alias]), 'translated alias');
+    }
+    $selected = 1;
+    $checked = [1,2];
+    $multipleRoles = true;
+    $choices = [1=>['extra'=>true, 'doctor'=>false, 'access'=>$primary, 'forStaff'=>['bad'=>'duplicate']],
+        2=>['extra'=>true, 'forStaff'=>['inventory.read'=>$aliases['inventory.read']]]];
+    $names = [1=>'A',2=>'<Stock>'];
+    ob_start();
+    require __DIR__.'/../../app/Views/users/partials/role_access.php';
+    $html = ob_get_clean();
+    check(!str_contains($html, 'value="1" checked') && str_contains($html, 'value="2" checked')
+        && str_contains($html, '&lt;Stock&gt;'), 'primary excluded and checked label escaped');
+    check(!str_contains(explode('data-access-summary', $html)[1], 'duplicate'), 'primary counted once');
+}
+function esc(string $text, string $context = 'html'): string
+{
+    return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+}
+class ReadOnlyClinic
+{
+    public static function readOnly(): bool { return true; }
+}
+class_alias(ReadOnlyClinic::class, 'App\Filters\SubscriptionFilter');
+$archive = PermissionService::combineGrants(true, $doctorGrants, [$cashier]);
+check(array_keys($archive['finance']) === ['export','patient_balance','view'], 'archive excludes cashier writes');
+check(array_keys(MembershipReview::labels($combined)) === ['finance.export','finance.patient_balance','finance.view'], 'archive preview');
+echo "Clinic duty access and EN/AR preview passed.\n";

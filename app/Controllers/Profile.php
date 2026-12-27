@@ -65,7 +65,7 @@ class Profile extends BaseController
             'contactRevision' => $revision,
             'earnings' => $earnings,
             'clinicRole' => implode(' · ', $names),
-            'effectiveAccess'=>\App\Services\MembershipReview::labels($access['grants'] ?? []),
+            'effectiveAccess'=>\App\Services\MembershipReview::labels($access['grants'] ?? [], $access['teamFinance'] ?? []),
             'languageRetry' => $retry['languageRetry'] ?? null,
         ];
         return FormRetry::render(session(), $retry, fn() => $this->view('profile/index', $data));

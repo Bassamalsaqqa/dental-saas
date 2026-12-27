@@ -234,6 +234,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'base_currency' => $baseCurrency,
             'currency_options' => $currencyOptions,
             'liquidity_account_options' => $liquidityOptions,
+            'canAllocateProvider' => !empty($canAllocateProvider),
             'commission_review' => !empty($commission_review),
             'clinic_providers' => $clinicProviders,
             'clinical_charge_lines' => $lines,

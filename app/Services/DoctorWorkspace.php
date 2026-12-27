@@ -29,7 +29,7 @@ final class DoctorWorkspace
         $actor = (int) session('user_id');
         $permissions = new PermissionService($this->db);
         return ApiRuntimeContext::getUserId() === null && ApiRuntimeContext::getClinicId() === null
-            && $permissions->allowsClinicWork($actor, $clinic) && $permissions->maySeeTeamEarnings($actor)
+            && $permissions->allowsClinicWork($actor, $clinic) && $permissions->maySeeTeamEarnings($actor, 'edit')
             && $permissions->hasPermission($actor, 'users', 'view') && $permissions->hasPermission($actor, 'users', 'edit')
             && $permissions->hasPermission($actor, 'finance', 'view') && $permissions->hasPermission($actor, 'finance', 'edit')
             && (new FinanceEmployeePayees($this->db))->writable();

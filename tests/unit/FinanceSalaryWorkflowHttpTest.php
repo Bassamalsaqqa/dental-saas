@@ -3534,6 +3534,38 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $denied = $read('');
         $denied->assertStatus(403);
         $denied->assertJSONFragment(['error'=>['code'=>'forbidden']]);
+
+        require_once APPPATH.'Database/Migrations/2026-12-27-070000_AddClinicMembershipRoles.php';
+        (new \App\Database\Migrations\AddClinicMembershipRoles(\Config\Database::forge($this->db)))->up();
+        $this->db->resetDataCache();
+        $membership = $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])
+            ->get()->getRow('id');
+        $this->db->table('roles')->insert(['clinic_id'=>$this->clinic,'slug'=>$this->prefix.'-cashier',
+            'name'=>$this->prefix.' cashier','is_active'=>1,'is_system'=>0,'created_by'=>$this->actor]);
+        $cashier = $this->visitRoles[] = (int)$this->db->insertID();
+        foreach (['view','create','edit'] as $action) {
+            $this->db->table('role_permissions')->insert(['role_id'=>$cashier,'permission_id'=>$permissions[$action],'granted'=>1]);
+        }
+        $link = ['membership_id'=>$membership,'role_id'=>$cashier];
+        $this->db->table('clinic_membership_roles')->insert($link);
+        try {
+            foreach ([true,false] as $doctor) {
+                if (!$doctor) {
+                    $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>0]);
+                    $this->db->table('role_permissions')->where('role_id',$this->role)->whereIn('permission_id',
+                        [$permissions['view'],$permissions['export']])->delete();
+                }
+                $read('/'.$invoice['id'])->assertStatus(200);
+                $read('/'.$salary['id'])->assertStatus(404);
+                $list = $read('');
+                $list->assertStatus(200);
+                self::assertStringNotContainsString('Protected Payroll', $list->getJSON());
+                self::assertNotContains((int)$salary['id'],array_map('intval',array_column(json_decode($list->getJSON(),true),'id')));
+            }
+        } finally {
+            $this->db->table('clinic_membership_roles')->where($link)->delete();
+        }
+        $read('')->assertStatus(403);
     }
 
     public function testExpiredProfileOnlyAllowsOwnEarningsUntilRenewal(): void

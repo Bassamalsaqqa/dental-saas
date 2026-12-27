@@ -217,7 +217,7 @@ class Finance extends ResourceController
 
         // An invoice cannot acquire fabricated settlement history through document creation.
         if (!(new \App\Services\PermissionService($this->model->db))->permitsExpense(
-            (int) \App\Libraries\ApiRuntimeContext::getUserId(), $payload['expense_category'] ?? null
+            (int) \App\Libraries\ApiRuntimeContext::getUserId(), $payload['expense_category'] ?? null, 'create'
         )) {
             return $this->failForbidden('FORBIDDEN');
         }

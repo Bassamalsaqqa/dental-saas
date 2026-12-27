@@ -167,7 +167,7 @@ class FinanceSettlementRequestService  {
             if(!$r)throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
             if ($actor !== null && !empty($r['expense_category'])) {
                 $permissions ??= new PermissionService($this->db);
-                if (!$permissions->permitsExpense($actor, $r['expense_category'])) {
+                if (!$permissions->permitsExpense($actor, $r['expense_category'], 'edit')) {
                     throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
                 }
             }

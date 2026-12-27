@@ -195,6 +195,39 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         self::assertFalse($access->hasPermission(1,'appointments','view'));
     }
 
+    public function testCashierNeverLendsTeamAuthorityToAnotherPrimaryRole(): void
+    {
+        $db = $this->memoryDb;
+        $db->query('ALTER TABLE roles ADD is_doctor INTEGER DEFAULT 0');
+        $db->query('CREATE TABLE clinic_membership_roles (membership_id INTEGER, role_id INTEGER)');
+        $db->query('CREATE TABLE permissions (id INTEGER PRIMARY KEY, module TEXT, action TEXT)');
+        $db->query('CREATE TABLE role_permissions (role_id INTEGER, permission_id INTEGER, granted INTEGER)');
+        $db->query("INSERT INTO permissions VALUES (1,'finance','read'),(2,'finance','create'),(3,'finance','update')");
+        $db->query('INSERT INTO role_permissions VALUES (5,1,1),(5,2,1),(5,3,1)');
+        $db->query('INSERT INTO clinic_membership_roles VALUES (1,5)');
+        session()->set(['user_id'=>1,'active_clinic_id'=>10,'global_mode'=>false]);
+        $access = $this->permissions;
+        foreach (['view','create','edit'] as $action) {
+            self::assertTrue($access->hasPermission(1,'finance',$action));
+            self::assertFalse($access->permitsExpense(1,'Salaries',$action));
+            self::assertTrue($access->permitsExpense(2,'Salaries',$action));
+        }
+        $db->query('INSERT INTO role_permissions VALUES (3,1,1)');
+        self::assertTrue($access->maySeeTeamEarnings(1));
+        self::assertFalse($access->maySeeTeamEarnings(1,'edit'));
+        $db->query('UPDATE roles SET is_doctor=1 WHERE id=3');
+        ApiRuntimeContext::setUserId(1);
+        ApiRuntimeContext::setClinicId(10);
+        foreach (['patient_balance','view','create','edit'] as $action) {
+            self::assertTrue($access->hasPermission(1,'finance',$action));
+        }
+        foreach (['reports','export'] as $action) self::assertFalse($access->hasPermission(1,'finance',$action));
+        self::assertFalse($access->maySeeTeamEarnings(1));
+        $db->query('DELETE FROM clinic_membership_roles');
+        self::assertTrue($access->hasPermission(1,'finance','patient_balance'));
+        foreach (['view','create','edit'] as $action) self::assertFalse($access->hasPermission(1,'finance',$action));
+    }
+
     public function testPermissionGrantIsNotReusedAfterRevocation(): void
     {
         session()->set(['active_clinic_id' => 10, 'global_mode' => false]);

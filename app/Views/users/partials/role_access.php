@@ -10,9 +10,12 @@ $doctor = $choices[$selected]['doctor'] ?? false;
     <fieldset>
         <legend><?= esc(lang('UserRole.additionalRoles')) ?></legend>
         <p class="form-help"><?= esc(lang('UserRole.additionalHelp')) ?></p>
+        <?php if (array_diff($saved ?? $checked, array_keys($available))): ?>
+            <p class="form-help"><?= esc(lang('UserRole.hiddenExtras')) ?></p>
+        <?php endif ?>
         <?php foreach ($available as $id=>$choice):
-            $chosen = in_array($id, $checked, true);
-            if ($chosen) $access += $choice[$doctor ? 'forDoctor' : 'access'];
+            $chosen = $id !== $selected && in_array($id, $checked, true);
+            if ($chosen) $access += $choice[$doctor ? 'forDoctor' : 'forStaff'];
         ?>
             <label class="button secondary" <?= $id === $selected ? 'hidden' : '' ?>>
                 <input type="checkbox" name="additional_roles[]" value="<?= (int)$id ?>" <?= $chosen?'checked':'' ?> <?= $id === $selected?'disabled':'' ?>>
@@ -27,6 +30,7 @@ $doctor = $choices[$selected]['doctor'] ?? false;
     </fieldset>
     <?php endif ?>
     <p class="form-help" data-doctor-limit <?= $doctor ? '' : 'hidden' ?>><?= esc(lang('UserRole.doctorLimit')) ?></p>
+    <p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
     <strong><?= esc(lang('UserRole.effectiveAccess')) ?></strong>
     <p role="status" data-access-summary data-empty="<?= esc(lang('UserRole.noAccess'), 'attr') ?>"><?= esc($access ? implode(' • ', $access) : lang('UserRole.noAccess')) ?></p>
 </div>

@@ -1167,6 +1167,7 @@ class Patient extends BaseController
             'balance_summary' => $readBalance ? array_intersect_key($patientAccount, ['net_cents'=>true,'unit'=>true]) : null,
             'finances' => $canViewFinance ? $finances : [],
             'finance_settlements' => $canViewFinance ? $financeSettlements : [],
+            'canAllocateProvider' => $canCreateFinance && $permissions->maySeeTeamEarnings($ledgerActor, 'create'),
             'commission_review' => $canCreateFinance && (new \App\Services\ProviderEarnings($historyDb))->enabled(),
             'receipt_corrections_enabled' => $canViewFinance && \App\Services\ReceiptAllocation::correctionsAvailable($historyDb),
             'receipt_restrictions' => $canViewFinance ? $receiptRestrictions : [],

@@ -26,7 +26,7 @@ final class MembershipReview
             $query->select('p.module, p.action')->join('permissions p', 'p.id = rp.permission_id', 'left');
         }
         $query->orderBy('rp.role_id')->orderBy('rp.permission_id');
-        $rows = $lock ? $db->query($query->getCompiledSelect().' FOR UPDATE')->getResultArray()
+        $rows = $lock ? $db->query($query->getCompiledSelect().' LOCK IN SHARE MODE')->getResultArray()
             : $query->get()->getResultArray();
         $decisions = $reviews = $grants = [];
         foreach ($rows as $row) {
@@ -45,7 +45,9 @@ final class MembershipReview
                 $choices[$id] = [
                     'extra'=>$extra,
                     'doctor'=>$doctor,
-                    'access'=>self::labels(PermissionService::combineGrants($doctor, $raw, [])),
+                    'access'=>self::labels(PermissionService::combineGrants($doctor, $raw, []),
+                        PermissionService::teamFinance($doctor, $raw['finance'] ?? [])),
+                    'forStaff'=>$extra ? self::labels($raw) : [],
                     'forDoctor'=>$extra ? self::labels(PermissionService::combineGrants(true, [], [$raw])) : [],
                 ];
             }
@@ -56,14 +58,25 @@ final class MembershipReview
         return $reviews;
     }
 
-    public static function labels(array $grants): array
+    public static function labels(array $grants, array $teamFinance = []): array
     {
         $modules = \App\Config\Permissions::getCategories();
         $actions = \App\Config\Permissions::getActionLabels();
+        $actions += ['read'=>$actions['view'], 'update'=>$actions['edit']];
         $labels = [];
         foreach ($grants as $module=>$rows) {
             foreach ($rows as $action=>$row) {
-                $labels[$module.'.'.$action] = ($modules[$module] ?? $module).' · '.($actions[$action] ?? $action);
+                if (PermissionService::blockedDuringArchive($action)) continue;
+                $duty = $module === 'finance' ? match ($action) {
+                    'view', 'read'=>'ledgerDuty', 'create'=>'entryDuty', 'edit', 'update'=>'editDuty',
+                    'patient_balance'=>'balanceDuty', default=>null,
+                } : null;
+                $labels[$module.'.'.$action] = $duty ? lang('UserRole.'.$duty)
+                    : ($modules[$module] ?? $module).' · '.($actions[$action] ?? $action);
+                if ($module === 'finance' && isset($teamFinance[$action])
+                    && in_array($action, ['view','read','create','edit','update'], true)) {
+                    $labels['team.'.$action] = lang('UserRole.teamEarnings').' · '.$actions[$action];
+                }
             }
         }
         return $labels;
@@ -74,7 +87,9 @@ final class MembershipReview
     {
         $db ??= db_connect();
         if (!$ids || !$db->tableExists('clinic_membership_roles')) return [];
-        $suffix = $lock ? ' FOR UPDATE' : '';
+        // Membership ownership is already exclusive. Role edits inspect links
+        // under a shared lock, so neither reader waits on the other for a link.
+        $suffix = $lock ? ' LOCK IN SHARE MODE' : '';
         $rows = $db->query('SELECT membership_id, role_id FROM clinic_membership_roles
             WHERE membership_id IN ? ORDER BY membership_id, role_id'.$suffix, [array_values($ids)])->getResultArray();
         if (!$rows) return [];
@@ -101,7 +116,7 @@ final class MembershipReview
 
     private static function doctorDuties(array $grants): string
     {
-        $finance = PermissionService::doctorFinance($grants['finance'] ?? []);
+        $finance = PermissionService::combineGrants(true, $grants, [])['finance'] ?? [];
         $labels = [];
         foreach ([
             'balanceDuty'=>['patient_balance'], 'ledgerDuty'=>['view','read'], 'entryDuty'=>['create'],

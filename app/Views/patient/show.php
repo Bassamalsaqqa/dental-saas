@@ -397,6 +397,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'patient_treatment_draft' => $patient_treatment_draft ?? [],
             'patient_command_inventory_items' => $patient_command_inventory_items ?? [],
             'treatingDoctors' => $treatingDoctors ?? [],
+            'canAllocateProvider' => !empty($canAllocateProvider),
             'commission_review' => !empty($commission_review),
             'patient_command_clinic_providers' => $patient_command_clinic_providers ?? [],
             'patient_command_clinical_charge_lines' => $canViewFinance ? ($patient_command_clinical_charge_lines ?? []) : [],
