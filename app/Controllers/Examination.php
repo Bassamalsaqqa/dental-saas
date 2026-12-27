@@ -205,11 +205,24 @@ class Examination extends BaseController
         return redirect()->to(base_url($path . '?retry=' . $token));
     }
 
+    private const MIN_COMPLAINT = 10;
+
+    private static function noteInput(array $post): array
+    {
+        $raw = $post['chief_complaint'] ?? null;
+        $text = is_string($raw) ? preg_replace('/^\s+|\s+$/u', '', $raw) : null;
+        // Repeated whitespace counts once toward the minimum. Keep authored
+        // formatting for the storage limit and the note itself. Retry uses raw POST.
+        $compact = preg_replace('/\s+/u', ' ', $text ?? '');
+        $post['chief_complaint'] = mb_strlen($compact, 'UTF-8') >= self::MIN_COMPLAINT ? $text : '';
+        return $post;
+    }
+
     private const NOTE_RULES = [
         'patient_id' => 'required|integer',
         'examination_date' => 'required|valid_date',
         'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
-        'chief_complaint' => 'required|min_length[10]|max_length[500]',
+        'chief_complaint' => 'required|min_length[' . self::MIN_COMPLAINT . ']|max_length[500]',
     ];
 
     private const NOTE_ERRORS = [
@@ -230,7 +243,8 @@ class Examination extends BaseController
 
         $rules = self::NOTE_RULES + ['appointment_id' => 'permit_empty|integer'];
 
-        if (!$this->validate($rules, self::NOTE_ERRORS)) {
+        $note = self::noteInput($this->request->getPost());
+        if (!$this->validateData($note, $rules, self::NOTE_ERRORS)) {
             return $this->retryNewExamination($copyFrom, $this->validator->getErrors());
         }
 
@@ -256,7 +270,7 @@ class Examination extends BaseController
             'appointment_id' => $appointmentContext['id'] ?? null,
             'examination_date' => $examinationDate,
             'examination_type' => $this->request->getPost('examination_type'),
-            'chief_complaint' => $this->request->getPost('chief_complaint'),
+            'chief_complaint' => $note['chief_complaint'],
             'history_of_present_illness' => $this->request->getPost('history_of_present_illness'),
             'dental_history' => $this->request->getPost('dental_history'),
             'clinical_findings' => $this->request->getPost('clinical_findings'),
@@ -650,7 +664,8 @@ class Examination extends BaseController
             }
             return $this->clinicalCommandFailure($path . ($query ? '?' . http_build_query($query) : ''));
         };
-        if (!$this->validate(self::NOTE_RULES, self::NOTE_ERRORS)) {
+        $note = self::noteInput($this->request->getPost());
+        if (!$this->validateData($note, self::NOTE_RULES, self::NOTE_ERRORS)) {
             if (!RecordRevision::matches($reviewed, ExaminationNoteGovernanceService::revision($examination))) {
                 return $conflict();
             }
@@ -662,7 +677,7 @@ class Examination extends BaseController
             'patient_id' => $this->request->getPost('patient_id'),
             'examination_date' => $this->request->getPost('examination_date'),
             'examination_type' => $this->request->getPost('examination_type'),
-            'chief_complaint' => $this->request->getPost('chief_complaint'),
+            'chief_complaint' => $note['chief_complaint'],
             'history_of_present_illness' => $this->request->getPost('history_of_present_illness'),
             'dental_history' => $this->request->getPost('dental_history'),
             'clinical_findings' => $this->request->getPost('clinical_findings'),

@@ -455,6 +455,16 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'diagnosis' => 'Irreversible pulpitis.',
             'return_to' => 'dashboard',
         ];
+        foreach (['a         ', "س\u{00A0}\t       ن", ['invalid'], str_repeat('أ', 501)] as $invalid) {
+            $this->postWithCsrf('examination/store', ['chief_complaint'=>$invalid, 'after_save'=>'treatment'] + $examInput)
+                ->assertStatus(302);
+            self::assertSame($examsBefore, $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults());
+        }
+        $this->postTransition($aptId, [
+            'record_revision'=>$chairRevision, 'status'=>'completed', 'expected_status'=>'in_chair',
+            'checkout_override'=>'1', 'checkout_override_reason'=>'Rejected notes cannot unlock completion',
+        ])->assertStatus(422);
+        $examInput['chief_complaint'] = "\u{3000}Toothache\n  lower left\t";
         $validRes = $this->postWithCsrf('examination/store', $examInput);
         $validRes->assertStatus(302);
         $validRes->assertRedirectTo(base_url('dashboard'));
@@ -466,6 +476,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             ->get()
             ->getRowArray();
         self::assertNotNull($createdExam);
+        self::assertSame("Toothache\n  lower left", $createdExam['chief_complaint']);
         self::assertSame('pending', $createdExam['status'], 'Examination must be pending; NO auto-signing or auto-completion');
         self::assertSame($this->patient, (int) $createdExam['patient_id']);
         self::assertSame($aptId, (int) $createdExam['appointment_id']);

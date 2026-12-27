@@ -39,6 +39,17 @@ final class ExaminationReturnToSanitizerTest extends CIUnitTestCase
         $this->controller = new TestableExaminationReturnSanitizer();
     }
 
+    public function testComplaintPaddingAndClinicalFormatting(): void
+    {
+        $input = new \ReflectionMethod(Examination::class, 'noteInput');
+        foreach (['a         ', "م\u{2002}\n       ر", str_repeat('أ', 9), 1234567890, ['invalid']] as $bad) {
+            self::assertSame('', $input->invoke(null, ['chief_complaint'=>$bad])['chief_complaint']);
+        }
+        foreach (['1234 56789', "ألم\n    الأسنان", str_repeat('أ', 10), str_repeat('ن', 500)] as $note) {
+            self::assertSame($note, $input->invoke(null, ['chief_complaint'=>"\t\u{3000}$note\u{00a0} "])['chief_complaint']);
+        }
+    }
+
     public function testClinicalFieldsUseLocalizedGuidanceAtBothComplaintLimits(): void
     {
         $type = new \ReflectionClass(Examination::class);
