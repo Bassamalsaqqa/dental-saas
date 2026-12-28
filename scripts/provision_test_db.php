@@ -19,11 +19,12 @@ declare(strict_types=1);
  *  - Seeds only deterministic synthetic reference fixtures (zero PHI, zero business records).
  *
  * Usage:
- *   php scripts/provision_test_db.php [--check-only] [--reset] [--through-receipt-links] [--help]
+ *   php scripts/provision_test_db.php [--check-only] [--reset] [--through-receipt-links | --installed-dec27] [--help]
  *
  * Options:
  *   --check-only  Verify connection, isolation, and disposable target eligibility without mutations.
  *   --reset       Drop existing tables in the task-owned disposable test database and re-provision from scratch.
+ *   --installed-dec27  Fresh target only. DENTA_SCHEMA_DIR must contain the two pinned metadata files. No migrations.
  *   --through-receipt-links  Fresh synthetic target only. Stop before later optional migrations.
  *   --help        Display this help message.
  */
@@ -34,7 +35,7 @@ require_once __DIR__ . '/TestDatabasePreflight.php';
 use Scripts\TestDatabasePreflight;
 
 // 1. Parse CLI options and reject unknown flags
-$allowedFlags = ['--check-only', '--reset', '--through-receipt-links', '--help'];
+$allowedFlags = ['--check-only', '--reset', '--through-receipt-links', '--installed-dec27', '--help'];
 $cliArgs = array_slice($argv, 1);
 $options = [
     'check-only' => false,
@@ -47,7 +48,7 @@ foreach ($cliArgs as $arg) {
         exit(1);
     }
     if ($arg === '--help') {
-        echo "Usage: php scripts/provision_test_db.php [--check-only] [--reset] [--through-receipt-links] [--help]\n";
+        echo "Usage: php scripts/provision_test_db.php [--check-only] [--reset] [--through-receipt-links | --installed-dec27] [--help]\n";
         exit(0);
     }
     if ($arg === '--check-only') {
@@ -107,9 +108,15 @@ try {
 }
 
 $throughReceiptLinks = in_array('--through-receipt-links', $cliArgs, true);
-if ($throughReceiptLinks && ($dbExists || count($cliArgs) !== 1)) {
-    fwrite(STDERR, "The receipt-link baseline requires an absent disposable target and no other options.\n");
+$installed = in_array('--installed-dec27', $cliArgs, true);
+if (($installed || $throughReceiptLinks) && ($dbExists || count($cliArgs) !== 1)) {
+    fwrite(STDERR, "A historical baseline requires an absent disposable target and no other options.\n");
     exit(1);
+}
+
+if ($installed) {
+    require_once $repoRoot . '/tests/_support/Database/InstalledDecember27.php';
+    $baseline = new \Tests\Support\Database\InstalledDecember27((string)getenv('DENTA_SCHEMA_DIR'));
 }
 
 // 6. Handle --check-only mode (STRICTLY READ-ONLY, NEVER CREATES DB)
@@ -269,6 +276,18 @@ if ($db->table('_test_db_marker')->countAllResults() === 0) {
         fwrite(STDERR, "CRITICAL ERROR: Failed to insert ownership marker into _test_db_marker.\n");
         exit(1);
     }
+}
+
+if ($installed) {
+    $baseline->createAndVerify($db);
+    // Minimal synthetic reference rows for PhaseBFixture and the routed receipt tests.
+    safeFixtureInsert($db, 'roles', ['name'=>'Doctor', 'slug'=>'doctor', 'description'=>'Medical Practitioner',
+        'is_active'=>1, 'is_system'=>1, 'created_by'=>1]);
+    foreach (['view','create','edit','reports'] as $action) {
+        safeFixtureInsert($db, 'permissions', ['name'=>ucfirst($action).' finance', 'module'=>'finance', 'action'=>$action]);
+    }
+    echo "Verified installed definitions and migration history (75/88). No business records or migrations applied.\n";
+    exit(0);
 }
 
 // 12. Load Minimal Legacy Pre-Migration Foundation (CREATE TABLE IF NOT EXISTS)
