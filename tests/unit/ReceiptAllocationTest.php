@@ -4409,16 +4409,54 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', parse_url($location, PHP_URL_QUERY));
                 $retry = $this->withSession()->get($detail.'?'.parse_url($location, PHP_URL_QUERY));
                 $retry->assertSee(lang('InvoiceCorrections.creditRetry'));
+                $rotated = static function ($page) use ($detail): string {
+                    self::assertSame(1, preg_match('/data-transfer-retry="([a-f0-9]{32})"/', $page->getBody(), $match));
+                    return "$detail?retry=$match[1]";
+                };
+                $assertExpired = function (string $url): void {
+                    try {
+                        $this->withSession()->get($url)->assertStatus(404);
+                    } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                        self::assertSame(404, $error->getCode());
+                    }
+                };
+                $oldLink = $rotated($retry);
+                $otherPath = "finance/corrections/".($correction+1);
+                $otherToken = \App\Libraries\FormRetry::issue(session(), $otherPath, ['draft'=>['reason'=>'unrelated']]);
                 self::assertSame(0, $this->db->table('invoice_replacement_links')
                     ->where(['clinic_id'=>$this->clinic, 'target_finance_id'=>$paid])->countAllResults());
                 $options->assertDontSee('id="ic-apply-amount"');
                 $options->assertSee('name="resume_credit"');
                 $this->postFinance("$path/link-replacement", ['target_finance_id'=>(string)$target,
                     'resume_credit'=>(string)$correction, 'confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));
+                $assertExpired($oldLink);
                 $allocation = $this->withSession()->get($detail)->response()->getBody();
                 self::assertStringContainsString('id="ic-apply-amount" value="100.00"', $allocation);
                 self::assertStringContainsString('INV-REPLACEMENT', $allocation);
                 self::assertStringNotContainsString('name="resume_credit"', $allocation);
+                // A language switch rotates a rejected draft. Back must not revive it after a partial success.
+                $partial = ['amount_original'=>'30.00', 'target_finance_id'=>(string)$target,
+                    'idempotency_key'=>bin2hex(random_bytes(24)),
+                    'source_hash'=>$service->getDocument($this->clinic, $correction)['source_hash']];
+                $rejectAndRead = function (string $route, array $data) use ($detail, $rotated): string {
+                    $redirect = $this->postFinance($route, $data)->getRedirectUrl();
+                    $page = $this->withSession()->get($detail.'?'.parse_url($redirect, PHP_URL_QUERY));
+                    $page->assertSee(lang('InvoiceCorrections.creditRetry'));
+                    return $rotated($page);
+                };
+                $stale = $rejectAndRead("$detail/allocate", $partial);
+                $this->postFinance("$detail/allocate", $partial + ['confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));
+                $assertExpired($stale);
+                $after = $service->getDocument($this->clinic, $correction);
+                self::assertCount(1, $after['applications']);
+                self::assertSame('70.00', $after['position']['patient_credit']);
+                self::assertSame('70.00', $service->position($this->clinic, $target)['outstanding']);
+                $undo = "$detail/applications/".$after['applications'][0]['id'].'/return';
+                $reason = ['reason'=>'Synthetic partial credit return', 'idempotency_key'=>bin2hex(random_bytes(24))];
+                $oldReturn = $rejectAndRead($undo, $reason);
+                $this->postFinance($undo, $reason + ['confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));
+                $assertExpired($oldReturn);
+                self::assertSame('unrelated', \App\Libraries\FormRetry::take(session(), $otherPath, $otherToken, false)['draft']['reason']);
                 $document = $service->getDocument($this->clinic, $correction);
                 $terms = ['amount_original'=>'100.00', 'target_finance_id'=>$target,
                     'idempotency_key'=>bin2hex(random_bytes(16)), 'source_hash'=>$document['source_hash']];

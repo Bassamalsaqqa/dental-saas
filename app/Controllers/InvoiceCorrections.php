@@ -262,6 +262,7 @@ class InvoiceCorrections extends BaseController
                 throw new \InvalidArgumentException('Explicit allocation confirmation required.');
             }
             $service->allocate($clinicId, $correctionId, $actor, $payload);
+            FormRetry::discard(session(), "finance/corrections/$correctionId");
             return redirect()->to(site_url('finance/corrections/' . $correctionId))
                 ->with('correction_success', lang('InvoiceCorrections.allocated'));
         } catch (\Throwable $error) {
@@ -285,6 +286,7 @@ class InvoiceCorrections extends BaseController
             }
             $back = $correctionId ? "finance/corrections/$correctionId" : "finance/$invoiceId/corrections";
             $service->linkReplacement($clinicId, $invoiceId, (int) $payload['target_finance_id'], $actor, true);
+            if ($correctionId) FormRetry::discard(session(), $back);
             return redirect()->to(site_url($back))
                 ->with('correction_success', lang('InvoiceCorrections.linked'));
         } catch (\Throwable $error) {
@@ -301,6 +303,7 @@ class InvoiceCorrections extends BaseController
             if (count($matches) !== 1 || $this->request->getPost('confirm') !== '1') { throw new \InvalidArgumentException('Explicit linked application return required.'); }
             $payload = $this->payload(['reason', 'idempotency_key']);
             $service->reverseApplication($clinicId, $applicationId, $actor, $payload);
+            FormRetry::discard(session(), "finance/corrections/$correctionId");
             return redirect()->to(site_url('finance/corrections/' . $correctionId))->with('correction_success', lang('InvoiceCorrections.returned'));
         } catch (\Throwable $error) { return $this->mutationFailure($error, (int) $document['correction']['finance_id'], $correctionId, $applicationId); }
     }
