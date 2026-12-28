@@ -77,7 +77,8 @@ final class WhatsAppStaffText
                 'book' => 'book',
                 'payment' => 'payment',
                 'report' => 'report',
-                'clarify' => preg_match('/^(?:قبضت من |received from |لا[، ]|actually |no[ ,])/u', $command) ? 'clarify' : 'unsupported',
+                'clarify' => preg_match('/^(?:قبضت من |received from |(?:لا[، ]|actually |no[ ,]).* (?:كاش|نقدي|بالبطاقة|cash|card)[.?!؟ ]*$)/u', $command)
+                    ? 'clarifyPayment' : 'unsupported',
                 default => 'unsupported',
             },
         };
@@ -102,6 +103,11 @@ final class WhatsAppStaffText
         $allowed['report'] = $allowed['received'];
         $allowed['cash'] = $allowed['received'];
         $allowed['slots'] = $allowed['schedule'] && ($access['appointments.create'] ?? null) === true;
+        if ($intent === 'clarifyPayment' && $allowed['payment']) {
+            return ['status' => 'clarify', 'text' => $ar
+                ? 'وضّح تفاصيل الدفعة. اكتب «قبضت من» ثم اسم المريض ثم «مبلغ» ثم القيمة والعملة وطريقة الدفع.'
+                : 'Please clarify the payment. Write “Received from” followed by the patient, amount, currency and method.'];
+        }
         if (in_array($intent, ['help', 'clarify', 'unsupported'], true)) {
             $choices = $ar
                 ? ['schedule' => 'مواعيد اليوم', 'slots' => 'افتح جدول بكرا', 'received' => 'تحصيلات اليوم', 'cash' => 'قديش استلمنا نقدي اليوم؟']
@@ -110,8 +116,7 @@ final class WhatsAppStaffText
             if ($choices) {
                 $intro = match ($intent) {
                     'help' => $ar ? 'ابعث طلب واحد من هدول' : 'Send one of these requests',
-                    'clarify' => $ar ? 'وضّح الطلب والتاريخ. للدفعة اكتب اسم المريض ثم «مبلغ» ثم القيمة والعملة وطريقة الدفع.'
-                        : 'Which one do you mean? Include the day as shown. For payments include the patient, amount, currency and method.',
+                    'clarify' => $ar ? 'وضّح الطلب والتاريخ.' : 'Which one do you mean? Include the day as shown.',
                     'unsupported' => $ar ? 'هالطلب مش متاح هون. ما تغيّر إشي. اختار طلب من هدول وابعته زي ما هو.'
                         : 'I can’t do that here. Nothing changed. Try one of these with the day shown.',
                 };

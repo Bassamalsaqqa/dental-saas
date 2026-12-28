@@ -35,6 +35,17 @@ foreach ([' STOP ', 'unsubscribe', 'إلغاء الاشتراك', 'الغاء  �
 }
 check($calls === 0, 'opt-out precedes staff routing');
 $ask = fn ($text) => $staff->reply(7, 8, $text);
+foreach (['مواعيد' => 'مبلغ', 'schedule' => 'amount'] as $text => $hint) {
+    check(!str_contains($ask($text)['text'], $hint), 'no payment instructions on schedule clarification');
+}
+foreach (['قبضت من نور مية و شيكل كاش' => 'مبلغ', 'received from Noor 1,200 ILS cash' => 'amount'] as $text => $hint) {
+    $current = $full;
+    check(!str_contains($ask($text)['text'], $hint), 'no payment instructions without access');
+    $current = ['paymentDraft'=>true, 'appointments.view'=>false, 'finance.reports'=>false] + $full;
+    $reply = $ask($text);
+    check($reply['status'] === 'clarify' && str_contains($reply['text'], $hint) && !isset($reply['path']), 'payment-only clarification');
+}
+$current = $full;
 foreach (['help', 'مساعدة'] as $text) {
     $help = $ask($text);
     $choices = array_slice(explode("\n", $help['text']), 1);

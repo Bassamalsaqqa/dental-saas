@@ -314,6 +314,7 @@ final class WhatsAppStaffAssistant
     private static function storedIntent(array $parsed): string
     {
         return match ($parsed['intent']) {
+            'clarifyPayment' => 'clarify',
             'received', 'report', 'payment' => 'cash',
             'book' => 'slots',
             'remaining', 'tomorrow' => 'schedule',

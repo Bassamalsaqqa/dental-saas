@@ -309,6 +309,10 @@ foreach (['مية و','مليون و ميتين','مية عشرين','مية و 
     $continue(++$event, 'قبضت من سارة ١ شيكل كاش');
     check(!$continue(++$event,"لا، $invalid بالبطاقة"), 'no partial correction');
 }
+foreach (['خمسمية','تلاتمية','وَأَرْبَعْمِيّة','ثلاثمائة','أحدعش','وحداش','تسعتعش','طعش'] as $fragment) {
+    $body = "قبضت من سارة $fragment مبلغ عشرين شيكل كاش";
+    check(ClinicAssistantLanguage::parse($body) === ['intent'=>'clarify'] && !$continue(++$event, $body), 'fused number in name');
+}
 foreach (['قبضت من سارة مية مبلغ عشرين شيكل كاش', 'قبضت من سارة ومية مبلغ عشرين شيكل كاش',
     'received from Noor one hundred 20 ILS cash', 'received from Noor twenty-five 20 ILS cash'] as $body) {
     check(ClinicAssistantLanguage::parse($body) === ['intent'=>'clarify'] && !$continue(++$event, $body), 'amount in patient name');

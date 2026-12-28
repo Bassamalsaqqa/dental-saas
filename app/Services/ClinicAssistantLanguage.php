@@ -106,6 +106,9 @@ final class ClinicAssistantLanguage
         foreach (explode(' ', $words) as $word) {
             if (preg_match('/^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|half|quarter|point|and)$/D', $word)) return true;
             if (preg_match('/^و?(?:صفر|عشرة|عشر|ميه|مئه|مائة|مئتان|مليون|آلاف|الاف|ثلاث|نص|نصف|ربع|أرباع|ارباع|مبلغ|و)$/uD', $word)) return true;
+            // Even unsupported spoken hundreds and teens cannot safely identify a patient.
+            if (preg_match('/^و?(?:ثلاث|تلات|[أا]ربع|خمس|ست|سبع|ثمان|تمان|تسع)(?:مي[ةه]|مائ[ةه]|مئ[ةه])$/uD', $word)) return true;
+            if (preg_match('/^و?(?:[أا]حد|حد|[إا]ثن|تن|ثلاث|تلات|[أا]ربع|خمس|ست|سبع|ثمان|تمان|تسع)?(?:ت?عش|طعش|ت?اش|طاش)$/uD', $word)) return true;
             $withoutAnd = preg_replace('/^و/u', '', $word);
             foreach (self::SCALES as $scale) {
                 if (isset($scale[$word]) || isset($scale[$withoutAnd])) return true;
