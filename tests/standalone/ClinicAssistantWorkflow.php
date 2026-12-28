@@ -204,10 +204,10 @@ namespace {
         parse_str(parse_url($review['path'], PHP_URL_QUERY),$query);
         $draft=App\Libraries\FormRetry::take($fake,'appointment/create',$query['retry'],false)['draft'];
         check($draft===['patient_id'=>12,'appointment_date'=>'2026-12-29','appointment_time'=>'16:45','duration'=>30,'provider_user_id'=>91,'room_id'=>2],'exact handoff');
-        $turn($ar?'قبضت من نور مية وعشرين شيكل كاش عالفاتورة':'Received from Noor 120 ILS cash');
+        $turn($ar?'قبضت من نور مية و عشرين شيكل كاش عالفاتورة':'Received from Noor 120 ILS cash');
         check(str_contains($turn(1)['choices'][0],'120.00 ILS'),'invoice choice');
         $first=$turn(0);
-        $edited=$turn($ar?'لا، خمسة وسبعين ونص بالبطاقة.':'No, 75.50 card');
+        $edited=$turn($ar?'لا، خمسة و سبعين و نص بالبطاقة.':'No, 75.50 card');
         check($first['confirm'] && $edited['confirm'] && $first['token']!==$edited['token'] && str_contains($edited['text'],'44.50 ILS') && str_contains($edited['text'],'10.00 ILS') && !$fake->payments,'revision only');
         $state=App\Services\ClinicAssistantSession::read($context,'2026-12-28');
         $finance=new PaymentController();

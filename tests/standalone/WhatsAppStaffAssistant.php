@@ -292,6 +292,24 @@ $continue = static function (int $event, string $text) use ($prepare, $assistant
     return $reply['continuation'] ?? null;
 };
 $event = 200;
+foreach (['مية وعشرين'=>12000,'مية و عشرين'=>12000,'ألف و ميتين'=>120000,'ألف و مية و خمسة و عشرين و نص'=>112550,
+    'ميتين وربع'=>20025,'ألفين و ثلاث أرباع'=>200075,'١٢٣٫٤٥'=>12345] as $words=>$amount) {
+    $body = "قبضت من سارة $words شيكل كاش";
+    $local = ClinicAssistantLanguage::parse($body);
+    check($local['name'] === 'سارة' && $local['cents'] === $amount, 'complete amount and patient');
+    check($restart()->resume($continue(++$event, $body)) === $local, 'staff and app amount match');
+    $continue(++$event, 'قبضت من سارة ١ شيكل كاش');
+    $edit = "لا، $words بالبطاقة";
+    $updated = $restart()->resume($continue(++$event, $edit));
+    check($updated['edit'] && $updated['name'] === 'سارة' && $updated['cents'] === $amount && $updated['method'] === 'card', 'staff correction');
+}
+foreach (['مية و','مليون و ميتين','مية عشرين','مية و 20','مية و و عشرين','١،٢٠٠','نص وربع','ألف و ميتين أو مية'] as $invalid) {
+    $body = "قبضت من سارة $invalid شيكل كاش";
+    check(ClinicAssistantLanguage::parse($body) === ['intent'=>'clarify'] && !$continue(++$event,$body), 'no partial amount');
+    $continue(++$event, 'قبضت من سارة ١ شيكل كاش');
+    check(!$continue(++$event,"لا، $invalid بالبطاقة"), 'no partial correction');
+}
+check(ClinicAssistantLanguage::parse('قبضت من سارة سالم مبلغ مية و عشرين شيكل كاش')['name'] === 'سارة سالم', 'explicit name boundary');
 $boundary = new DateTimeImmutable('2027-01-01T01:10:00+02:00');
 foreach ([
     ['Patient collections this week', 'Just cash', 'Compare with last week', 'All methods'],

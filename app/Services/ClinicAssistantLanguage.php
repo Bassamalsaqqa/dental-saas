@@ -14,6 +14,8 @@ final class ClinicAssistantLanguage
         $text = strtr(strtolower(trim($text)), array_combine(
             preg_split('//u', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫', -1, PREG_SPLIT_NO_EMPTY), str_split('01234567890123456789.')
         ));
+        // A comma between digits might be a decimal or grouping mark. Never split it into two fields.
+        if (preg_match('/[0-9] *[,،] *[0-9]/u', $text)) return $unknown;
         $text = trim(preg_replace('/[\s،,؟?!]+/u', ' ', $text));
         $text = rtrim($text, '.');
         if (($previous['intent'] ?? '') === 'book' && array_key_exists('after', $previous)
@@ -27,15 +29,6 @@ final class ClinicAssistantLanguage
             }
             if (preg_match('/^[0-9: ]+(?:am|pm|ص|م)?$/uD', $text)) return $previous;
         }
-        // Restrict spoken amounts to a currency or method boundary.
-        $text = preg_replace_callback(
-            '/(?:^| )([ء-ي]+(?: و[ء-ي]+){0,3})(?= (?:شيكل|ils|usd|eur|gbp|jod|كاش|نقدي|بالبطاقة|cash|card)(?: |$))/u',
-            static function ($match) {
-                $amount = self::spokenAmount($match[1]);
-                return $amount === null ? $match[0] : substr($match[0], 0, -strlen($match[1])).$amount;
-            },
-            $text
-        );
         if (preg_match('/^(cancel|stop|الغ|ألغ|الغِ|لا تسجل|لا تحجز|never mind)$/u', $text)) return ['intent'=>'cancel'];
         if (preg_match('/^(كم موعد ضايل اليوم|كم موعد متبقي اليوم|كم موعد بقي اليوم|شو ضل مواعيد اليوم|how many (?:visits|appointments) (?:are )?left today|remaining (?:visits|appointments) today|what appointments are left today)$/u', $text)) {
             return ['intent'=>'remaining'];
@@ -70,12 +63,20 @@ final class ClinicAssistantLanguage
             && preg_match("/^(?:طيب احجز أول موعد ل|book (?:the )?first (?:slot|appointment) for )$name$/u", $text, $m)) {
             return ['intent'=>'book','name'=>$m[1],'doctor'=>'','minutes'=>null,'after'=>'16:00'];
         }
-        if (preg_match("/^(?:قبضت من |received from )$name ([0-9]{1,9}(?:\\.[0-9]{1,2})?) (شيكل|ils|usd|eur|gbp|jod) (كاش|نقدي|بالبطاقة|cash|card)(?: عالفاتورة| on the invoice)?$/u", $text, $m)) {
-            return self::payment($m[1], $m[2], $m[4], $m[3]);
+        // Never search for an amount suffix. A number word must not become part of a name.
+        // A multi-word Arabic name needs an explicit boundary before the whole amount.
+        $person = "([\\p{L}\\p{M}]+)";
+        $paymentTail = ' (شيكل|ils|usd|eur|gbp|jod) (كاش|نقدي|بالبطاقة|cash|card)(?: عالفاتورة| on the invoice)?$';
+        if (preg_match("/^قبضت من $name مبلغ (.+)$paymentTail/u", $text, $m)
+            || preg_match("/^received from ([a-z]+(?: [a-z]+){1,3}) ([0-9.]+)$paymentTail/u", $text, $m)
+            || preg_match("/^(?:قبضت من |received from )$person (.+)$paymentTail/u", $text, $m)) {
+            $amount = self::amountToken($m[2]);
+            return $amount === null ? $unknown : self::payment($m[1], $amount, $m[4], $m[3]);
         }
         if (($previous['intent'] ?? '') === 'payment' && isset($previous['name'], $previous['currency'])
-            && preg_match('/^(?:لا|no|actually) ([0-9]{1,9}(?:\.[0-9]{1,2})?) (كاش|نقدي|بالبطاقة|cash|card)$/u', $text, $m)) {
-            return self::payment($previous['name'], $m[1], $m[2], $previous['currency']) + ['edit'=>true];
+            && preg_match('/^(?:لا|no|actually) (.+) (كاش|نقدي|بالبطاقة|cash|card)$/u', $text, $m)) {
+            $amount = self::amountToken($m[1]);
+            return $amount === null ? $unknown : self::payment($previous['name'], $amount, $m[2], $previous['currency']) + ['edit'=>true];
         }
         if (preg_match('/^(?:stock purchase|شراء مخزون) ([0-9]{1,9}(?:\.[0-9]{1,2})?) (شيكل|ils|usd|eur|gbp|jod)(?: (?:paid|دفعت) ([0-9]{1,9}(?:\.[0-9]{1,2})?))?$/u', $text, $m)) {
             $total = self::cents($m[1]);
@@ -86,14 +87,21 @@ final class ClinicAssistantLanguage
         return $unknown;
     }
 
-    /** Colloquial units, tens and halves. Reject unsupported order instead of estimating. */
+    private static function amountToken(string $text): ?string
+    {
+        if (preg_match('/^[0-9]{1,9}(?:\.[0-9]{1,2})?$/D', $text)) return $text;
+        return self::spokenAmount($text);
+    }
+
+    /** Require descending scales and explicit conjunctions, including spaced Palestinian Arabic. */
     private static function spokenAmount(string $words): ?string
     {
-        $parts = explode(' و', $words);
-        $half = end($parts) === 'نص';
-        if ($half) array_pop($parts);
+        $parts = preg_split('/ و ?/u', $words);
+        $fraction = ['نص'=>'.50', 'نصف'=>'.50', 'ربع'=>'.25', 'ثلاث ارباع'=>'.75', 'ثلاث أرباع'=>'.75'][end($parts)] ?? '';
+        if ($fraction !== '') array_pop($parts);
         $amount = 0;
         foreach ([
+            ['ألف'=>1000, 'الف'=>1000, 'ألفين'=>2000, 'الفين'=>2000, 'ثلاث آلاف'=>3000, 'ثلاث الاف'=>3000],
             ['مية'=>100, 'مئة'=>100, 'ميتين'=>200, 'مئتين'=>200],
             ['واحد'=>1, 'اثنين'=>2, 'تنين'=>2, 'ثلاثة'=>3, 'تلاتة'=>3, 'أربعة'=>4, 'اربعة'=>4,
                 'خمسة'=>5, 'ستة'=>6, 'سبعة'=>7, 'ثمانية'=>8, 'تمانية'=>8, 'تسعة'=>9],
@@ -102,7 +110,7 @@ final class ClinicAssistantLanguage
         ] as $scale) {
             if (isset($parts[0], $scale[$parts[0]])) $amount += $scale[array_shift($parts)];
         }
-        return $parts || !$amount ? null : (string)$amount . ($half ? '.50' : '');
+        return $parts || !$amount ? null : (string)$amount . $fraction;
     }
 
     private static function unit(string $currency): string

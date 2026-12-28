@@ -184,13 +184,13 @@ final class OfflineAssistantSql extends ScheduleImpactFixture
             $token = $reply['token'] ?? '';
             return $reply;
         };
-        $patient = $ask($ar ? 'قبضت من نور مية وعشرين شيكل كاش عالفاتورة' : 'Received from Noor 120 ILS cash');
+        $patient = $ask($ar ? 'قبضت من نور مية و عشرين شيكل كاش عالفاتورة' : 'Received from Noor 120 ILS cash');
         self::assertCount(1,$patient['choices']);
         $invoices = $ask(0);
         self::assertNotEmpty($invoices['choices'] ?? null, $invoices['text']);
         self::assertStringContainsString('120.00 ILS',$invoices['choices'][0]);
         $old = $ask(0);
-        $new = $ask($ar ? 'لا، خمسة وسبعين ونص بالبطاقة' : 'No, 75.50 card');
+        $new = $ask($ar ? 'لا، خمسة و سبعين و نص بالبطاقة' : 'No, 75.50 card');
         self::assertStringContainsString('44.50 ILS',$new['text']);
         $this->submit('payment',['token'=>$old['token']],409);
         $payments = fn() => $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$id])->get()->getResultArray();

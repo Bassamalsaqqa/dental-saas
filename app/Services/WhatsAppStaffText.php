@@ -77,6 +77,7 @@ final class WhatsAppStaffText
                 'book' => 'book',
                 'payment' => 'payment',
                 'report' => 'report',
+                'clarify' => preg_match('/^(?:قبضت من |received from |لا[، ]|actually |no[ ,])/u', $command) ? 'clarify' : 'unsupported',
                 default => 'unsupported',
             },
         };
@@ -109,8 +110,8 @@ final class WhatsAppStaffText
             if ($choices) {
                 $intro = match ($intent) {
                     'help' => $ar ? 'ابعث طلب واحد من هدول' : 'Send one of these requests',
-                    'clarify' => $ar ? 'شو قصدك؟ ابعث الطلب مع اليوم زي ما هو مكتوب.'
-                        : 'Which one do you mean? Include the day as shown.',
+                    'clarify' => $ar ? 'وضّح الطلب والتاريخ. للدفعة اكتب اسم المريض ثم «مبلغ» ثم القيمة والعملة وطريقة الدفع.'
+                        : 'Which one do you mean? Include the day as shown. For payments include the patient, amount, currency and method.',
                     'unsupported' => $ar ? 'هالطلب مش متاح هون. ما تغيّر إشي. اختار طلب من هدول وابعته زي ما هو.'
                         : 'I can’t do that here. Nothing changed. Try one of these with the day shown.',
                 };
