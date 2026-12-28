@@ -63,6 +63,10 @@ foreach (['نور سالم','نور','Noor Salem','Noor','نور Salem','ليل�
 foreach (['book for +970599999999 tomorrow afternoon with Dr. Layla 30 minutes','احجز ل+972599999999 بكرا بعد العصر عند د. ليلى نص ساعة'] as $text) {
     verify('booking', Language::parse($text)['intent'] === 'clarify');
 }
+verify('stock', Language::parse('شراء مخزون مية وعشرين شيكل')['total'] === 12000);
+verify('stock', Language::parse('شراء مخزون ألف و ميتين شيكل دفعت مية و عشرين')['paid'] === 12000);
+verify('stock', Language::parse('شراء مخزون مية شيكل دفعت مية و عشرين')['intent'] === 'clarify');
+verify('stock', Language::parse('شراء مخزون مية عشرين شيكل')['intent'] === 'clarify');
 foreach (['stock purchase 1000 ILS','شراء مخزون ١٠٠٠ شيكل'] as $text) {
     foreach ([''=>null,' paid 0'=>0,' paid 400'=>40000,' دفعت ٤٠٠'=>40000,' paid 1000'=>100000,' paid 1000.01'=>false,
         ' paid -100'=>false,' paid 40.345'=>false,' paid 400 and book'=>false,' paid 0.50'=>50] as $suffix=>$expected) {

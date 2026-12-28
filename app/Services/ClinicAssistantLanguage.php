@@ -70,6 +70,7 @@ final class ClinicAssistantLanguage
         if (preg_match("/^قبضت من $name مبلغ (.+)$paymentTail/u", $text, $m)
             || preg_match("/^received from ([a-z]+(?: [a-z]+){1,3}) ([0-9.]+)$paymentTail/u", $text, $m)
             || preg_match("/^(?:قبضت من |received from )$person (.+)$paymentTail/u", $text, $m)) {
+            if (self::containsAmountWord($m[1])) return $unknown;
             $amount = self::amountToken($m[2]);
             return $amount === null ? $unknown : self::payment($m[1], $amount, $m[4], $m[3]);
         }
@@ -78,13 +79,39 @@ final class ClinicAssistantLanguage
             $amount = self::amountToken($m[1]);
             return $amount === null ? $unknown : self::payment($previous['name'], $amount, $m[2], $previous['currency']) + ['edit'=>true];
         }
-        if (preg_match('/^(?:stock purchase|شراء مخزون) ([0-9]{1,9}(?:\.[0-9]{1,2})?) (شيكل|ils|usd|eur|gbp|jod)(?: (?:paid|دفعت) ([0-9]{1,9}(?:\.[0-9]{1,2})?))?$/u', $text, $m)) {
-            $total = self::cents($m[1]);
-            $paid = isset($m[3]) ? self::cents($m[3]) : null;
+        if (preg_match('/^(?:stock purchase|شراء مخزون) (.+?) (شيكل|ils|usd|eur|gbp|jod)(?: (?:paid|دفعت) (.+))?$/u', $text, $m)) {
+            $totalToken = self::amountToken($m[1]);
+            $paidToken = isset($m[3]) ? self::amountToken($m[3]) : null;
+            if ($totalToken === null || (isset($m[3]) && $paidToken === null)) return $unknown;
+            $total = self::cents($totalToken);
+            $paid = $paidToken === null ? null : self::cents($paidToken);
             return $total && $paid <= $total ? ['intent'=>'purchase','currency'=>self::unit($m[2]),'total'=>$total,'paid'=>$paid] : $unknown;
         }
         if (in_array($text, ['شو المواد اللي قربت تخلص','low stock','what is running low'], true)) return ['intent'=>'stock'];
         return $unknown;
+    }
+
+    private const SCALES = [
+        ['ألف'=>1000, 'الف'=>1000, 'ألفين'=>2000, 'الفين'=>2000, 'ثلاث آلاف'=>3000, 'ثلاث الاف'=>3000],
+        ['مية'=>100, 'مئة'=>100, 'ميتين'=>200, 'مئتين'=>200],
+        ['واحد'=>1, 'اثنين'=>2, 'تنين'=>2, 'ثلاثة'=>3, 'تلاتة'=>3, 'أربعة'=>4, 'اربعة'=>4,
+            'خمسة'=>5, 'ستة'=>6, 'سبعة'=>7, 'ثمانية'=>8, 'تمانية'=>8, 'تسعة'=>9],
+        ['عشرين'=>20, 'ثلاثين'=>30, 'تلاتين'=>30, 'أربعين'=>40, 'اربعين'=>40, 'خمسين'=>50,
+            'ستين'=>60, 'سبعين'=>70, 'ثمانين'=>80, 'تمانين'=>80, 'تسعين'=>90],
+    ];
+
+    private static function containsAmountWord(string $name): bool
+    {
+        $words = preg_replace('/[\p{M}ـ]/u', '', $name);
+        foreach (explode(' ', $words) as $word) {
+            if (preg_match('/^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|half|quarter|point|and)$/D', $word)) return true;
+            if (preg_match('/^و?(?:صفر|عشرة|عشر|ميه|مئه|مائة|مئتان|مليون|آلاف|الاف|ثلاث|نص|نصف|ربع|أرباع|ارباع|مبلغ|و)$/uD', $word)) return true;
+            $withoutAnd = preg_replace('/^و/u', '', $word);
+            foreach (self::SCALES as $scale) {
+                if (isset($scale[$word]) || isset($scale[$withoutAnd])) return true;
+            }
+        }
+        return false;
     }
 
     private static function amountToken(string $text): ?string
@@ -100,14 +127,7 @@ final class ClinicAssistantLanguage
         $fraction = ['نص'=>'.50', 'نصف'=>'.50', 'ربع'=>'.25', 'ثلاث ارباع'=>'.75', 'ثلاث أرباع'=>'.75'][end($parts)] ?? '';
         if ($fraction !== '') array_pop($parts);
         $amount = 0;
-        foreach ([
-            ['ألف'=>1000, 'الف'=>1000, 'ألفين'=>2000, 'الفين'=>2000, 'ثلاث آلاف'=>3000, 'ثلاث الاف'=>3000],
-            ['مية'=>100, 'مئة'=>100, 'ميتين'=>200, 'مئتين'=>200],
-            ['واحد'=>1, 'اثنين'=>2, 'تنين'=>2, 'ثلاثة'=>3, 'تلاتة'=>3, 'أربعة'=>4, 'اربعة'=>4,
-                'خمسة'=>5, 'ستة'=>6, 'سبعة'=>7, 'ثمانية'=>8, 'تمانية'=>8, 'تسعة'=>9],
-            ['عشرين'=>20, 'ثلاثين'=>30, 'تلاتين'=>30, 'أربعين'=>40, 'اربعين'=>40, 'خمسين'=>50,
-                'ستين'=>60, 'سبعين'=>70, 'ثمانين'=>80, 'تمانين'=>80, 'تسعين'=>90],
-        ] as $scale) {
+        foreach (self::SCALES as $scale) {
             if (isset($parts[0], $scale[$parts[0]])) $amount += $scale[array_shift($parts)];
         }
         return $parts || !$amount ? null : (string)$amount . $fraction;
