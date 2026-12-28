@@ -174,6 +174,16 @@ check($token !== null && !$worker->claim(2), 'exclusive claim');
 check($worker->disconnect($number) && !$fresh->disconnect($number), 'revocation');
 $record(4, $fresh->begin($number), 'relink');
 check($inbound($worker, 4) === 'linked', 'new binding');
+foreach ([20=>['كم موعد ضايل اليوم؟', '2026-12-18'],21=>['And tomorrow after four?', '2026-12-19']] as $event=>[$text,$date]) {
+    $record($event, $text, "assistant-$event");
+    check($inbound($worker, $event) === 'queued' && $inbound($fresh, $event) === 'silent', 'assistant event replay');
+    $job = $peer->query('SELECT intent,target_date FROM whatsapp_staff_commands WHERE event_id=?',[$event])->getRowArray();
+    check($job === ['intent'=>'schedule','target_date'=>$date], 'assistant date and staged enum');
+    check($fresh->process($event,$fresh->claim($event),static fn($job)=>[
+        'notification_id'=>200+$event,'status'=>'queued','quotaConfirmed'=>true,'message_digest'=>$job['message_digest'],
+        'clinic_id'=>7,'recipient_type'=>'user','recipient_id'=>42,
+    ]) === 'completed' && $worker->open($event) === '/appointment?date='.$date, 'resolved signed schedule action');
+}
 $never = fn () => throw new LogicException('unexpected handoff');
 check($fresh->process(2, $token, $never) === 'cancelled', 'old revision fenced');
 foreach ([10 => null, 11 => ['status' => 'blocked'], 12 => ['status' => 'queued'],

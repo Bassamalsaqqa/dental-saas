@@ -39,6 +39,25 @@ final class WhatsAppStaffAssistant
         }
     }
 
+    // Transient follow-ups are confined to this offline process and one verified link.
+    private array $recent = [];
+
+    /** One delivered turn can supply context. Never rebase delayed edits onto another task. */
+    private function takePrevious(int $clinic, string $sender, int $revision, string $day): array
+    {
+        $turn = $this->recent[$sender] ?? null;
+        unset($this->recent[$sender]);
+        $now = self::stamp($this->now());
+        foreach ($this->recent as $key => $pending) {
+            if ($pending['until'] <= $now) unset($this->recent[$key]);
+        }
+        foreach ($this->continuations as $key => $pending) {
+            if ($pending['sender'] === $sender || $pending['until'] <= $now) unset($this->continuations[$key]);
+        }
+        return $turn && $turn['delivered'] && $turn['clinic'] === $clinic && $turn['revision'] === $revision
+            && $turn['day'] === $day && $turn['until'] > $now ? $turn['query'] : [];
+    }
+
     private function now(): DateTimeImmutable
     {
         return ($this->clock)()->setTimezone(new DateTimeZone('UTC'));
@@ -81,6 +100,8 @@ final class WhatsAppStaffAssistant
         }
         return [
             'appointments.view' => $canView,
+            'patients.view' => isset($grants['patients']['view']),
+            'paymentDraft' => isset($grants['patients']['view'], $grants['finance']['edit'], $grants['finance']['view']),
             'appointments.create' => isset($grants['appointments']['create']),
             'finance.reports' => $canReport,
             'reportsEntitled' => $reportsEntitled,
@@ -152,6 +173,9 @@ final class WhatsAppStaffAssistant
     /** The patient snapshot can omit ambiguous evidence. Staff must reject it instead. */
     private static function staffIdentity(array $payload, string $number): ?array
     {
+        $message = $payload['message'] ?? [];
+        if (!empty($message['staff_excluded']) || isset($message['group_id']) || !empty($message['context']['forwarded'])
+            || !empty($message['context']['frequently_forwarded'])) return null;
         $contact = null;
         foreach ($payload['contacts'] ?? [] as $candidate) {
             $id = $candidate['wa_id'] ?? null;
@@ -243,7 +267,10 @@ final class WhatsAppStaffAssistant
                 $this->change($clinic, $sender, $link, 'linked', $actor);
                 return 'linked';
             }
-            $parsed = WhatsAppStaffText::parse($body);
+            $day = $access['clinicNow']->format('Y-m-d');
+            $revision = (int)$link['revision'];
+            $previous = $this->takePrevious($clinic, $sender, $revision, $day);
+            $parsed = WhatsAppStaffText::parse($body, $previous);
             if (!$parsed || str_starts_with(trim($body), 'LINK-') || !self::reply($parsed, $access)) {
                 return 'silent';
             }
@@ -254,6 +281,14 @@ final class WhatsAppStaffAssistant
                 'created_at' => self::stamp($now), 'available_at' => self::stamp($now),
                 'expires_at' => self::stamp($now, $this->jobLifetime),
             ]);
+            if (in_array($parsed['intent'], ['tomorrow','report','payment','book'], true)) {
+                $query = ClinicAssistantLanguage::parse($body, $previous);
+                $this->recent[$sender] = compact('event', 'clinic', 'revision', 'day', 'query') + [
+                    'until'=>self::stamp($now, $this->jobLifetime), 'delivered'=>false,
+                    'digest'=>hash('sha256', $row['payload_json']),
+                    'previous'=>ClinicAssistantLanguage::parse($body) === $query ? [] : $previous,
+                ];
+            }
             return 'queued';
         });
     }
@@ -262,14 +297,19 @@ final class WhatsAppStaffAssistant
     // retains the exact request. Keep the provider ID digest solely for replay.
     private static function storedIntent(array $parsed): string
     {
-        return $parsed['intent'] === 'received' ? 'cash' : $parsed['intent'];
+        return match ($parsed['intent']) {
+            'received', 'report', 'payment' => 'cash',
+            'book' => 'slots',
+            'remaining', 'tomorrow' => 'schedule',
+            default => $parsed['intent'],
+        };
     }
 
     private static function target(array $parsed, array $access): ?string
     {
-        return match (self::storedIntent($parsed)) {
-            'schedule', 'cash' => $access['clinicNow']->format('Y-m-d'),
-            'slots' => $access['clinicNow']->modify('+1 day')->format('Y-m-d'),
+        return match ($parsed['intent']) {
+            'schedule', 'remaining', 'cash', 'received', 'payment', 'report' => $access['clinicNow']->format('Y-m-d'),
+            'slots', 'tomorrow', 'book' => $access['clinicNow']->modify('+1 day')->format('Y-m-d'),
             default => null,
         };
     }
@@ -286,7 +326,10 @@ final class WhatsAppStaffAssistant
         $actor = (int) $job['user_id'];
         // Only a previously admitted command may use its original journal for
         // revalidation. Never copy the address or provider identities into a job.
+        $turn = $this->recent[$job['sender_digest']] ?? null;
+        if (($turn['event'] ?? null) !== (int)$job['event_id']) $turn = null;
         $row = $this->store->journal((int) $job['event_id']);
+        if ($turn && !hash_equals($turn['digest'], hash('sha256', $row['payload_json'] ?? ''))) return null;
         $payload = json_decode($row['payload_json'] ?? '', true);
         $message = $payload['message'] ?? null;
         $number = $message['from'] ?? null;
@@ -296,7 +339,7 @@ final class WhatsAppStaffAssistant
             || !is_string($id) || $id !== $row['provider_event_id'] || hash('sha256', $id, true) !== $job['message_digest']
             || !is_string($number) || !preg_match('/^[0-9]+$/D', $number) || $this->senderDigest($number) !== $job['sender_digest']
             || ($identity = self::staffIdentity($payload, $number)) === null
-            || !is_string($body) || !($parsed = WhatsAppStaffText::parse($body))
+            || !is_string($body) || !($parsed = WhatsAppStaffText::parse($body, $turn['previous'] ?? []))
             || self::storedIntent($parsed) !== $job['intent'] || $parsed['locale'] !== $job['locale']) {
             return null;
         }
@@ -309,13 +352,15 @@ final class WhatsAppStaffAssistant
         if (!$access || self::target($parsed, $access) !== $job['target_date']) {
             return null;
         }
+        if (in_array($parsed['intent'], ['payment','book','report'], true)
+            && (!$turn || $turn['query'] !== ClinicAssistantLanguage::parse($body, $turn['previous']))) return null;
         $reply = self::reply($parsed, $access);
         if (!$reply || ($claimedText !== null && $reply['text'] !== $claimedText)) {
             return null;
         }
         // Keep amounts and appointment counts out of the notification and the webhook.
         if ($claimedText !== null && isset($reply['path'])) {
-            if (isset($access['dailySummary']) && in_array($parsed['intent'], ['schedule', 'received', 'cash'], true)) {
+            if (isset($access['dailySummary']) && in_array($parsed['intent'], ['schedule', 'remaining', 'tomorrow', 'received', 'cash'], true)) {
                 $reply['summary'] = ($access['dailySummary'])($parsed['intent'], $parsed['locale']);
             }
             $access['clinicNow'] = $this->now()->setTimezone($access['clinicNow']->getTimezone());
@@ -349,11 +394,51 @@ final class WhatsAppStaffAssistant
             if (!$reply || $job['expires_at'] <= self::stamp($this->now())) {
                 return false;
             }
-            return $record([
+            $handle = null;
+            if (($reply['path'] ?? null) === '/assistant') {
+                if (!empty($this->recent[$job['sender_digest']]['delivered'])) return false;
+                $handle = bin2hex(random_bytes(24));
+            }
+            $accepted = $record([
                 'clinic_id' => $clinic, 'user_id' => (int) $job['user_id'], 'sender_digest' => $job['sender_digest'],
                 'text' => isset($reply['summary']) ? $reply['summary'] . "\n" . $text : $text,
-                'open_event' => isset($reply['path']) ? $event : null,
-            ]) === true;
+                'open_event' => $handle === null && isset($reply['path']) ? $event : null,
+            ] + ($handle === null ? [] : ['continuation'=>$handle])) === true;
+            if (!$accepted) return false;
+            $sender = $job['sender_digest'];
+            if (($this->recent[$sender]['event'] ?? null) === $event) {
+                $this->recent[$sender]['delivered'] = true;
+            }
+            if ($handle !== null) {
+                $this->continuations[$handle] = compact('event', 'sender') + ['until'=>$job['expires_at']];
+            }
+            return $accepted;
+        });
+    }
+
+    /**
+     * Single-process simulator. Only the isolated recorder can issue a continuation.
+     * Its random handle carries neither identifiers nor authority across channels.
+     */
+    private array $continuations = [];
+
+    public function resume(string $handle): ?array
+    {
+        if (PHP_SAPI !== 'cli' || !isset($this->continuations[$handle])) return null;
+        ['event'=>$event, 'sender'=>$sender] = $this->continuations[$handle];
+        unset($this->continuations[$handle]);
+        return $this->store->atomic(function () use ($event, $sender) {
+            $job = $this->store->job($event);
+            $app = $this->selected();
+            if (!$app || ($job['status'] ?? null) !== 'completed' || (int)$job['user_id'] !== $app['actor']
+                || (int)$job['clinic_id'] !== $app['clinic'] || $job['expires_at'] <= self::stamp($this->now())
+                || ($this->refresh($job)['path'] ?? null) !== '/assistant') {
+                unset($this->recent[$sender]);
+                return null;
+            }
+            $query = $this->recent[$job['sender_digest']]['query'];
+            if ($query['intent'] !== 'report') unset($this->recent[$job['sender_digest']]);
+            return $query;
         });
     }
 
@@ -367,7 +452,8 @@ final class WhatsAppStaffAssistant
                 || (int) $job['clinic_id'] !== $app['clinic']) {
                 return null;
             }
-            return $this->refresh($job)['path'] ?? null;
+            $path = $this->refresh($job)['path'] ?? null;
+            return $path === '/assistant' ? null : $path;
         });
     }
 

@@ -1405,6 +1405,10 @@ class Finance extends BaseController
                 $this->db->transRollback();
                 return $this->retryCreateExpense($receipt, lang('Finance.receiptSupplierRequired'));
             }
+            if ($item && str_starts_with($terms['request_key'], 'stockdoc_')) {
+                \App\Services\ClinicPurchaseDraft::checkLocked($this->db, (int)$clinicId, (int)$supplierId,
+                    $this->request->getPost('description'), $terms['request_key']);
+            }
             if ($employeeClaim) {
                 $counterpartyName = $employeeClaim['record']['display_name_snapshot'];
             }
@@ -4282,9 +4286,13 @@ class Finance extends BaseController
         return $this->response->setJSON(['success'=>false, 'message'=>lang($key), 'csrf_token'=>csrf_hash()]);
     }
 
-    private function commitSettlement(array $claim, bool &$transactionStarted, string $notice, bool $hasReceipt = true, array $outcome = [])
+    private function commitSettlement(array $claim, bool &$transactionStarted, string $notice, bool $hasReceipt = true, array $outcome = [], ?array $assistantDraft = null)
     {
         $result = $this->settlementRequests()->complete($claim, $outcome);
+        // Only a commit of uncertain outcome needs recovery. Validation failures may be retried immediately.
+        if ($assistantDraft !== null) {
+            \App\Services\ClinicAssistantSession::rememberAttempt($assistantDraft['invoice']['invoice'], $assistantDraft);
+        }
         if (!$this->db->transCommit()) {
             throw new \RuntimeException('Failed to commit settlement transaction.');
         }
@@ -4299,6 +4307,29 @@ class Finance extends BaseController
     }
 
     public function addInvoicePayment($id)
+    {
+        return $this->settleInvoicePayment((int)$id);
+    }
+
+    public function confirmAssistantPayment()
+    {
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $context = \App\Services\ClinicAssistantSession::current();
+        $marker = $this->request->getPost('marker');
+        $token = $this->request->getPost('token');
+        if ($context && is_string($marker) && hash_equals($context['marker'], $marker)
+            && \App\Services\ClinicAssistantSession::allows($context['grants'], 'payment')) {
+            $draft = \App\Services\ClinicAssistantSession::read($context, $this->dbClinicToday($context['clinic']));
+            if (isset($draft['wire']) && is_string($token) && hash_equals($draft['token'], $token)) {
+                return $this->settleInvoicePayment($draft['invoice']['invoice'], $draft);
+            }
+        }
+        return $this->response->setStatusCode(409)->setJSON(['success'=>false,
+            'message'=>lang('Assistant.expired'), 'csrf_token'=>csrf_hash()]);
+    }
+
+    /** Both entry points use the same lock, request claim, settlement, audit and replay. */
+    private function settleInvoicePayment(int $id, ?array $draft = null)
     {
         $transactionStarted = false;
         try {
@@ -4320,14 +4351,31 @@ class Finance extends BaseController
                 throw new \RuntimeException('Unable to start settlement transaction.');
             }
             $transactionStarted = true;
-            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
+            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId, $draft['invoice']['patient'] ?? null);
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
                 $this->db->transRollback();
                 return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
-            $requestClaim=$this->claimSettlement('payment',[(int)$id]);
+            $wire = $draft['wire'] ?? null;
+            if ($wire !== null) {
+                $grants = (new \App\Services\PermissionService($this->db))->tenantGrants($actorId, (int)$clinicId, true, true);
+                $patient = $this->patientModel->lockLivePatient((int)$clinicId, $draft['invoice']['patient']);
+                if (($patient['status'] ?? null) !== 'active'
+                    || trim($patient['first_name'].' '.$patient['last_name']).' · '.$patient['patient_id'] !== $draft['invoice']['label']
+                    || !\App\Services\ClinicAssistantSession::allows($grants, 'payment')
+                    || $finance['transaction_type'] !== 'invoice' || (int)$finance['patient_id'] !== $draft['invoice']['patient']
+                    || $wire['payment_date'] !== $this->dbClinicToday((int)$clinicId) || $draft['expires'] <= time()) {
+                    throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_STALE');
+                }
+                $requestClaim = $this->settlementRequests()->claim((int)$clinicId, $actorId, 'payment', [$id], $wire, $wire);
+                if (!$requestClaim['replayed']) {
+                    \App\Libraries\SettlementReview::submitted($id, 'payment', $wire);
+                }
+            } else {
+                $requestClaim=$this->claimSettlement('payment',[(int)$id]);
+            }
             if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
 
             $state = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
@@ -4335,7 +4383,9 @@ class Finance extends BaseController
 
             if ($remaining <= 0.0) {
                 $requestResult=$this->settlementRequests()->complete($requestClaim,['already_paid'=>true]);
-                if(!$this->db->transStatus()||!$this->db->transCommit())throw new \RuntimeException('Unable to commit settlement outcome.');
+                if (!$this->db->transStatus()) throw new \RuntimeException('Unable to complete settlement outcome.');
+                if ($draft !== null) \App\Services\ClinicAssistantSession::rememberAttempt($id, $draft);
+                if(!$this->db->transCommit())throw new \RuntimeException('Unable to commit settlement outcome.');
                 $transactionStarted=false;
                 $this->rememberSettlement($requestResult);
                 return $this->response->setJSON([
@@ -4347,7 +4397,14 @@ class Finance extends BaseController
             }
 
             $this->requireBookingCurrency((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
-            $settlement = $this->normalizeFinanceSettlementInput($finance, $remaining);
+            $settlement = $this->normalizeFinanceSettlementInput($finance, $remaining, $wire);
+            if ($wire !== null) {
+                $account = $this->financeTreasuryService->defaultLiquidityAccount($settlement['payment_method'], 'in');
+                if (!$account || $account !== $wire['liquidity_account'] || $settlement['base_currency'] !== $wire['currency']) {
+                    throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_STALE');
+                }
+                $settlement['account'] = $account;
+            }
 
             $this->recordLockedFinancePayment((int) $clinicId, $finance, $settlement, $actorId);
 
@@ -4356,7 +4413,7 @@ class Finance extends BaseController
                 return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
-            return $this->commitSettlement($requestClaim, $transactionStarted, 'Finance.paymentRecordedNotice');
+            return $this->commitSettlement($requestClaim, $transactionStarted, 'Finance.paymentRecordedNotice', assistantDraft: $draft);
         } catch (\App\Services\FinanceSettlementConflict $e) {
             if($transactionStarted)$this->db->transRollback();
             return $this->settlementConflict($e);

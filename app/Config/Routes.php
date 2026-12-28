@@ -212,6 +212,14 @@ $routes->group('app-api/v1', ['filter' => 'apphttps'], function ($routes) {
 });
 
 // Dashboard routes
+if (defined('ENVIRONMENT') && in_array(ENVIRONMENT, ['testing', 'development'], true) && env('assistant.synthetic', false) === true) {
+    $routes->group('assistant', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
+        $routes->get('/', 'ClinicAssistant::index');
+        $routes->post('turn', 'ClinicAssistant::turn');
+        $routes->post('payment', 'Finance::confirmAssistantPayment', ['filter'=>'permission:finance,edit']);
+    });
+}
+
 $routes->group('dashboard', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
     $routes->get('/', 'Dashboard::index', ['filter' => 'permission:dashboard,view']);
     $routes->get('stats', 'Dashboard::getStats', ['filter' => 'permission:dashboard,view']);

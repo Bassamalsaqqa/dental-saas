@@ -9,6 +9,7 @@ require_once APPPATH.'Libraries/ApiRuntimeContext.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/StudioContext.php';
 require_once APPPATH.'Libraries/PatientRegistrationKey.php';
+require_once APPPATH.'Services/ClinicAssistantSession.php';
 require_once APPPATH.'Services/TodayRoutingService.php';
 require_once APPPATH.'Libraries/RecordRevision.php';
 require_once APPPATH.'Services/AppointmentEffectiveSchedule.php';

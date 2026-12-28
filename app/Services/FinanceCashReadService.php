@@ -377,7 +377,7 @@ final class FinanceCashReadService
         return $totals;
     }
 
-    private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false): \CodeIgniter\Database\BaseBuilder
+    private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false, bool $patientsOnly = false): \CodeIgniter\Database\BaseBuilder
     {
         [$direct, $payments] = $this->sources($clinic, $start, $end, inflowsOnly: true);
         $normalized = FinanceBookedCurrency::normalizedUnit('booked_currency');
@@ -394,6 +394,10 @@ final class FinanceCashReadService
                 CASE WHEN (finance_transaction_type='expense') = (type IN ('refund','void'))
                      THEN amount ELSE -amount END, {$normalized}", false)
             ->where('type !=', 'adjustment');
+        if ($patientsOnly) {
+            $documents->where('transaction_type', 'payment')->where('patient_id >', 0);
+            $settlements->where('finance_transaction_type', 'invoice')->where('patient_id >', 0);
+        }
         if ($cashEvidence) {
             // Keep receipts.* unchanged for report consumers. A converted base
             // amount alone cannot establish which banknotes were received.
@@ -586,9 +590,22 @@ final class FinanceCashReadService
         return (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
     }
 
-    private function dailyBreakdown(int $clinic, string $date, string $unit): array
+    /** Gross patient payments only. Expense reversals belong to external inflow. */
+    public function dailyPatientReceipts(int $clinic, string $date): ?array
     {
-        $groups = $this->positiveEvents($clinic, $date, $date, true)
+        return $this->patientReceiptsBetween($clinic, $date, $date);
+    }
+
+    public function patientReceiptsBetween(int $clinic, string $start, string $end): ?array
+    {
+        if (!ClinicSchedulingSettings::validDate($start) || $start > $end) return null;
+        $unit = $this->reportingDayUnit($clinic, $end);
+        return $unit === null ? null : $this->dailyBreakdown($clinic, $end, $unit, true, $start);
+    }
+
+    private function dailyBreakdown(int $clinic, string $date, string $unit, bool $patientsOnly = false, ?string $start = null): array
+    {
+        $groups = $this->positiveEvents($clinic, $start ?? $date, $date, true, $patientsOnly)
             ->select('booked_currency, BINARY payment_method AS method, custody, received_unit, rate, COUNT(*) AS entries', false)
             ->selectSum('total_amount')->groupBy('booked_currency, method, custody, received_unit, rate')
             ->get()->getResultArray();
