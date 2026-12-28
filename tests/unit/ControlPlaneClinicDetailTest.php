@@ -624,6 +624,24 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             $case = (int)$this->db->insertID();
             $queue = fn() => $this->db->table('notifications')->where('clinic_id', $id)->get()->getResultArray();
             $failed = $queue();
+            // Stored 'expired' must not bypass term validation for a support visit.
+            $model = \App\Models\ClinicSubscriptionModel::class;
+            $stored = ['status'=>'expired'] + $before;
+            $this->assertSame('EXPIRED', $model::evaluateStanding($stored)['reason']);
+            foreach (['start_at'=>'2025-03-01 00:00:00', 'end_at'=>null, 'grace_days'=>-1] as $key=>$value) {
+                $this->assertNotSame('EXPIRED', $model::evaluateStanding([$key=>$value]+$stored)['reason']);
+            }
+            $this->db->table('clinic_subscriptions')->where('clinic_id', $id)
+                ->update(['status'=>'expired','start_at'=>'2025-03-01 00:00:00']);
+            try {
+                $this->postWithCsrf($support, ['action'=>'start'], $sessionData);
+                self::fail('Malformed expiration must not permit support.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+                self::assertSame(404, $denied->getCode());
+            }
+            $this->assertNull(session('platform_review'));
+            $this->db->table('clinic_subscriptions')->where('clinic_id', $id)
+                ->update(['status'=>$before['status'],'start_at'=>$before['start_at'],'updated_at'=>$before['updated_at']]);
             $diagnosis = $this->postWithCsrf($support, ['action'=>'start','case'=>(string)$case], $sessionData);
             $diagnosis->assertStatus(200);
             $diagnosis->assertSee(lang('Studio.pcReviewChannel'));
@@ -642,6 +660,17 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'restore');
         if ($expired) {
             $this->assertSame($sessionData['platform_review']['id'], $fields['support_visit']);
+            // The term can change after support starts. Recheck it while holding the clinic lock.
+            $this->db->transBegin();
+            try {
+                $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$id]);
+                $this->db->table('clinic_subscriptions')->where('clinic_id',$id)
+                    ->update(['status'=>'expired','start_at'=>'2025-03-01 00:00:00']);
+                $this->assertSame('subscription_inactive', (new \App\Services\PlanGuard($this->db))
+                    ->administratorSeatDenial($id, $before, $fields['support_visit']));
+            } finally {
+                $this->db->transRollback();
+            }
             $this->assertFalse(ClinicAdminLifecycleService::supportMatches($id + 1, $sessionData['user_id'], $fields['support_visit']));
         }
         $result = $this->postWithCsrf($route, $fields, $sessionData);

@@ -256,6 +256,10 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->assertTrue($admin['has_admin']);
         $this->assertFalse($admin['is_healthy']);
         $this->assertSame(ClinicAdminLifecycleService::STATE_MISSING_AUTHORITY, $admin['state']);
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $dashboard = (new \App\Services\PlatformFollowUp($this->db))->overview($now, $now->modify('+30 days')->format('Y-m-d H:i:s'));
+        $this->assertNotNull($dashboard['accessIssues']);
+        $this->assertContains((int)$clinic['id'], array_map('intval',array_column($dashboard['accessIssues'],'id')));
         $this->assertFalse($admin['has_admin_authority']);
     }
 

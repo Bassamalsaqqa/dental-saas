@@ -66,7 +66,7 @@ class ClinicAdminLifecycleService
         return (string) ($result['message'] ?? '');
     }
 
-    private const ADMIN_SLUGS = ['practice_manager', 'clinic_admin'];
+    public const ADMIN_SLUGS = ['practice_manager', 'clinic_admin'];
     private const STAFF_SLUGS = ['read_only', 'receptionist'];
 
     private function lockRoleCandidates(BaseConnection $db, array $slugs): array

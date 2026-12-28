@@ -43,10 +43,14 @@ final class PlatformFollowUp
                 ->join('clinics c', 'c.id = s.clinic_id')
                 ->join('users u', 'CAST(u.id AS CHAR) = s.setting_value', 'left', false)
                 ->join('clinic_users m', 'm.clinic_id = c.id AND m.user_id = u.id', 'left')
+                ->join('roles r', 'r.id = m.role_id', 'left')
                 ->where('s.setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
                 ->where('c.status', 'active')
                 ->groupStart()->where('u.id', null)->orWhere('u.active', 0)
-                    ->orWhere('m.id', null)->orWhere('m.status !=', 'active')->groupEnd()
+                    ->orWhere('m.id', null)->orWhere('m.status !=', 'active')
+                    ->orWhere('r.id', null)->orWhere('r.is_active !=', 1)
+                    ->orWhereNotIn('r.slug', ClinicAdminLifecycleService::ADMIN_SLUGS)
+                    ->orWhere('r.clinic_id <> c.id', null, false)->groupEnd()
                 ->orderBy('c.id')->limit(100)->get()->getResultArray();
             $admins = (new ClinicAdminLifecycleService())->getClinicAdministrators(array_column($candidates, 'id'));
             $accessIssues = [];
