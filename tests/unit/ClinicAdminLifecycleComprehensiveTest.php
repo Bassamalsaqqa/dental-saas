@@ -256,11 +256,21 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->assertTrue($admin['has_admin']);
         $this->assertFalse($admin['is_healthy']);
         $this->assertSame(ClinicAdminLifecycleService::STATE_MISSING_AUTHORITY, $admin['state']);
-        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $dashboard = (new \App\Services\PlatformFollowUp($this->db))->overview($now, $now->modify('+30 days')->format('Y-m-d H:i:s'));
-        $this->assertNotNull($dashboard['accessIssues']);
-        $this->assertContains((int)$clinic['id'], array_map('intval',array_column($dashboard['accessIssues'],'id')));
-        $this->assertFalse($admin['has_admin_authority']);
+        $issues = function (): array {
+            $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            $dashboard = (new \App\Services\PlatformFollowUp($this->db))->overview($now, $now->modify('+30 days')->format('Y-m-d H:i:s'));
+            $this->assertNotNull($dashboard['accessIssues']);
+            return array_map('intval', array_column($dashboard['accessIssues'], 'id'));
+        };
+        $this->assertContains((int)$clinic['id'], $issues());
+
+        // The SQL shortlist must honour strict PHP slug matching even on a case-insensitive database.
+        $role = $this->getAdminRoleId();
+        $this->db->table('clinic_users')->where(['clinic_id'=>$clinic['id'], 'user_id'=>$user['id']])->update(['role_id'=>$role]);
+        $this->assertNotContains((int)$clinic['id'], $issues());
+        $slug = $this->db->table('roles')->where('id', $role)->get()->getRow('slug');
+        $this->db->table('roles')->where('id', $role)->update(['slug'=>strtoupper($slug)]);
+        $this->assertContains((int)$clinic['id'], $issues());
     }
 
     /**
