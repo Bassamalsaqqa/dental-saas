@@ -38,6 +38,14 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         self::assertTrue($this->db->transRollback());
     }
 
+    private function accessIssueIds(): array
+    {
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $dashboard = (new \App\Services\PlatformFollowUp($this->db))->overview($now, $now->modify('+30 days')->format('Y-m-d H:i:s'));
+        $this->assertNotNull($dashboard['accessIssues']);
+        return array_map('intval', array_column($dashboard['accessIssues'], 'id'));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -174,6 +182,18 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         return $user;
     }
 
+    public function testAccessListContinuesPastHealthyLegacyClinics(): void
+    {
+        $manager = $this->createUser('legacy_manager');
+        $role = $this->getAdminRoleId();
+        for ($i = 0; $i < 100; ++$i) {
+            $clinic = $this->createClinic();
+            $this->addMembership($clinic['id'], $manager['id'], $role, 'active');
+        }
+        $unassigned = $this->createClinic();
+        $this->assertContains((int)$unassigned['id'], $this->accessIssueIds());
+    }
+
     /**
      * Requirement 1: Healthy state detection
      */
@@ -256,21 +276,15 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->assertTrue($admin['has_admin']);
         $this->assertFalse($admin['is_healthy']);
         $this->assertSame(ClinicAdminLifecycleService::STATE_MISSING_AUTHORITY, $admin['state']);
-        $issues = function (): array {
-            $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-            $dashboard = (new \App\Services\PlatformFollowUp($this->db))->overview($now, $now->modify('+30 days')->format('Y-m-d H:i:s'));
-            $this->assertNotNull($dashboard['accessIssues']);
-            return array_map('intval', array_column($dashboard['accessIssues'], 'id'));
-        };
-        $this->assertContains((int)$clinic['id'], $issues());
+        $this->assertContains((int)$clinic['id'], $this->accessIssueIds());
 
         // The SQL shortlist must honour strict PHP slug matching even on a case-insensitive database.
         $role = $this->getAdminRoleId();
         $this->db->table('clinic_users')->where(['clinic_id'=>$clinic['id'], 'user_id'=>$user['id']])->update(['role_id'=>$role]);
-        $this->assertNotContains((int)$clinic['id'], $issues());
+        $this->assertNotContains((int)$clinic['id'], $this->accessIssueIds());
         $slug = $this->db->table('roles')->where('id', $role)->get()->getRow('slug');
         $this->db->table('roles')->where('id', $role)->update(['slug'=>strtoupper($slug)]);
-        $this->assertContains((int)$clinic['id'], $issues());
+        $this->assertContains((int)$clinic['id'], $this->accessIssueIds());
     }
 
     /**
@@ -292,6 +306,7 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->assertFalse($admin['is_healthy']);
         $this->assertSame(ClinicAdminLifecycleService::STATE_UNASSIGNED, $admin['state']);
         $this->assertNull($admin['admin_user']);
+        $this->assertContains((int)$clinic['id'], $this->accessIssueIds());
     }
 
     /**
@@ -307,6 +322,7 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->assertFalse($admin['is_healthy']);
         $this->assertSame(ClinicAdminLifecycleService::STATE_UNASSIGNED, $admin['state']);
         $this->assertNull($admin['admin_user']);
+        $this->assertContains((int)$clinic['id'], $this->accessIssueIds());
     }
 
     /**
@@ -341,6 +357,7 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->assertSame((int) $user1['id'], (int) $admin['admin_user']['id']);
         $this->assertSame('fallback', $admin['designation_source']);
         $this->assertTrue($admin['is_fallback']);
+        $this->assertNotContains((int)$clinic['id'], $this->accessIssueIds());
         $this->assertFalse($admin['is_designated']);
     }
 

@@ -37,28 +37,24 @@ final class PlatformFollowUp
         }
         $accessIssues = null;
         try {
-            // Narrow the candidates before running the same designation checks as clinic detail.
-            $candidates = $this->db->table('settings s')
-                ->select('c.id, c.name')->distinct()
-                ->join('clinics c', 'c.id = s.clinic_id')
-                ->join('users u', 'CAST(u.id AS CHAR) = s.setting_value', 'left', false)
-                ->join('clinic_users m', 'm.clinic_id = c.id AND m.user_id = u.id', 'left')
-                ->join('roles r', 'r.id = m.role_id', 'left')
-                ->where('s.setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
-                ->where('c.status', 'active')
-                ->groupStart()->where('u.id', null)->orWhere('u.active !=', 1)
-                    ->orWhere('m.id', null)->orWhere('m.status !=', 'active')
-                    ->orWhere('r.id', null)->orWhere('r.is_active !=', 1)
-                    ->orWhereNotIn('CAST(r.slug AS BINARY)', ClinicAdminLifecycleService::ADMIN_SLUGS)
-                    ->orWhere('r.clinic_id <> c.id', null, false)->groupEnd()
-                ->orderBy('c.id')->limit(100)->get()->getResultArray();
-            $admins = (new ClinicAdminLifecycleService())->getClinicAdministrators(array_column($candidates, 'id'));
+            // Apply the limit to actual issues, after resolving legacy managers and unassigned clinics.
+            $resolver = new ClinicAdminLifecycleService();
             $accessIssues = [];
-            foreach ($candidates as $candidate) {
-                if (($admins[$candidate['id']]['is_healthy'] ?? null) === false) {
-                    $accessIssues[] = $candidate + ['issue'=>'Access', 'target'=>'access'];
+            $cursor = 0;
+            do {
+                $clinics = $this->db->table('clinics')->select('id, name')
+                    ->where('status', 'active')->where('id >', $cursor)
+                    ->orderBy('id')->limit(100)->get()->getResultArray();
+                if (!$clinics) break;
+                $admins = $resolver->getClinicAdministrators(array_column($clinics, 'id'));
+                foreach ($clinics as $clinic) {
+                    $cursor = (int)$clinic['id'];
+                    if (($admins[$cursor]['is_healthy'] ?? null) === false) {
+                        $accessIssues[] = $clinic + ['issue'=>'Access', 'target'=>'access'];
+                        if (count($accessIssues) === 100) break 2;
+                    }
                 }
-            }
+            } while (count($clinics) === 100);
         } catch (\Throwable $e) {
             $accessIssues = null;
             log_message('warning', 'PLATFORM_ACCESS_STATUS_UNAVAILABLE');
