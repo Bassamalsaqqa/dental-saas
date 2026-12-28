@@ -126,6 +126,8 @@ final class PatientMessagingPermission
             $action = $input['action'] ?? '';
             $event = ['action'=>$action,'binding'=>self::binding($contact),'notice'=>self::NOTICE];
             if ($action === 'withdraw') {
+                // Suppress the address even when a formatted historical contact moves to another chart.
+                $contact['wa_number'] = PatientWhatsAppContact::normalize((string)$contact['wa_number']) ?? $contact['wa_number'];
                 if (!(new WhatsAppOptoutModel($this->db))->insert($scope + ['source'=>'manual']
                     + array_intersect_key($contact, array_flip(['wa_number','bsuid','parent_bsuid'])))) {
                     throw new \RuntimeException('Withdrawal not saved.');

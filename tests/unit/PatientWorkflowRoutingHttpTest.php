@@ -688,6 +688,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             }
             self::assertSame('REPLY_REVIEW',$shared->dispatch($clinic,$nextJob,$nextVisit,$contact,$now,$checks,
                 static fn()=>self::fail('Held delivery reached transport')));
+            $db->table('patient_whatsapp')->where($where)->update(['wa_number'=>'+١١١ ٠٠٠-٠٠٠١']);
             $fresh = $form();
             $post($fresh + ['action'=>'withdraw']);
             self::assertTrue($state()['blocked']);
@@ -697,6 +698,11 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             self::assertSame(0, $attempts);
             $post($fresh + $grant);
             self::assertSame([], $state()['granted']);
+            $db->table('patient_whatsapp')->where($where)->update(['wa_number'=>'+1110000002']);
+            $blocks = new \App\Models\WhatsAppOptoutModel($db);
+            self::assertTrue($blocks->blocksRecipient($clinic, $relative['patient_id'], ['wa_number'=>'1110000001']));
+            self::assertTrue($blocks->blocksRecipient($clinic, $relative['patient_id'], ['wa_number'=>'+1110000001']));
+            self::assertFalse($blocks->blocksRecipient($clinic, $relative['patient_id'], ['wa_number'=>'+1110000002']));
             self::assertSame(1, $db->table('whatsapp_optouts')->where($where + ['wa_number'=>'+1110000001'])->countAllResults());
             self::assertSame(3, $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
                 'entity_id'=>$this->patient, 'action'=>'wa_permission_demo'])->countAllResults());
