@@ -79,6 +79,7 @@ Pin installed commit/tree from [PROJECT_STATE](PROJECT_STATE.md), installed fing
 
 | Installed | Private recovery ref | Recovery tree |
 |---|---|---|
+| `e9219329` | Prior source `86013e25` (evidence only after reopening) | `8f03aff73bbd617106d208464937013d457d17d8` |
 | `86013e25` | Prior source `a9f99281` (evidence only after reopening) | `4d342b783f75aadecaf11aeff79397f979e1d5e8` |
 | `a9f99281` | Prior source `beb41075` (evidence only after reopening) | `2521a9e32df1820a5fdbf78e193b6d24221dc7d9` |
 | `beb41075` | Prior source `9a69a87c` (evidence only after reopening) | `db5f3e4b69497177b74c9df678a019c95e3cc249` |
@@ -99,6 +100,12 @@ Live since Dec 25 (`2026-12-22-000001_LinkStandaloneReceipts`, batch 66; `financ
 - **Switch (`403`) before schema (`503`):** `FinanceCheckout::$receiptLinksEnabled` defaults `false` (lowercase env key `financecheckout.receiptLinksEnabled`; camelCase is ignored). When `false`, all `apply`/`move`/`release`/`refund`/`void`/`classify` writes fail closed with **`403 RECEIPT_LINKS_DISABLED`** even if `finance_receipt_links` is absent; readers continue honoring posted rows. When `true`, writes require `2026-12-22-000001_LinkStandaloneReceipts` (`finance_receipt_links` matching `ReceiptAllocation::compatibleDefinition()`, plus `currency`, `amount_original`, and `exchange_rate` on `finance_payments`). Missing/incompatible schema (e.g., `2417a4bf` `CHECK (leg IN (1, 2))`) stops writes with **`503 RECEIPT_LINKS_SCHEMA_REQUIRED`** before mutating rows. Never alter an existing ledger in a request or run an old writer over populated links.
 - **Auth, classification & locked terms:** Requires active clinic, active subscription, `finance:view` + `finance:edit` (Web also rejects impersonation/`global_mode`). Unlinked earlier-day (`historical_unclassified`) or drifted (`classification_terms_changed`) receipts require Web classification before allocation/API refund (`409 receipt_classification_required`; `separate_income` returns `409 RECEIPT_CLASSIFIED_SEPARATE_INCOME`). After `receipt_classify`, `changesClassifiedTerms()` blocks edits to patient/amounts/currency/rate/method/account/dates (`409 CONFLICT` API; rolled-back error Web); notes-only stays allowed while unlinked.
 - **Post-use recovery & restricted cases:** `down()` refuses destructive rollback. Normalize only trailing InnoDB `AUTO_INCREMENT=<n>` when comparing populated `SHOW CREATE TABLE`. After posting, pause writes (`financecheckout.receiptLinksEnabled = false` blocks new writes `403`; idempotent replays still return `200`), keep link-aware readers active, reconcile, and fix forward. `ReceiptAllocation::inspect()` restricts unlinked/unverified legacy payments (`has_unlinked_payments`), unverified currency (`currency_unverified`), and provider payouts (`has_provider_payouts`), and `ReceiptAllocation::ambiguousLegacyRefund()` blocks automatic correction/classification (`409 RECEIPT_AMBIGUOUS_REFUND`) for unlinked non-cancelled refunds not strictly prior in `id`, `paid_date`, `transaction_date`, and `created_at`. Leave these restricted for manual `clinic_manager` / `finance_editor` review.
+
+### PR 42 source recovery
+
+[Service reopened at `e9219329`](PROJECT_STATE.md#december-28-sidebar-release-e9219329). Preserve the verified checkpoint, separate key and source journal. The pre-write return window has closed. For a presentation regression, verify the served asset hashes and pursue a reviewed forward fix. Never restore a financial database to undo a sidebar change.
+
+For future gates, record private session modification times and effective expiry alongside the checkpoint. If session cleanup runs during verification, reconcile every removed file against the archived timestamps and verify all remaining sessions. Account separately for the authorized demo session. Require a new stable observation and stop for any unexplained change. Never recreate expired sessions. Verify revocation against the previously admitted route.
 
 ### PR 40 source recovery
 
