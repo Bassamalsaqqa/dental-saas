@@ -16,7 +16,26 @@ final class ClinicAssistantLanguage
         ));
         $text = trim(preg_replace('/[\s،,؟?!]+/u', ' ', $text));
         $text = rtrim($text, '.');
-        $text = str_replace(['مية وعشرين', 'خمسة وسبعين ونص'], ['120', '75.50'], $text);
+        if (($previous['intent'] ?? '') === 'book' && array_key_exists('after', $previous)
+            && $previous['after'] === null) {
+            if (preg_match('/^([01]?[0-9]|2[0-3]):([0-5][0-9])$/D', $text, $time)) {
+                return ['after'=>sprintf('%02d:%s', $time[1], $time[2])] + $previous;
+            }
+            if (preg_match('/^(1[0-2]|[1-9])(?::([0-5][0-9]))? ?(am|pm|ص|م)$/uD', $text, $time)) {
+                $hour = (int)$time[1] % 12 + (in_array($time[3], ['pm','م'], true) ? 12 : 0);
+                return ['after'=>sprintf('%02d:%02d', $hour, (int)$time[2])] + $previous;
+            }
+            if (preg_match('/^[0-9: ]+(?:am|pm|ص|م)?$/uD', $text)) return $previous;
+        }
+        // Restrict spoken amounts to a currency or method boundary.
+        $text = preg_replace_callback(
+            '/(?:^| )([ء-ي]+(?: و[ء-ي]+){0,3})(?= (?:شيكل|ils|usd|eur|gbp|jod|كاش|نقدي|بالبطاقة|cash|card)(?: |$))/u',
+            static function ($match) {
+                $amount = self::spokenAmount($match[1]);
+                return $amount === null ? $match[0] : substr($match[0], 0, -strlen($match[1])).$amount;
+            },
+            $text
+        );
         if (preg_match('/^(cancel|stop|الغ|ألغ|الغِ|لا تسجل|لا تحجز|never mind)$/u', $text)) return ['intent'=>'cancel'];
         if (preg_match('/^(كم موعد ضايل اليوم|كم موعد متبقي اليوم|كم موعد بقي اليوم|شو ضل مواعيد اليوم|how many (?:visits|appointments) (?:are )?left today|remaining (?:visits|appointments) today|what appointments are left today)$/u', $text)) {
             return ['intent'=>'remaining'];
@@ -45,7 +64,7 @@ final class ClinicAssistantLanguage
         // Do not absorb contradictory instructions or relative dates into a person's name.
         if (preg_match('/(?:^| )(?:cancel|refund|instead|yesterday|today|لا تسجل|لا تحجز|الغِ|اليوم|مبارح|أمس)(?: |$)/u', $text)) return $unknown;
         if (preg_match("/^(?:احجز ل|book (?:for )?)$name (?:بكرا بعد العصر عند د\\.? |tomorrow afternoon with dr\\.? )$name (?:نص ساعة|30 minutes|half an hour)$/u", $text, $m)) {
-            return ['intent'=>'book','name'=>$m[1],'doctor'=>$m[2],'minutes'=>30,'after'=>'12:00'];
+            return ['intent'=>'book','name'=>$m[1],'doctor'=>$m[2],'minutes'=>30,'after'=>null];
         }
         if (($previous['intent'] ?? '') === 'tomorrow'
             && preg_match("/^(?:طيب احجز أول موعد ل|book (?:the )?first (?:slot|appointment) for )$name$/u", $text, $m)) {
@@ -65,6 +84,25 @@ final class ClinicAssistantLanguage
         }
         if (in_array($text, ['شو المواد اللي قربت تخلص','low stock','what is running low'], true)) return ['intent'=>'stock'];
         return $unknown;
+    }
+
+    /** Colloquial units, tens and halves. Reject unsupported order instead of estimating. */
+    private static function spokenAmount(string $words): ?string
+    {
+        $parts = explode(' و', $words);
+        $half = end($parts) === 'نص';
+        if ($half) array_pop($parts);
+        $amount = 0;
+        foreach ([
+            ['مية'=>100, 'مئة'=>100, 'ميتين'=>200, 'مئتين'=>200],
+            ['واحد'=>1, 'اثنين'=>2, 'تنين'=>2, 'ثلاثة'=>3, 'تلاتة'=>3, 'أربعة'=>4, 'اربعة'=>4,
+                'خمسة'=>5, 'ستة'=>6, 'سبعة'=>7, 'ثمانية'=>8, 'تمانية'=>8, 'تسعة'=>9],
+            ['عشرين'=>20, 'ثلاثين'=>30, 'تلاتين'=>30, 'أربعين'=>40, 'اربعين'=>40, 'خمسين'=>50,
+                'ستين'=>60, 'سبعين'=>70, 'ثمانين'=>80, 'تمانين'=>80, 'تسعين'=>90],
+        ] as $scale) {
+            if (isset($parts[0], $scale[$parts[0]])) $amount += $scale[array_shift($parts)];
+        }
+        return $parts || !$amount ? null : (string)$amount . ($half ? '.50' : '');
     }
 
     private static function unit(string $currency): string

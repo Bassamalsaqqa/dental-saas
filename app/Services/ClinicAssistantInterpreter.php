@@ -38,6 +38,11 @@ final class ClinicAssistantInterpreter
                     . (isset($fields['paid']) ? ' paid '.$fields['paid'] : ''));
                 if ($query['intent'] !== 'purchase') return $unknown;
                 $query += ['date'=>$fields['date'],'reference'=>$fields['reference']];
+            } elseif (isset($fields['intent'])) {
+                // A processor can map unseen phrasing directly to this bounded read contract.
+                // It has no authority over accounts, subjects, clinic time, routes or writes.
+                $query = self::readIntent($fields);
+                if ($query === null) return $unknown;
             } else {
                 if (array_keys($fields) !== ['phrase'] || !is_string($fields['phrase'])) return $unknown;
                 $query = ClinicAssistantLanguage::parse($fields['phrase']);
@@ -48,5 +53,18 @@ final class ClinicAssistantInterpreter
         } catch (\Throwable) {
             return $unknown;
         }
+    }
+
+    private static function readIntent(array $fields): ?array
+    {
+        if (in_array($fields['intent'], ['remaining','tomorrow','stock'], true)) {
+            return count($fields) === 1 ? $fields : null;
+        }
+        if ($fields['intent'] !== 'report' || count($fields) !== 5
+            || !in_array($fields['period'] ?? null, ['today','week_to_date'], true)
+            || !in_array($fields['method'] ?? null, ['cash','all'], true)
+            || !is_bool($fields['compare'] ?? null) || !is_bool($fields['due'] ?? null)) return null;
+        return ['intent'=>'report', 'cash'=>$fields['method'] === 'cash', 'compare'=>$fields['compare'],
+            'due'=>$fields['due'], 'week'=>$fields['period'] === 'week_to_date'];
     }
 }

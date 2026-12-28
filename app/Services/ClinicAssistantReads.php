@@ -34,28 +34,34 @@ final class ClinicAssistantReads
         return $periods;
     }
 
+    /** Keep each comparison window separate, including the gap between partial weeks. */
+    public static function dailyDetail(array $query, DateTimeImmutable $now, bool $ar, FinanceCashReadService $cash, int $clinic): string
+    {
+        $lines = [$ar ? 'تفاصيل دفعات المرضى حسب اليوم' : 'Patient payments by day'];
+        foreach (self::periods($query, $now) as [$start, $end]) {
+            try {
+                $days = $cash->patientReceiptDays($clinic, $start, $end);
+            } catch (\Throwable) {
+                $days = [];
+            }
+            if (!$days) $lines[] = self::receiptLine($start, $end, $query, $ar, static fn() => null);
+            foreach ($days as $date => $row) {
+                $lines[] = self::receiptLine($date, $date, $query, $ar, static fn() => $row);
+            }
+        }
+        return implode("\n", $lines);
+    }
+
     public static function report(array $query, DateTimeImmutable $now, bool $ar, callable $receipts, callable $outstanding): string
     {
         $lines = [$ar ? 'دفعات المرضى قبل الاسترداد والإلغاء' : 'Patient payments before refunds and voids'];
         $unknown = $ar ? 'غير متاح' : 'Unavailable';
-        $method = $query['cash'] ? ($ar ? 'نقدي' : 'Cash') : ($ar ? 'كل الطرق' : 'All methods');
         $today = $now->format('Y-m-d');
         if (!empty($query['week'])) {
             $lines[] = $ar ? 'من الإثنين حتى اليوم · اليوم غير مكتمل' : 'Monday to date · today is incomplete';
         }
         foreach (self::periods($query, $now) as [$start, $end]) {
-            $day = $start === $end ? $end : "$start – $end";
-            try {
-                $row = $receipts($start, $end);
-                $amount = $row[$query['cash'] ? 'cash' : 'total'] ?? null;
-                $unit = $row['currency'] ?? null;
-                $value = is_numeric($amount) && is_finite((float)$amount) && $amount >= 0
-                    && is_string($unit) && preg_match('/^[A-Z]{3}$/D', $unit)
-                    ? number_format((float)$amount, 2, '.', '') . ' ' . $unit : $unknown;
-            } catch (\Throwable) {
-                $value = $unknown;
-            }
-            $lines[] = "$day · $method · $value";
+            $lines[] = self::receiptLine($start, $end, $query, $ar, $receipts);
         }
         if ($query['due']) {
             try {
@@ -67,5 +73,23 @@ final class ClinicAssistantReads
             $lines[] = $ar ? 'أرصدة المرضى الدائنة منفصلة وغير متاحة هنا.' : 'Patient credits are separate and unavailable here.';
         }
         return implode("\n", $lines) . "\n" . $now->format('Y-m-d H:i');
+    }
+
+    private static function receiptLine(string $start, string $end, array $query, bool $ar, callable $receipts): string
+    {
+        $unknown = $ar ? 'غير متاح' : 'Unavailable';
+        $method = $query['cash'] ? ($ar ? 'نقدي' : 'Cash') : ($ar ? 'كل الطرق' : 'All methods');
+        $day = $start === $end ? $end : "$start – $end";
+        try {
+            $row = $receipts($start, $end);
+            $amount = $row[$query['cash'] ? 'cash' : 'total'] ?? null;
+            $unit = $row['currency'] ?? null;
+            $value = is_numeric($amount) && is_finite((float)$amount) && $amount >= 0
+                && is_string($unit) && preg_match('/^[A-Z]{3}$/D', $unit)
+                ? number_format((float)$amount, 2, '.', '') . ' ' . $unit : $unknown;
+        } catch (\Throwable) {
+            $value = $unknown;
+        }
+        return "$day · $method · $value";
     }
 }

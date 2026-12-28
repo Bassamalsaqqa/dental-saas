@@ -1,5 +1,7 @@
 <?php
 return [
+    'startTime' => 'What time should the search start tomorrow? Use 24-hour time, for example 16:30.',
+    'dailyDetail' => 'Patient payments by day',
     'checked' => 'I checked this payment',
     'billText' => 'Prepare a draft from bill text',
     'billHelp' => 'Paste one field per line as Label: value. Use Supplier, Reference, Date (YYYY-MM-DD), Item, Quantity, Unit price, Currency (ILS, USD, EUR, GBP or JOD), Total and Paid. Optional fields are Tax, Discount and Outstanding. Leave out personal and banking details.',

@@ -13,6 +13,7 @@ use App\Models\PatientModel;
 use App\Services\AppointmentSchedulingService;
 use App\Services\ClinicAssistantLanguage as Language;
 use App\Services\ClinicAssistantReads;
+use App\Services\ReportSnapshot;
 use App\Services\ClinicAssistantSession as Conversation;
 use App\Services\ClinicSchedulingSettings;
 use App\Services\ClinicTemporalPolicyService;
@@ -111,17 +112,24 @@ final class ClinicAssistant extends BaseController
                 break;
             case 'report':
                 if (!(new PlanGuard($db))->canAccessFinanceReports($clinic, true)) return ['text'=>lang('Assistant.denied')];
-                $periods = ClinicAssistantReads::periods($query, $now);
-                $start = end($periods)[0];
-                $cash = new FinanceCashReadService($db);
-                $result = ['text'=>ClinicAssistantReads::report($query, $now, $ar,
-                    fn($from,$to)=>$cash->patientReceiptsBetween($clinic, $from, $to),
-                    static function ($date) use ($db, $clinic) {
-                        $unit = (new FinanceBookedCurrency($db))->reportingUnit($clinic);
-                        if (!$unit || $unit !== settings()->get('currency')) return null;
-                        $due = (new FinanceObligationReadService($db))->patientSnapshot($clinic, $date, null)['summary']['balance_due_total'];
-                        return $due === null ? null : number_format((float)$due, 2, '.', '') . ' ' . $unit;
-                    }), 'path'=>base_url("finance/reports?start_date=$start&end_date=$day")];
+                $result = ReportSnapshot::read($db, static function () use ($db, $clinic, $query, $now, $ar, $selected): array {
+                    $cash = new FinanceCashReadService($db);
+                    $result = ['text'=>ClinicAssistantReads::report($query, $now, $ar,
+                        fn($from,$to)=>$cash->patientReceiptsBetween($clinic, $from, $to),
+                        static function ($date) use ($db, $clinic) {
+                            $unit = (new FinanceBookedCurrency($db))->reportingUnit($clinic);
+                            if (!$unit || $unit !== settings()->get('currency')) return null;
+                            $due = (new FinanceObligationReadService($db))->patientSnapshot($clinic, $date, null)['summary']['balance_due_total'];
+                            return $due === null ? null : number_format((float)$due, 2, '.', '') . ' ' . $unit;
+                        })];
+                    if ($selected) {
+                        $result['text'] .= "\n".ClinicAssistantReads::dailyDetail($query, $now, $ar, $cash, $clinic);
+                    }
+                    return $result;
+                });
+                if (!$selected) {
+                    $state['choices'] = [['button'=>lang('Assistant.dailyDetail')]];
+                }
                 break;
             case 'stock':
                 $count = (new InventoryModel($db))->getListStatsByClinic($clinic)['low_stock_items'];
@@ -144,6 +152,11 @@ final class ClinicAssistant extends BaseController
                 if ($query['paid'] === null) $result['text'] .= "\n".lang('Assistant.needPaid');
                 break;
             case 'book':
+                if ($query['after'] === null) {
+                    $result = ['text'=>lang('Assistant.startTime')];
+                    break;
+                }
+                // Fall through to the same patient selector once the time is explicit.
             case 'payment':
                 $patients = (new PatientModel($db))->searchPatientsByClinic($clinic, $query['name'], 7);
                 if (!$patients || count($patients) > 6) return ['text'=>lang('Assistant.refine')];

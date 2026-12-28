@@ -58,8 +58,10 @@ namespace App\Services {
         public function tenantGrants(...$args) { return db_connect()->grants; }
         public function permitsExpense(...$args) { return true; }
     }
+    class ReportSnapshot { public static function read($db, $work) { return $work(); } }
     class PlanGuard { public function canAccessFinanceReports(...$args) { return db_connect()->entitled; } }
     class FinanceCashReadService {
+        public function patientReceiptDays($clinic,$start,$end) { return [$start=>$this->patientReceiptsBetween($clinic,$start,$end)]; }
         public function patientReceiptsBetween($clinic,$date,$end) { return ['cash'=>$date==='2026-12-28'?100:50,'total'=>175.50,'currency'=>'ILS']; }
     }
     class FinanceBookedCurrency {
@@ -185,9 +187,15 @@ namespace {
         check(str_contains($turn($report)['text'], '175.50 ILS'),'collections');
         $compare=$turn($ar ? 'بس الكاش، وقارنه بمبارح' : 'Just cash and compare to yesterday');
         check(str_contains($compare['text'],'50.00 ILS') && str_contains($compare['text'],'120.00 ILS'),'independent cutoff');
+        check(!isset($compare['path']) && $compare['choices'] === [$strings['dailyDetail']], 'no broad report link');
+        $breakdown = $turn(0);
+        check(!str_contains($breakdown['text'], '175.50 ILS') && str_contains($breakdown['text'], '50.00 ILS'), 'cash breakdown');
         check(str_contains($turn($ar?'كم موعد ضايل اليوم؟':'How many visits are left today?')['text'],'· 3 ·'),'remaining');
         check(str_contains($turn($ar?'وبكرا بعد الأربعة؟':'Tomorrow after four')['text'],'· 2 ·'),'tomorrow');
         $book=$turn($ar?'احجز لنور سالم بكرا بعد العصر عند د. ليلى، نص ساعة.':'Book Noor Salem tomorrow afternoon with Dr. Layla, 30 minutes');
+        check($book['text'] === $strings['startTime'] && empty($book['choices']), 'no assumed afternoon cutoff');
+        check($turn('25:90')['text'] === $strings['startTime'], 'invalid time keeps patient and doctor');
+        $book = $turn($ar ? '١٦:٣٠' : '16:30');
         check(count($book['choices'])===2,'same-name selection');
         check(str_contains($turn(1)['choices'][0],'16:30'),'doctor, room and time');
         $fake->slot='16:45';

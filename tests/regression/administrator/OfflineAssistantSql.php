@@ -229,6 +229,13 @@ final class OfflineAssistantSql extends ScheduleImpactFixture
         self::assertSame(1,$this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance','action'=>'payment'])->countAllResults());
         $totals = (new FinanceCashReadService($this->db))->dailyPatientReceipts($this->clinic,$rows[0]['payment_date']);
         self::assertSame([75.5,0.0],[$totals['total'],$totals['cash']]);
+        $date = new DateTimeImmutable($rows[0]['payment_date']);
+        $from = $date->modify('-2 days')->format('Y-m-d');
+        $through = $date->modify('+1 day')->format('Y-m-d');
+        $days = (new FinanceCashReadService($this->db))->patientReceiptDays($this->clinic, $from, $through);
+        self::assertSame([$from, $date->modify('-1 day')->format('Y-m-d'), $rows[0]['payment_date'], $through], array_keys($days));
+        self::assertSame([0.0, 0.0, 75.5, 0.0], array_column($days, 'total'));
+        self::assertSame([0.0, 0.0, 0.0, 0.0], array_column($days, 'cash'));
         // Returning to this membership rotates the visit. A stale draft cannot authorize a payment.
         foreach (['active_clinic_id', 'active_clinic_membership_id', 'user_id'] as $key) {
             $original = session($key);
@@ -275,7 +282,14 @@ final class OfflineAssistantSql extends ScheduleImpactFixture
         self::assertStringContainsString('0.00 ILS', $cash['text']);
         $periods = $ask($ar ? 'وقارنها بالأسبوع اللي قبله' : 'Compare with last week');
         self::assertSame(2, substr_count($periods['text'], '0.00 ILS'));
-        $ask($ar ? 'احجز لنور سالم بكرا بعد العصر عند د. ليلى، نص ساعة.' : 'Book Noor Salem tomorrow afternoon with Dr. Layla, 30 minutes.');
+        self::assertArrayNotHasKey('path', $periods);
+        $details = $ask(0);
+        self::assertStringNotContainsString('75.50 ILS', $details['text']);
+        self::assertGreaterThan(2, substr_count($details['text'], '0.00 ILS'));
+        $when = $ask($ar ? 'احجز لنور سالم بكرا بعد العصر عند د. ليلى، نص ساعة.' : 'Book Noor Salem tomorrow afternoon with Dr. Layla, 30 minutes.');
+        self::assertSame(lang('Assistant.startTime'), $when['text']);
+        self::assertArrayNotHasKey('choices', $when);
+        self::assertNotEmpty($ask($ar ? '١٥:٣٠' : '15:30')['choices']);
         self::assertNotEmpty($ask(0)['choices']);
         $review = $ask(0);
         $page = $this->withSession()->withHeaders([])->get('appointment/create?'.parse_url($review['path'], PHP_URL_QUERY));
@@ -297,6 +311,7 @@ final class OfflineAssistantSql extends ScheduleImpactFixture
             [$fields['patient_id'],$fields['provider_user_id'],$fields['room_id'],$fields['duration']]);
         $config = json_decode($dom->evaluate("string($form//script[@id='booking-config'])"),true,flags:JSON_THROW_ON_ERROR);
         self::assertNotEmpty($config['selectedTime']);
+        self::assertGreaterThanOrEqual('15:30', $config['selectedTime']);
         self::assertStringContainsString($config['selectedTime'], $review['text']);
         $slots = $this->withSession()->withHeaders([])->get('appointment/available-time-slots?'.http_build_query([
             'date'=>$fields['appointment_date'],'duration'=>$fields['duration'],

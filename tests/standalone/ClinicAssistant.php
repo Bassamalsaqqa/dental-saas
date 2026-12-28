@@ -124,5 +124,27 @@ foreach (['purchase_document','speech','language'] as $purpose) {
 foreach ([['date'=>'2026-02-30'],['paid'=>'400.005']] as $bad) {
     verify('capture', (new Interpreter(fn()=>json_encode($bad+$doc)))->suggest('purchase_document','synthetic',['purchase'])['intent'] === 'clarify');
 }
+$proposal = ['intent'=>'report','method'=>'cash','period'=>'week_to_date','compare'=>true,'due'=>false];
+foreach ([$proposal, ['method'=>'card']+$proposal, ['intent'=>'payment'], ['clinic'=>1]+$proposal,
+    ['period'=>'year']+$proposal, ['compare'=>'false']+$proposal, ['intent'=>'stock']] as $index=>$fields) {
+    $result = (new Interpreter(fn()=>json_encode($fields)))->suggest('language', 'synthetic unseen wording', ['report']);
+    verify('structured', $index === 0 ? $result['reviewRequired'] && $result['week'] && $result['cash']
+        && $result['compare'] && !$result['due'] : $result === ['intent'=>'clarify']);
+}
+foreach (['ميتين وسبعة وثلاثين ونص'=>23750, 'ثمانية وأربعين'=>4800, 'ستة وستين'=>6600] as $words=>$cents) {
+    verify('spoken', Language::parse("قبضت من سلمى $words شيكل نقدي")['cents'] === $cents);
+}
+foreach (['عشرين وخمسة','نص','عشرة','ميتين ومية'] as $invalid) {
+    verify('spoken', Language::parse("قبضت من سلمى $invalid شيكل نقدي")['intent'] === 'clarify');
+}
+$pending = Language::parse('Book Noor tomorrow afternoon with Dr. Layla, 30 minutes');
+foreach (['4 pm'=>'16:00', '9:30'=>'09:30', '١٢ ص'=>'00:00','١٢ م'=>'12:00','26:00'=>null] as $text=>$after) {
+    $resolved = Language::parse($text, $pending);
+    verify('time', $resolved['after'] === $after && array_replace($pending, $resolved) === array_replace($pending, ['after'=>$after]));
+}
+$weekly = ['intent'=>'report','week'=>true,'compare'=>true,'cash'=>true,'due'=>false];
+verify('gap', Reads::periods($weekly, new DateTimeImmutable('2027-01-01')) === [
+    ['2026-12-28','2027-01-01'], ['2026-12-21','2026-12-25'],
+]);
 verify('translations', array_keys(require __DIR__.'/../../app/Language/en/Assistant.php') === array_keys(require __DIR__.'/../../app/Language/ar/Assistant.php'));
 echo json_encode($checks), PHP_EOL;
