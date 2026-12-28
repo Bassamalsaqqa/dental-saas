@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'todayDrawer' => 'Today’s patient receipts and cash drawer',
+    'grossIncoming' => 'Gross incoming entries across all methods',
     'chooseAgain' => 'Choose a valid option',
     'invalid' => 'Some filters do not apply to this report. Check the report, dates and filters, then apply again.',
     'wholeMonths' => 'Full calendar months',

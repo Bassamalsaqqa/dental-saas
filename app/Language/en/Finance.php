@@ -95,7 +95,7 @@ return [
     'reviewBeforeNext' => 'Already recorded',
     'reconcileInvoice' => 'Check the currency and payments before recording or reversing a payment.',
     'receiptNumber' => 'Receipt number',
-    'receiptSubtotal' => 'Verified receipts in {currency}',
+    'receiptSubtotal' => 'Verified gross incoming entries in {currency}',
     'receiptExclusions' => 'Receipts with missing or different booked currencies are excluded. {count} in this period, {total} through the end date.',
     'receiptUnmatched' => 'No matching entry yet. Check the history before retrying. If the balance is unchanged, the same request will be used.',
     'receiptUnverified' => 'We cannot verify that request. Check the history and contact your manager before recording anything else.',

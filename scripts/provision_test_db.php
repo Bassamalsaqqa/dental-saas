@@ -19,11 +19,12 @@ declare(strict_types=1);
  *  - Seeds only deterministic synthetic reference fixtures (zero PHI, zero business records).
  *
  * Usage:
- *   php scripts/provision_test_db.php [--check-only] [--reset] [--help]
+ *   php scripts/provision_test_db.php [--check-only] [--reset] [--through-receipt-links] [--help]
  *
  * Options:
  *   --check-only  Verify connection, isolation, and disposable target eligibility without mutations.
  *   --reset       Drop existing tables in the task-owned disposable test database and re-provision from scratch.
+ *   --through-receipt-links  Fresh synthetic target only. Stop before later optional migrations.
  *   --help        Display this help message.
  */
 
@@ -33,7 +34,7 @@ require_once __DIR__ . '/TestDatabasePreflight.php';
 use Scripts\TestDatabasePreflight;
 
 // 1. Parse CLI options and reject unknown flags
-$allowedFlags = ['--check-only', '--reset', '--help'];
+$allowedFlags = ['--check-only', '--reset', '--through-receipt-links', '--help'];
 $cliArgs = array_slice($argv, 1);
 $options = [
     'check-only' => false,
@@ -46,7 +47,7 @@ foreach ($cliArgs as $arg) {
         exit(1);
     }
     if ($arg === '--help') {
-        echo "Usage: php scripts/provision_test_db.php [--check-only] [--reset] [--help]\n";
+        echo "Usage: php scripts/provision_test_db.php [--check-only] [--reset] [--through-receipt-links] [--help]\n";
         exit(0);
     }
     if ($arg === '--check-only') {
@@ -102,6 +103,12 @@ try {
     $dbExists = TestDatabasePreflight::checkDatabaseExistsOnServer($host, $user, $pass, $port, $targetDb);
 } catch (\Throwable $e) {
     fwrite(STDERR, "Preflight check failed: " . $e->getMessage() . "\n");
+    exit(1);
+}
+
+$throughReceiptLinks = in_array('--through-receipt-links', $cliArgs, true);
+if ($throughReceiptLinks && ($dbExists || count($cliArgs) !== 1)) {
+    fwrite(STDERR, "The receipt-link baseline requires an absent disposable target and no other options.\n");
     exit(1);
 }
 
@@ -271,7 +278,40 @@ echo "Applying minimal pre-migration foundation (IF NOT EXISTS)...\n";
 
 // 13. Execute Canonical Migrations via MigrationRunner with Checked Return
 echo "Executing canonical migrations via CodeIgniter MigrationRunner...\n";
-$migrate = \Config\Services::migrations(null, $db, false);
+// Test-only dependency order. Keep installed migration identities and discovery untouched.
+$migrate = new class(config(\Config\Migrations::class), $db) extends \CodeIgniter\Database\MigrationRunner {
+    public bool $throughReceiptLinks = false;
+
+    public function findMigrations(): array
+    {
+        $all = parent::findMigrations();
+        // LinkDoctorEmployees has a mandatory FK to this staged parent.
+        $employee = $this->migrationFromFile(
+            APPPATH . 'Database/StagedMigrations/2026-12-09-190000_CreateClinicEmployeePayees.php', 'App'
+        );
+        if (!$employee || $employee->class !== \App\Database\Migrations\CreateClinicEmployeePayees::class) {
+            throw new RuntimeException('Missing synthetic employee schema prerequisite.');
+        }
+        $all[$employee->uid] = $employee;
+        ksort($all);
+        // Historical sync now calls RoleModel::getBySlug, which requires roles.clinic_id.
+        $ids = array_column($all, 'uid', 'class');
+        $scope = $ids[\App\Database\Migrations\AddClinicIdToRoles::class];
+        $sync = $ids[\App\Database\Migrations\FixMedicalRolesAndSyncPermissions::class];
+        $ordered = [];
+        foreach ($all as $uid => $migration) {
+            if ($uid === $sync) $ordered[$scope] = $all[$scope];
+            $ordered[$uid] = $migration;
+        }
+        if ($this->throughReceiptLinks) {
+            $last = $ids[\App\Database\Migrations\LinkStandaloneReceipts::class] ?? null;
+            if (!$last || !isset($ordered[$last])) throw new RuntimeException('Missing receipt link baseline.');
+            return array_slice($ordered, 0, array_search($last, array_keys($ordered), true) + 1, true);
+        }
+        return $ordered;
+    }
+};
+$migrate->throughReceiptLinks = $throughReceiptLinks;
 $migrate->ensureTable();
 
 try {

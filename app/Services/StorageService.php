@@ -333,12 +333,7 @@ class StorageService
 
     private function writeReportSnapshot(\CodeIgniter\Database\BaseConnection $db, $stream, \Generator $chunks): array
     {
-        if ($db->transDepth !== 0 || !$db->transStatus()
-            || !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-            || !$db->transBegin()) {
-            throw new \RuntimeException('Report snapshot unavailable.');
-        }
-        try {
+        return ReportSnapshot::read($db, static function () use ($stream, $chunks): array {
             $bytes = 0;
             $hash = hash_init('md5');
             $digest = hash_init('sha256');
@@ -354,15 +349,8 @@ class StorageService
                 hash_update($digest, $chunk);
                 $bytes += $length;
             }
-            if (!$db->transStatus() || !$db->transCommit()) {
-                throw new \RuntimeException('Report snapshot failed.');
-            }
             return [$bytes, hash_final($hash), hash_final($digest)];
-        } finally {
-            if ($db->transDepth > 0) {
-                $db->transRollback();
-            }
-        }
+        });
     }
 
     /** On success the caller owns the transaction until charge or publication commits. */

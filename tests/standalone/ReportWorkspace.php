@@ -9,8 +9,26 @@ namespace CodeIgniter\Exceptions {
     }
 }
 namespace CodeIgniter\Database {
-    class BaseBuilder {
+    class BaseConnection {
+        public int $transDepth = 0;
+        public function transStatus() { return true; }
+        public function query($sql) {
+            \check($sql === 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY', 'consistent report read');
+            return true;
+        }
+        public function transBegin() { $this->transDepth++; return true; }
+        public function transCommit() { $this->transDepth--; return true; }
+        public function transRollback() { $this->transDepth--; \session()->rollbacks++; }
+    }
+    class BaseBuilder extends BaseConnection {
         private int $patientId = 0;
+        private bool $gender = false;
+        public function select($fields, $escape = null) {
+            if (str_contains($fields, ' AS month_key,')) \session()->monthlyReads++;
+            if (str_starts_with($fields, 'date_of_birth,')) \session()->ageReads++;
+            $this->gender = str_starts_with($fields, 'gender,');
+            return $this;
+        }
         private bool $receiptDetail = false, $treatmentDetail = false, $earlier = false;
         public function where($key, $value) {
             if ($key === 'id') $this->patientId = (int) $value;
@@ -34,14 +52,19 @@ namespace CodeIgniter\Database {
             };
         }
         public function findAll($limit = null) {
+            if ($this->gender) {
+                $this->gender = false;
+                return [['gender'=>'female', 'count'=>'40'], ['gender'=>null, 'count'=>'2']];
+            }
             if ($limit === 300) \session()->patientReads++;
             return $limit === 300 ? [['id'=>71, 'first_name'=>'Sample &', 'last_name'=>'Test', 'patient_number'=>'P71', 'phone'=>'555000']] : [];
         }
         public function getRow() { return 0; }
         public function getResultArray() {
+            if (\session()->fail) throw new \RuntimeException('Synthetic row failure');
             if ($this->treatmentDetail) return [['id'=>8, 'patient_id'=>'crown',
                 'treatment_type'=>'root_canal_molar', 'start_date'=>'2026-01-02', 'status'=>'active']];
-            return $this->receiptDetail ? [['month_label'=>'2026-01', 'id'=>15, 'source_rank'=>0, 'transaction_id'=>'ReceiptSentinel',
+            return $this->receiptDetail ? [['month_label'=>'2026-01', 'id'=>15, 'source_rank'=>(int) \session()->supplierVoid, 'transaction_id'=>'ReceiptSentinel',
                 'patient_id'=>'Receipt Patient', 'payment_method'=>'cash', 'payment_status'=>'paid']] : [];
         }
         public function countAllResults() {
@@ -93,10 +116,13 @@ namespace App\Services {
                 'monthly'=>[['period'=>'2026-01-01', 'total_amount'=>6543.21]],'comparison'=>(\session()->receiptScope['currency'] ?? '') === 'UNKNOWN' ? null : 4321.23];
         }
         public function ledger() {
-            return ['rows'=>[['event_source'=>'direct_transaction', 'id'=>15, 'signed_amount_base'=>6543.21,
+            return ['rows'=>[['event_source'=>\session()->supplierVoid ? 'expense_settlement' : 'direct_transaction',
+                'external_direction'=>\session()->supplierVoid ? 'out' : 'in', 'is_void'=>\session()->supplierVoid, 'id'=>15, 'signed_amount_base'=>6543.21,
                 'currency'=>'USD', 'base_currency'=>'ILS', 'amount_original'=>2000, 'exchange_rate'=>'3.271605']]];
         }
-        public static function filterEvents($rows) { return $rows; }
+        public static function filterEvents($rows, $q, $direction) {
+            return array_filter($rows, fn($row) => $row['external_direction'] === $direction);
+        }
     }
     class FinanceObligationReadService {
         public function patientSnapshot($clinic, $end, $patient) {
@@ -120,6 +146,7 @@ namespace {
     define('APPPATH', __DIR__ . '/../../app/');
     require APPPATH . 'Controllers/BaseController.php';
     require APPPATH . 'Controllers/Reports.php';
+    require APPPATH . 'Services/ReportSnapshot.php';
     require APPPATH . 'Libraries/StudioContext.php';
     require APPPATH . 'Services/FinanceDocumentSummary.php';
     require APPPATH . 'Libraries/TreatmentCatalog.php';
@@ -159,8 +186,9 @@ namespace {
     }
     final class Fixture extends App\Controllers\Reports {
         public bool $plan = true, $permission = true, $export = true, $exportPlan = true, $fail = false;
-        public int $status = 200, $financialReads = 0, $patientReads = 0, $reportReads = 0;
-        public bool $directory = true;
+        public int $monthlyReads = 0, $ageReads = 0;
+        public int $rollbacks = 0, $status = 200, $financialReads = 0, $patientReads = 0, $reportReads = 0;
+        public bool $directory = true, $supplierVoid = false;
         public string $drillMonth = '';
         public array $query = [], $logs = [], $files = [], $receiptScope = [];
         public function getLocale(): string { return $GLOBALS['locale']; }
@@ -210,6 +238,7 @@ namespace {
         $href = '/finance/reports' . ($period ? '?' . http_build_query([
             'start_date'=>$period['custom_from'], 'end_date'=>$period['custom_to'],
         ]) : '');
+        check(str_contains($html, 'href="/finance#money-receipts-title"') === $allowed, 'daily drawer shortcut');
         check(substr_count($html, 'href="/finance/reports') === (int) $allowed, 'one permitted finance link');
         $beforeForm = strstr($html, '<form class="form-section report-filters"', true);
         check(str_contains($beforeForm, 'href="' . esc($href) . '"') === $allowed
@@ -218,7 +247,7 @@ namespace {
     }
     foreach (['en', 'ar'] as $locale) {
         $labels = [];
-        foreach (['Reports', 'TenantMisc', 'Studio', 'Finance', 'Treatment', 'UI', 'Examination'] as $file) {
+        foreach (['Reports', 'TenantMisc', 'Studio', 'Finance', 'FinanceDay', 'Treatment', 'UI', 'Examination'] as $file) {
             foreach (require APPPATH . "Language/$locale/$file.php" as $key => $label) $labels["$file.$key"] = $label;
         }
         $fixture = new Fixture();
@@ -232,6 +261,7 @@ namespace {
             'custom_from'=>'2026-01-31', 'custom_to'=>'2026-01-01', 'patient_id'=>'71',
             'appointment_status'=>' CONFIRMED ', 'appointment_type'=>'Consultation'];
         $html = $fixture->index();
+        check($fixture->reportReads === 0, 'reuse appointment groups without recounting');
         check(str_contains($html, 'selected>' . lang('TenantMisc.customDates') . '</option>'), 'custom period label');
         check(filters($html) === ['report_type'=>'appointments', 'date_mode'=>'custom', 'date_range'=>'30',
             'custom_from'=>'2026-01-01', 'custom_to'=>'2026-01-31', 'patient_id'=>71,
@@ -272,6 +302,8 @@ namespace {
             $fixture->query = ['report_type'=>'treatments', 'patient_id'=>'501', 'treatment_status'=>'on_hold',
                 'treatment_type'=>'cleaning', 'date_mode'=>'custom', 'custom_from'=>'2026-01-15', 'custom_to'=>'2026-02-01'];
             $html = $fixture->index();
+            check($fixture->patientReads === ($directory ? 1 : 2), 'remote search skips redundant directory preload');
+            check(str_contains($html, '555000') === !$directory, 'only local picker needs preloaded choices');
             $heading = strstr($html, '</header>', true);
             check(str_contains($heading, 'Outside List · P501') && str_contains($html, 'value="501" selected')
                 && filters($html)['patient_id'] === 501, 'selected inactive patient beyond the browse window');
@@ -373,6 +405,12 @@ namespace {
                         check(str_contains($html, 'data-report-drill="overview_finance_transactions" data-query="2026-01"')
                             && str_contains($html, esc(App\Services\FinanceDocumentSummary::monthLabel('2026-01', $locale))),
                             'stable receipt drill key and localized caption');
+                        check(str_contains($html, esc(lang('FinanceDay.scope'))) && !str_contains($html, esc(lang('Finance.moneyReceived'))),
+                            'gross entries explain supplier scope and never claim net receipts');
+                        $fixture->receiptScope = ['excluded'=>1, 'excluded_period'=>1];
+                        [, $partial] = $fixture->getChartData();
+                        check($partial['comparison']['summary']['revenue_this_period'] === null,
+                            'current subtotal cannot be compared with a complete period');
                         $fixture->receiptScope = ['currency'=>'UNKNOWN', 'amount'=>null, 'excluded'=>1, 'excluded_period'=>1];
                         $unavailable = $fixture->index();
                         check(preg_match('/<table class="studio-grid report-comparison".*?<\/table>/s', $unavailable, $comparison) === 1
@@ -393,7 +431,7 @@ namespace {
                 $sensitive = $report === 'patients'
                     ? ['BalanceSentinel', '7654.32 X', lang('TenantMisc.patientsWithBalance'), lang('TenantMisc.patientBalanceTitle')]
                     : ['ReceiptSentinel', 'Receipt Patient', 'overview_finance_transactions', '6543.21 X', '8643.12 X',
-                        '4321.23 X', lang('Finance.moneyReceived')];
+                        '4321.23 X', lang('Reports.grossIncoming')];
                 foreach ($sensitive as $value) check(str_contains($html, esc($value)) === $allowed, "print scope $value");
                 [$status, $chart] = $fixture->getChartData();
                 check($status === 200 && isset($chart['_detail_tables']), 'chart data available');
@@ -434,7 +472,7 @@ namespace {
                     check(preg_match('/' . preg_quote(lang('Reports.' . $key), '/') . '[^0-9]*' . preg_quote($value, '/') . '/u', strip_tags($file)) === 1,
                         "export $format matches $key");
                 }
-                foreach ([lang('Finance.moneyReceived'), 'ILS', '6543.21', '8643.12'] as $value) {
+                foreach ([lang('Reports.grossIncoming'), 'ILS', '6543.21', '8643.12'] as $value) {
                     check(str_contains(str_replace(',', '', $file), $value) === $allowed, "export $format $value");
                 }
                 // Two USD or unknown entries in this period, one earlier. Keep the export as specific as the screen.
@@ -459,6 +497,10 @@ namespace {
                     && $detail['rows'][0]['total_amount'] === 6543.21 && $detail['rows'][0]['currency'] === 'USD'
                     && $detail['rows'][0]['base_currency'] === 'ILS' && $detail['rows'][0]['exchange_rate'] === '3.271605',
                     'entitled receipt evidence');
+                $fixture->supplierVoid = true;
+                [$status, $detail] = $fixture->getDetailData();
+                check($status === 200 && $detail['rows'][0]['event_source'] === 'expense_settlement'
+                    && $detail['rows'][0]['total_amount'] === 6543.21, 'positive supplier correction stays in gross detail');
                 continue;
             }
             check($status === 404 && $detail === ['error'=>'DETAIL_TABLE_NOT_FOUND'] && !$fixture->financialReads,
@@ -550,6 +592,7 @@ namespace {
         $fixture->query = ['report_type'=>'appointments', 'patient_id'=>'71', 'date_range'=>'90', 'appointment_status'=>'confirmed'];
         $fixture->fail = true;
         $html = $fixture->index();
+        check($fixture->rollbacks === 1, 'failed read rolls back');
         check($fixture->status === 503 && $fixture->logs === ['REPORT_LOAD_FAILED'], 'failure status and log');
         check(str_contains($html, esc(lang('TenantMisc.reportLoadFailed'))) && str_contains($html, 'href="' . esc(current_url(true)) . '"')
             && !preg_match('/reports-summary|reports-ui-config|data-report-|<table|Synthetic read failure/', $html), 'friendly retry only');
