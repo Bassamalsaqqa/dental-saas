@@ -7,7 +7,7 @@ Verified December 28, 2026. Owns the installed baseline. Product decisions: [PRO
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 40](https://github.com/Bassamalsaqqa/dental-saas/pull/40) at [`86013e2524b0ca0d923310ecf186d8e1672cf841`](https://github.com/Bassamalsaqqa/dental-saas/commit/86013e2524b0ca0d923310ecf186d8e1672cf841), tree `8f03aff73bbd617106d208464937013d457d17d8` (identical to reviewed head `7ae51787`). |
+| Installed source | [PR 42](https://github.com/Bassamalsaqqa/dental-saas/pull/42) at [`e92193297a1cf9dce1fe3ed64d29836f01633576`](https://github.com/Bassamalsaqqa/dental-saas/commit/e92193297a1cf9dce1fe3ed64d29836f01633576), tree `310bbcaad8ca85080311317adb7101319137b6f8` (identical to reviewed head `cd08832d`). |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git tracks historical `origin/main` with only the expected root `.htaccess` overlay modified; never pull, reset, rename or reconfigure it. |
 | Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; all unapplied migrations deferred). |
 | Feature flags | ON: `linkedScheduleAmendments`, `employeeSalaryPayees`, `financecheckout.receiptLinksEnabled`. OFF: `manualAppointmentContacts`, `financecheckout.enabled`, `invoicecorrections.enabled`, theme persistence, outbound WhatsApp. All clinics use clinic hours, qualified doctors and named rooms. |
@@ -25,6 +25,12 @@ Compare future releases against the **installed commit**. Preserve archive/produ
 - [Messaging](WHATSAPP_CURRENT_STATE.md): settings separate from delivery; live staff WhatsApp stays disabled.
 
 ## Recovery and evidence
+
+### December 28 sidebar release e9219329
+
+- The desktop sidebar now uses dark Studio frame colors and starts below the visible full-width header. It clears the security banner and platform session notices in both directions. Compact navigation and the phone dock remain available.
+- The only runtime changes since `86013e25` are Studio CSS and navigation JavaScript. Maintenance ran 19:12:50–19:18:44 UTC (354 seconds). The encrypted off-host backup passed isolated restoration. All 75 table fingerprints matched the post-login checkpoint, and protected configuration and non-session files remained unchanged. The release preserved the schema, 88 migration records and feature settings.
+- A stale stylesheet required a DENTA-only CDN purge. Both assets then passed bare and versioned checks. All 14 authenticated EN/AR demo page checks, logout, API JSON 401 and retired route checks passed after reopening. Normal session expiry and the demo login rotation were reconciled separately. [Recovery rules](OPERATIONS_RUNBOOK.md#pr-42-source-recovery) apply from reopening.
 
 ### December 28 release 86013e25
 
