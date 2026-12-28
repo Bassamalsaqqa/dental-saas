@@ -303,6 +303,27 @@ class FinanceSettlementRequestService  {
         return (int) $receipt['id'];
     }
 
+    /** Order a missing receipt check after any writer still deciding this invoice. */
+    public function reconcilePayment(int $clinic, int $actor, int $invoice, array $attempt): ?int
+    {
+        if ($this->db->transDepth !== 0 || !$this->db->transBegin()) {
+            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+        }
+        try {
+            $parent = $this->db->query('SELECT id FROM '.$this->table('finances')
+                .' WHERE clinic_id=? AND id=? FOR UPDATE NOWAIT', [$clinic, $invoice])->getRowArray();
+            if (!$parent) throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+            $entry = $this->recordedEntry($clinic, $actor, 'payment', $invoice, $attempt);
+            if (!$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+            }
+            return $entry;
+        } catch (\Throwable $error) {
+            $this->db->transRollback();
+            throw $error;
+        }
+    }
+
     public function issue(int $clinic,int $actor,string $operation,array $targets, ?array $previous = null):array  {
         $this->requireSchema();
         $targets=$this->ids($targets);

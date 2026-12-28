@@ -8,6 +8,7 @@ final class PatientHistoryReturn
     private const PREFIX = 'patient_history_';
     private const DIRECTORY = 'patient_directory_';
     private const FINANCE = 'finance_directory_';
+    private const CLINICAL = 'clinical_directory_';
     private const VISITS = 'appointment_search_';
     private const LIMIT = 16;
     private const TTL = 600;
@@ -84,6 +85,43 @@ final class PatientHistoryReturn
     public static function restoreFinance(object $session, mixed $ref): ?array
     {
         return self::read($session, self::FINANCE, null, $ref);
+    }
+
+    /** Only the Studio registry POST opts in. Existing feeds retain their response shape. */
+    public static function clinicalPage(object $request, string $kind, string $search, int $start, int $length, string $sort, mixed $filter): array
+    {
+        if ($request->getPost('registry_return') !== '1' || !StudioContext::matchesSubmission($request)) {
+            return [];
+        }
+        $session = session();
+        $scope = self::scope($session, null);
+        $exam = $kind === 'examination';
+        $filters = $exam ? ['', 'ready_to_sign', 'overdue_draft', 'signed'] : ['', 'active', 'completed', 'cancelled', 'on_hold'];
+        $sorts = $exam ? ['0:desc', '0:asc', '1:asc'] : ['3:desc', '3:asc', '0:asc'];
+        if (!$scope || !in_array($kind, ['examination', 'treatment'], true)
+            || !in_array($filter, $filters, true) || !in_array($sort, $sorts, true)
+            || !in_array($length, [10, 25, 50, 100], true) || $start < 0 || $start % $length !== 0
+            || strlen($search) > 1024 || !mb_check_encoding($search, 'UTF-8')) {
+            return [];
+        }
+        $context = StudioContext::marker($session);
+        return self::store($session, self::CLINICAL, $scope, [
+            'list_ref' => compact('context', 'kind', 'search', 'start', 'length', 'sort', 'filter'),
+        ]);
+    }
+
+    public static function clinicalSelection(object $request, string $kind): array
+    {
+        $ref = $request->getGet('list_ref');
+        if ($ref === null) return [];
+        $session = session();
+        $saved = self::read($session, self::CLINICAL, null, $ref);
+        if (!$saved || $saved['kind'] !== $kind || $saved['context'] !== StudioContext::marker($session)) {
+            return ['registry_expired' => true];
+        }
+        unset($saved['kind'], $saved['context']);
+        $saved['row'] = filter_var($request->getGet('row'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
+        return ['registry_selection' => $saved];
     }
 
     /** The schedule and calendar share a search term, never their permitted results. */

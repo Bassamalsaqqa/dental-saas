@@ -56,6 +56,7 @@ $routes->group('controlplane', function ($routes) {
         $routes->post('invoices/(:num)/email', 'ControlPlane\Invoices::email/$1');
         $routes->post('invoices/(:num)/delete', 'ControlPlane\Invoices::delete/$1');
         $routes->get('search/global', 'ControlPlane\Search::global'); // CP-GLASS-03, CP-SEARCH-01
+        $routes->post('clinics/(:num)/support', 'ControlPlane\Clinics::support/$1');
         $routes->post('impersonate', 'ControlPlane\Clinics::impersonate'); // CP-IMP-01
         
         // Users Management (New)
@@ -211,6 +212,14 @@ $routes->group('app-api/v1', ['filter' => 'apphttps'], function ($routes) {
 });
 
 // Dashboard routes
+if (defined('ENVIRONMENT') && in_array(ENVIRONMENT, ['testing', 'development'], true) && env('assistant.synthetic', false) === true) {
+    $routes->group('assistant', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
+        $routes->get('/', 'ClinicAssistant::index');
+        $routes->post('turn', 'ClinicAssistant::turn');
+        $routes->post('payment', 'Finance::confirmAssistantPayment', ['filter'=>'permission:finance,edit']);
+    });
+}
+
 $routes->group('dashboard', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
     $routes->get('/', 'Dashboard::index', ['filter' => 'permission:dashboard,view']);
     $routes->get('stats', 'Dashboard::getStats', ['filter' => 'permission:dashboard,view']);
@@ -234,6 +243,9 @@ foreach (['patient', 'patients'] as $prefix) {
         $routes->get('(:num)/imaging', 'Patient::imaging/$1', ['filter' => 'permission:patients,view']);
         $routes->get('(:num)/odontogram-versions', 'Patient::odontogramVersions/$1', ['filter' => 'permission:patients,view']);
         $routes->get('(:num)/odontogram-versions/(:num)', 'Patient::odontogramVersions/$1/$2', ['filter' => 'permission:patients,view']);
+        if (ENVIRONMENT === 'testing') {
+            $routes->post('(:num)/whatsapp-permission', 'Patient::saveMessagingPermission/$1', ['filter' => 'permission:patients,edit']);
+        }
         $routes->post('(:num)/whatsapp-identity', 'Patient::saveWhatsAppIdentity/$1', ['filter' => 'permission:patients,edit']);
         $routes->get('(:num)/edit', 'Patient::edit/$1', ['filter' => 'permission:patients,edit']);
         $routes->post('(:num)/update', 'Patient::update/$1', ['filter' => 'permission:patients,edit']);
@@ -351,6 +363,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('(:num)/mark-paid', 'Finance::markAsPaid/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('receipt-draft', 'Finance::receiptDraft', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/receipt-link', 'Finance::receiptLink/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('(:num)/booking-evidence', 'Finance::confirmBookingEvidence/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments', 'Finance::addInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/refund', 'Finance::refundInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/(:num)/correct', 'Finance::correctInvoicePayment/$1/$2', ['filter' => 'permission:finance,edit']);
@@ -654,6 +667,9 @@ $routes->group('settings', ['filter' => ['auth', 'tenant', 'subscription']], fun
     $routes->post('updateChannelConfig', 'Settings::updateChannelConfig', ['filter' => 'permission:settings,edit']);
     $routes->post('getChannelConfig', 'Settings::getChannelConfig', ['filter' => 'permission:settings,edit']);
     $routes->post('testWhatsAppChannel', 'Settings::testWhatsAppChannel', ['filter' => 'permission:settings,edit']);
+    if (ENVIRONMENT === 'testing') {
+        $routes->post('rehearsePatientWhatsApp', 'Settings::rehearsePatientWhatsApp', ['filter' => 'permission:settings,edit']);
+    }
     $routes->post('updateWhatsAppAutomationSettings', 'Settings::updateWhatsAppAutomationSettings', ['filter' => 'permission:settings,edit']);
 });
 

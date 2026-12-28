@@ -99,7 +99,7 @@ final class TreatmentProcedureIntegrationService
         $currentChargeId = (int) ($procedure['clinical_charge_line_id'] ?? 0);
         $chargeLineId = (int) $chargeLine['id'];
         if ($currentChargeId > 0 && $currentChargeId !== $chargeLineId) {
-            throw new DomainException('The procedure is already linked to another charge line.');
+            throw new DomainException(lang('Treatment.chargeLinked'));
         }
 
         if ($currentChargeId === 0) {

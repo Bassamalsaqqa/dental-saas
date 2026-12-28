@@ -59,4 +59,39 @@ $statusLabel = match ($patient_whatsapp['resolution_status'] ?? '') {
             <button class="button primary" type="submit" disabled><?= esc(lang('UI.patientWaSave')) ?></button>
         </footer>
     </form>
+    <?php if (!empty($patient_wa_permission) && !$patient_wa_permission['blocked']): ?>
+    <form method="post" action="<?= base_url('patient/'.(int)$patient['id'].'/whatsapp-permission') ?>">
+        <?= csrf_field() ?>
+        <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+        <input type="hidden" name="record_revision" value="<?= esc($patient_wa_revision, 'attr') ?>">
+        <input type="hidden" name="permission_revision" value="<?= esc($patient_wa_permission['revision'], 'attr') ?>">
+        <fieldset>
+            <legend><?= esc(lang('UI.waDemo')) ?></legend>
+            <?php if ($patient_wa_permission['verified']): ?>
+                <?php if ($patient_wa_permission['granted']): ?>
+                    <p><?= esc(lang('UI.waMethod')) ?> · <?= esc(lang($patient_wa_permission['method'] === 'written' ? 'UI.waWritten' : 'UI.waVerbal')) ?>
+                        · <?= $patient_wa_permission['language'] === 'ar' ? 'العربية' : 'English' ?>
+                        · <bdi><?= esc(formatDateTime($patient_wa_permission['recorded'])) ?></bdi>
+                        · <?= esc(lang('UI.waRecorder')) ?> #<?= (int)$patient_wa_permission['actor'] ?>
+                        · <bdi><?= esc($patient_wa_permission['notice']) ?></bdi></p>
+                <?php endif ?>
+                <?php foreach (\App\Services\PatientWhatsAppSimulation::PURPOSES as $purpose): ?>
+                    <label><input type="checkbox" name="purposes[]" value="<?= esc($purpose, 'attr') ?>"
+                        <?= in_array($purpose, $patient_wa_permission['granted'], true) ? 'checked' : '' ?>>
+                        <?= esc(lang('UI.wa_'.$purpose)) ?></label>
+                <?php endforeach ?>
+                <label><?= esc(lang('UI.waLanguage')) ?>
+                    <select name="language" required><option value=""></option><option value="ar">العربية</option><option value="en">English</option></select>
+                </label>
+                <label><?= esc(lang('UI.waMethod')) ?>
+                    <select name="method" required><option value=""></option><option value="verbal"><?= esc(lang('UI.waVerbal')) ?></option>
+                        <option value="written"><?= esc(lang('UI.waWritten')) ?></option></select>
+                </label>
+                <label><input type="checkbox" name="self" value="1" required> <?= esc(lang('UI.waSelf')) ?></label>
+                <button class="button primary" type="submit" name="action" value="grant"><?= esc(lang('UI.waGrant')) ?></button>
+            <?php endif ?>
+            <button class="button" type="submit" name="action" value="withdraw" formnovalidate><?= esc(lang('UI.waWithdraw')) ?></button>
+        </fieldset>
+    </form>
+    <?php endif ?>
 </dialog>

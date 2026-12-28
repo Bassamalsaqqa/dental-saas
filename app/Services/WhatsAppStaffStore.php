@@ -204,6 +204,23 @@ final class WhatsAppStaffStore
         return $this->lock(self::LINKS, 'clinic_id = ? AND sender_digest = UNHEX(?)', [$clinic, bin2hex($sender)]);
     }
 
+    /** A terminal predecessor is immutable except for its handle, which this read never uses.
+     * Do not take a prior command lock while holding the binding. Delivery locks in the other order.
+     */
+    public function deliveredTurn(int $event): ?array
+    {
+        $result = $this->db->query("SELECT event_id, clinic_id, user_id, sender_digest, link_revision,
+            prior_event, journal_digest, turn_date, expires_at FROM whatsapp_staff_commands
+            WHERE event_id = ? AND status = 'completed' AND delivered = 1", [$event]);
+        if (!$result) throw new RuntimeException('Staff history unavailable');
+        return $result->getRowArray();
+    }
+
+    public function continuation(string $handle): ?array
+    {
+        return $this->lock(self::JOBS, 'continuation_digest = UNHEX(?)', [hash('sha256', $handle)]);
+    }
+
     public function job(int $event): ?array
     {
         return $this->lock(self::JOBS, 'event_id = ?', [$event]);

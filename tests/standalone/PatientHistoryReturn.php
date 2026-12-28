@@ -164,3 +164,47 @@ $check(PatientHistoryReturn::rememberVisitSearch($directory, str_repeat('a', 102
 $directory->scope['active_clinic_id']++;
 $check(PatientHistoryReturn::visitSearch($directory, $visit) === null, 'Clinic switch rejects calendar search');
 echo "PASS patient history references, expiry, scope, reuse and capacity\n";
+
+require __DIR__.'/../../app/Libraries/StudioContext.php';
+function session($key = null) {
+    global $directory;
+    return $key === null ? $directory : $directory->get($key);
+}
+$request = new class {
+    public string $marker;
+    public array $query = [];
+    public bool $optIn = true;
+    public function getPost($key) { return $this->optIn && $key === 'registry_return' ? '1' : null; }
+    public function getGet($key) { return $this->query[$key] ?? null; }
+    public function isAJAX() { return true; }
+    public function hasHeader($key) { return $key === 'X-Studio-Context'; }
+    public function getHeaderLine($key) { return $this->marker; }
+};
+$directory->scope = ['user_id'=>8,'active_clinic_id'=>12,'clinic_visit_id'=>4,'active_clinic_membership_id'=>6];
+$request->marker = App\Libraries\StudioContext::marker();
+foreach (['examination'=>['1:asc','overdue_draft'], 'treatment'=>['3:desc','on_hold']] as $kind=>[$sort,$filter]) {
+    foreach (['Lina Gray','ليلى حسن'] as $term) {
+        $remember = fn() => PatientHistoryReturn::clinicalPage($request,$kind,$term,100,50,$sort,$filter);
+        $request->optIn = false;
+        $check($remember() === [], 'Existing feeds do not opt in');
+        $request->optIn = true;
+        $result = $remember();
+        $check(preg_match('/^[a-f0-9]{32}$/D',$result['list_ref']) === 1 && $remember() === $result, 'Opaque reusable selection');
+        $request->query = $result + ['row'=>'75'];
+        $restore = fn() => PatientHistoryReturn::clinicalSelection($request,$kind);
+        $check($restore() === ['registry_selection'=>['search'=>$term,'start'=>100,'length'=>50,'sort'=>$sort,'filter'=>$filter,'row'=>75]],'Bilingual list return');
+        $expired = ['registry_expired'=>true];
+        $other = $kind === 'examination' ? 'treatment' : 'examination';
+        $check(PatientHistoryReturn::clinicalSelection($request,$other) === $expired, 'Different registry');
+        foreach (['clinic_visit_id','active_clinic_membership_id','user_id','active_clinic_id'] as $key) {
+            $directory->scope[$key]++;
+            $check($restore() === $expired && $remember() === [], 'Stale context '.$key);
+            $directory->scope[$key]--;
+        }
+        $directory->now += 600;
+        $check($restore() === $expired, 'Expired reference');
+        $check(PatientHistoryReturn::clinicalPage($request,$kind,$term,3,50,$sort,$filter) === [], 'Invalid offset');
+        $check(PatientHistoryReturn::clinicalPage($request,$kind,$term,0,50,$sort,'unknown') === [], 'Invalid filter');
+    }
+}
+echo "PASS EN/AR clinical list references, opt-in, filters, expiry and context changes\n";

@@ -1,10 +1,48 @@
 ﻿/* Bounded first-party lists over existing tenant endpoints; text-only record rendering. */
 (()=>{'use strict';const node=document.getElementById('clinical-config');if(!node)return;const c=JSON.parse(node.textContent),exam=c.kind==='examination',L=c.labels,$=id=>document.getElementById(id),table=$('clinical-table'),body=table.tBodies[0],search=$('clinical-search'),size=$('clinical-size'),filter=$('clinical-filter'),sort=$('clinical-sort'),error=$('clinical-error'),loading=$('clinical-loading'),empty=$('clinical-empty'),drawer=$('clinical-context');let page=0,total=0,version=0,pending=null,rows=[],timer,opener=null,stopLoading=()=>{},loaded=false;
-const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text??'');if(cls)e.className=cls;return e;},id=row=>Number(row.id),valid=row=>Number.isSafeInteger(id(row))&&id(row)>0,href=(row,suffix='')=>{const url=new URL(c.base.replace(/\/$/,'')+'/'+id(row)+suffix);url.searchParams.set('return_to',c.returnTo);return url.href;};
+let listRef = '', restoreRow = c.selection?.row;
+if (c.selection) {
+    search.value = c.selection.search;
+    size.value = String(c.selection.length);
+    sort.value = c.selection.sort;
+    filter.value = c.selection.filter;
+    page = c.selection.start / c.selection.length;
+}
+function destination(row) {
+    if (!listRef) return c.returnTo;
+    const separator = c.returnTo.includes('?') ? '&' : '?';
+    return c.returnTo + separator + 'list_ref=' + listRef + (row ? '&row=' + row : '');
+}
+function rememberList(row) {
+    const url = new URL(location.href);
+    url.searchParams.delete('row');
+    if (listRef) url.searchParams.set('list_ref',listRef);
+    else url.searchParams.delete('list_ref');
+    if (listRef && row) url.searchParams.set('row',row);
+    if (row && url.hash === '#clinical-records') url.hash = '';
+    history.replaceState(history.state,'',url);
+    const language = document.querySelector('a.language-switch:not([data-retry-language])');
+    if (language) {
+        const target = new URL(language.href);
+        url.hash = '';
+        target.searchParams.set('return_to',url.href);
+        language.href = target.href;
+    }
+    const create = $(c.kind + '-create-dialog');
+    const field = create?.querySelector('input[name=return_to]');
+    if (field) field.value = destination();
+    for (const link of [create?.querySelector('footer a[href]'), document.querySelector('[data-registry-create]')]) {
+        if (!link) continue;
+        const target = new URL(link.href);
+        target.searchParams.set('return_to',destination());
+        link.href = target.href;
+    }
+}
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text??'');if(cls)e.className=cls;return e;},id=row=>Number(row.id),valid=row=>Number.isSafeInteger(id(row))&&id(row)>0,href=(row,suffix='')=>{const url=new URL(c.base.replace(/\/$/,'')+'/'+id(row)+suffix);url.searchParams.set('return_to',destination(id(row)));return url.href;};
 function reference(row){return exam?row.examination_id:'#'+id(row);}function state(raw){return c.statuses[raw]||raw||'—';}function values(row){return exam?[reference(row),row.patient_name,row.examination_date_formatted,c.types[row.examination_type]||row.examination_type,state(row.status),c.documentation[row.documentation_state]||row.documentation_state]:[row.patient_name,row.treatment_name,row.tooth_number||'—',row.start_date_formatted,state(row.status)];}
 function label(text,cls){return el('span',text,'registry-state '+(cls||''));}
 function canEdit(row){
- return c.can.edit === true && (!exam || ['draft', 'overdue_draft', 'ready_to_sign'].includes(row.documentation_state));
+ return row.status !== 'entered_in_error' && c.can.edit === true && (!exam || ['draft', 'overdue_draft', 'ready_to_sign'].includes(row.documentation_state));
 }
 function recordPrint(row){
  const form=$(exam?'exam-print':'clinical-print').content.querySelector('form').cloneNode(true);
@@ -17,7 +55,7 @@ function recordPrint(row){
  button.setAttribute('aria-label',button.textContent+' · '+reference(row));
  return form;
 }
-function render(){body.replaceChildren();rows.forEach(row=>{if(!valid(row))return;const tr=el('tr');tr.dataset.recordHref=href(row);values(row).forEach((value,index)=>{const td=el('td');if(exam&&index===0||!exam&&index===1){const a=el('a',value);a.href=href(row);td.append(a);if(exam&&row.chief_complaint)td.append(el('small',row.chief_complaint));}else if(index===(exam?1:0)){const a=el(c.can.patient?'a':'span',value);if(c.can.patient)a.href=new URL(c.patientBase.replace(/\/$/,'')+'/'+Number(row.patient_id)).href;td.append(a,el('small',row.patient_number||''));}else if(index===4){td.append(label(value,['cancelled','completed'].includes(row.status)?'is-closed':''));}else if(exam&&index===5){td.append(label(value,row.documentation_state==='overdue_draft'?'is-warning':''));}else td.textContent=value||'—';tr.append(td);});const td=el('td'),button=el('button',L.reviewRecord,'button secondary');button.type='button';button.setAttribute('aria-label',L.reviewRecord+': '+reference(row));button.addEventListener('click',()=>open(row,button));td.className='row-actions';button.dataset.studioIcon='more';
+function render(){body.replaceChildren();rows.forEach(row=>{if(!valid(row))return;const tr=el('tr');tr.dataset.recordHref=href(row);tr.dataset.registryRow=id(row);values(row).forEach((value,index)=>{const td=el('td');if(exam&&index===0||!exam&&index===1){const a=el('a',value);a.dataset.registryRecord='';a.href=href(row);td.append(a);if(exam&&row.chief_complaint)td.append(el('small',row.chief_complaint));}else if(index===(exam?1:0)){const a=el(c.can.patient?'a':'span',value);a.dir='auto';if(c.can.patient)a.href=new URL(c.patientBase.replace(/\/$/,'')+'/'+Number(row.patient_id)).href;td.append(a,el('small',row.patient_number||''));}else if(index===4){td.append(label(value,['cancelled','completed'].includes(row.status)?'is-closed':''));}else if(exam&&index===5){td.append(label(value,row.documentation_state==='overdue_draft'?'is-warning':''));}else td.textContent=value||'—';tr.append(td);});const td=el('td'),button=el('button',L.reviewRecord,'button secondary');button.type='button';button.setAttribute('aria-label',L.reviewRecord+': '+reference(row));button.addEventListener('click',()=>open(row,button));td.className='row-actions';button.dataset.studioIcon='more';
 if(exam){
     const record=el('a',L.openRecord,'button secondary exam-row-open');
     record.href=href(row);
@@ -55,6 +93,7 @@ function paging(busy) {
     next.disabled = busy ? focused !== next : last;
 }
 function lockResults() {
+    table.inert = true;
     controls.forEach(button => button.disabled = true);
     paging(true);
 }
@@ -118,7 +157,7 @@ async function load() {
     const header = document.querySelector('meta[name=csrf-header]')?.content;
     const [column, direction] = sort.value.split(':');
     const params = new URLSearchParams({
-        draw:String(current), start:String(page*Number(size.value)), length:size.value,
+        registry_return:'1', draw:String(current), start:String(page*Number(size.value)), length:size.value,
         'search[value]':search.value, 'order[0][column]':column, 'order[0][dir]':direction
     });
     params.set(exam ? 'documentation_filter' : 'status', filter.value);
@@ -151,12 +190,23 @@ async function load() {
             return load();
         }
         stopLoading();
+        const previous = listRef;
+        listRef = /^[a-f0-9]{32}$/.test(data.list_ref || '') ? data.list_ref : '';
+        if (listRef || previous) rememberList(restoreRow);
         rows = data.data;
         loaded = true;
         render();
         table.hidden = rows.length === 0;
         empty.hidden = rows.length !== 0;
+        table.inert = false;
         counts();
+        if (restoreRow && !location.hash && document.activeElement === document.body) {
+            const row = body.querySelector('[data-registry-row="' + restoreRow + '"]');
+            const target = row?.querySelector('a[data-registry-record]') || search;
+            target.focus({preventScroll:true});
+            target.scrollIntoView({block:'nearest',inline:'nearest'});
+        }
+        restoreRow = null;
         controls.forEach(button => button.disabled = rows.length === 0);
     } catch {
         if (current !== version) return;
@@ -201,7 +251,19 @@ async function stats() {
         clearTimeout(expiry);
     }
 }
+// Save focus only on a deliberate same-tab drill-in. A late response must not
+// move focus away from a newer query or an open form.
+function rememberRecord(event) {
+    if (!listRef || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const record = (event.currentTarget === drawer ? opener : event.target)?.closest('[data-registry-row]');
+    if (record && (event.target.closest('a') || (event.currentTarget === table && !event.target.closest('button,input,select,textarea') && !String(getSelection()).trim()))) {
+        rememberList(record.dataset.registryRow);
+    }
+}
+table.addEventListener('click',rememberRecord,true);
+drawer.addEventListener('click',rememberRecord,true);
 search.addEventListener('input', () => {
+    restoreRow = null;
     if (retired) return;
     clearTimeout(timer);
     pending?.abort();
@@ -212,7 +274,7 @@ search.addEventListener('input', () => {
     loading.hidden = false;
     timer = setTimeout(() => {page=0;load();}, 250);
 });
-for (const input of [size,filter,sort]) input.addEventListener('change',()=>{page=0;load();});
+for (const input of [size,filter,sort]) input.addEventListener('change',()=>{restoreRow=null;page=0;load();});
 document.querySelector('.registry-controls').addEventListener('submit',e=>{e.preventDefault();page=0;load();});
 prev.addEventListener('click',()=>{if(prev.getAttribute('aria-disabled')==='false'){page--;load();}});
 next.addEventListener('click',()=>{if(next.getAttribute('aria-disabled')==='false'){page++;load();}});

@@ -240,6 +240,87 @@ class Clinics extends BaseController
             && ClinicSubscriptionModel::evaluateStanding($subscription)['is_valid'];
     }
 
+    private static function canReview(array $clinic, ?array $subscription): bool
+    {
+        if (($clinic['status'] ?? null) !== 'active' || (int) ($clinic['id'] ?? 0) < 1
+            || (int) ($subscription['clinic_id'] ?? 0) !== (int) $clinic['id']) {
+            return false;
+        }
+        $standing = ClinicSubscriptionModel::evaluateStanding($subscription);
+        return $standing['is_valid'] || $standing['reason'] === 'EXPIRED';
+    }
+
+    /** Read-only platform diagnostics. This binding never grants a tenant session. */
+    public function support(int $id)
+    {
+        $this->initPermissionService();
+        $operator = (int) $this->ionAuth->getUserId();
+        $action = $this->request->getPost('action');
+        if (session('global_mode') !== true || !$this->ionAuth->loggedIn() || $operator < 1
+            || !$this->permissionService->isSuperAdmin($operator)
+            || !in_array($action, ['start', 'check', 'end'], true)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $visit = session('platform_review');
+        $token = $this->request->getPost('visit');
+        if ($action !== 'start' && (!is_array($visit) || ($visit['operator'] ?? null) !== $operator
+            || ($visit['clinic'] ?? null) !== $id || ($visit['expires'] ?? 0) <= time()
+            || !is_string($token) || !hash_equals($visit['id'], $token))) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        if ($action === 'end') {
+            $this->auditService->logEvent('clinic_support_end', ['metadata'=>[
+                'clinic_id'=>$id, 'visit_id'=>hash('sha256', $visit['id']), 'purpose'=>$visit['purpose'],
+            ]], true);
+            session()->remove('platform_review');
+            return redirect()->to('/controlplane/clinics/'.$id.'#clinic-access');
+        }
+
+        $clinic = (new ClinicModel())->find($id);
+        $subscription = $clinic ? (new ClinicSubscriptionModel())->withoutTenantScope()->getCurrentSubscription($id) : null;
+        if (!$clinic || !self::canReview($clinic, $subscription)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        if ($action === 'start' && is_array($visit) && ($visit['operator'] ?? null) === $operator
+            && ($visit['expires'] ?? 0) > time() && ($visit['purpose'] ?? '') === 'clinic_support') {
+            if ($visit['clinic'] !== $id) {
+                return redirect()->to('/controlplane/clinics/'.(int)$visit['clinic'].'#clinic-access');
+            }
+            $action = 'check';
+        }
+        if ($action === 'start') {
+            $visit = \App\Libraries\ImpersonationVisit::create($operator, $id)
+                + ['purpose'=>'clinic_support', 'expires'=>time() + 900];
+        }
+        $case = $this->request->getPost('case');
+        if (is_string($case)) $case = \App\Services\SettingsService::normalizeToLatinDigits(trim($case));
+        $query = (new \App\Models\NotificationModel())->withoutTenantScope()
+            ->select('id, created_at, failure_reason')->where('clinic_id', $id)->where('status', 'failed');
+        if ($case !== null && $case !== '') {
+            if (!is_string($case) || !ctype_digit($case) || filter_var($case, FILTER_VALIDATE_INT) === false) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            $query->where('id', (int) $case);
+        }
+        $failures = [];
+        foreach ($query->orderBy('id', 'DESC')->findAll(100) as $failure) {
+            $cause = match ($failure['failure_reason'] ?? '') {
+                'CHANNEL_NOT_READY_AT_DISPATCH', 'UNSUPPORTED_CHANNEL_AT_DISPATCH' => 'Channel',
+                'NOTIFICATION_ATTEMPT_INSERT_FAILED', 'DISPATCH_RUNTIME_EXCEPTION' => 'Dispatch',
+                default => 'Unknown',
+            };
+            $failures[] = ['id'=>$failure['id'], 'created_at'=>$failure['created_at'], 'cause'=>$cause];
+        }
+        $this->auditService->logEvent('clinic_support_'.$action, ['metadata'=>[
+            'clinic_id'=>$id, 'visit_id'=>hash('sha256', $visit['id']), 'purpose'=>$visit['purpose'],
+            'expires_at'=>gmdate('Y-m-d H:i:s', $visit['expires']), 'case_id'=>(int) $case ?: null,
+            'results'=>count($failures), 'standing'=>ClinicSubscriptionModel::evaluateStanding($subscription)['reason'],
+        ]], true);
+        session()->set('platform_review', $visit);
+        $title = lang('Studio.pcReviewSupport');
+        return view('control_plane/support', compact('title', 'clinic', 'visit', 'failures', 'case') + ['global_mode'=>true]);
+    }
+
     /**
      * POST /controlplane/impersonate
      */
@@ -264,18 +345,21 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found.');
         }
 
+        $visit = \App\Libraries\ImpersonationVisit::create((int) $this->ionAuth->getUserId(), $clinicId);
+        $visit['return_detail'] = $this->request->getPost('return_detail') === '1';
         $this->auditService->logEvent('clinic_impersonate', [
             'route' => '/controlplane/impersonate',
             'method' => 'POST',
-            'metadata' => ['clinic_id' => $clinicId],
+            'metadata' => ['clinic_id' => $clinicId, 'visit_id'=>hash('sha256', $visit['id'])],
         ], true);
 
+        session()->remove('platform_review');
         session()->set([
             'global_mode' => false,
             'active_clinic_id' => $clinicId,
             'impersonated_clinic_id' => $clinicId,
             'is_impersonating' => true,
-            'impersonation_visit' => \App\Libraries\ImpersonationVisit::create((int) $this->ionAuth->getUserId(), $clinicId),
+            'impersonation_visit' => $visit,
         ]);
         session()->remove('active_clinic_role_id');
         session()->regenerate(true);
@@ -374,6 +458,16 @@ class Clinics extends BaseController
             $this->request->getGet('from'), $this->request->getGet('q'), $this->request->getGet('page')
         );
 
+        $staffCount = $doctorCount = null;
+        try {
+            $staffCount = (new \App\Services\ClinicMembershipService())->countActiveUsers($id);
+            if ($clinic['status'] === 'active') {
+                $doctorCount = count((new \App\Services\ProviderDirectoryService())->listForClinic($id));
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'CLINIC_ROSTER_COUNTS_UNAVAILABLE');
+        }
+
         $statusOutcome = $this->clinicStatusOutcome($id);
         return view('control_plane/clinic_detail', [
             'clinic_status_reviews' => $this->subscriptionService->clinicStatusReview($clinic, $review),
@@ -381,6 +475,10 @@ class Clinics extends BaseController
             'languageRetry' => $statusOutcome['languageRetry'] ?? null,
             'title' => (string) ($clinic['name'] ?? lang('UI.cpClinicFallback')),
             'clinic' => $clinic,
+            'staffCount'=>$staffCount, 'doctorCount'=>$doctorCount,
+            'supportVisit' => ($visit = session('platform_review')) && ClinicAdminLifecycleService::supportMatches(
+                $id, (int)session('user_id'), $visit['id'] ?? null) ? $visit : null,
+            'can_review' => self::canReview($clinic, $subscription),
             'can_impersonate' => self::canImpersonate($clinic, $subscription),
             'admin_info' => $adminInfo,
             'platformOutcome' => $statusOutcome ?? $this->clinicSectionOutcome($id, $waOrigin, $subscription)
@@ -740,8 +838,12 @@ class Clinics extends BaseController
         if ($action === 'restore') {
             $expected = ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_designated_admin_id'));
             if (!$expected) return $finish('UI.clinicAdminErrorExpectedAdminRequired');
+            $visit = $this->request->getPost('support_visit');
+            if ($visit !== null && !ClinicAdminLifecycleService::supportMatches($id, $operator, $visit)) {
+                return $finish('UI.clinicRestartSupport');
+            }
             $result = $service->restoreAdministrator($id, $user, $operator, 'Restored via control plane UI',
-                $expected, revision: $this->reviewedRecordRevision());
+                $expected, revision: $this->reviewedRecordRevision(), supportVisit: $visit);
             if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             }

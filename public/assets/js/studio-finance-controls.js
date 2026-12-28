@@ -44,7 +44,7 @@
       return;
     }
     const { hash } = location;
-    const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(hash);
+    const historyTarget = /^#(?:currency-review|payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(hash);
     const choices = hash === '#receipt-links' && document.getElementById('receipt-correction-heading');
     const target = historyTarget || choices ? document.getElementById(hash.slice(1)) : null;
     const params = new URLSearchParams(location.search);

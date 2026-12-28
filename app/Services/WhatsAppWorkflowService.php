@@ -242,8 +242,11 @@ class WhatsAppWorkflowService
 
     public function queueDueAppointmentReminders(?int $clinicId = null, ?int $actorUserId = null): array
     {
-        $clinicIds = $this->resolveClinicIds($clinicId);
         $summary = ['clinics' => 0, 'scanned' => 0, 'queued' => 0, 'skipped' => 0];
+        if (!$this->templateRegistry->isGlobalTriggerEnabled('appointment_reminder')) {
+            return $summary;
+        }
+        $clinicIds = $this->resolveClinicIds($clinicId);
 
         foreach ($clinicIds as $currentClinicId) {
             $summary['clinics']++;
@@ -304,8 +307,11 @@ class WhatsAppWorkflowService
 
     public function queueDueInvoicePaymentReminders(?int $clinicId = null, ?int $actorUserId = null): array
     {
-        $clinicIds = $this->resolveClinicIds($clinicId);
         $summary = ['clinics' => 0, 'scanned' => 0, 'queued' => 0, 'skipped' => 0];
+        if (!$this->templateRegistry->isGlobalTriggerEnabled('payment_reminder')) {
+            return $summary;
+        }
+        $clinicIds = $this->resolveClinicIds($clinicId);
         $formatter = new InvoiceReminderFormatter($this->db);
 
         foreach ($clinicIds as $currentClinicId) {
@@ -480,15 +486,11 @@ class WhatsAppWorkflowService
     private function isTriggerEnabled(int $clinicId, string $triggerKey): bool
     {
         $defaults = $this->triggerCatalog->defaultTriggerToggles();
-        if (!array_key_exists($triggerKey, $defaults)) {
-            return true;
-        }
-
-        if (!$this->planGuard->isFeatureEnabled($clinicId, 'notifications.whatsapp.enabled', false)) {
+        if (!array_key_exists($triggerKey, $defaults) || !$this->templateRegistry->isGlobalTriggerEnabled($triggerKey)) {
             return false;
         }
 
-        if (!$this->templateRegistry->isGlobalTriggerEnabled($triggerKey)) {
+        if (!$this->planGuard->isFeatureEnabled($clinicId, 'notifications.whatsapp.enabled', false)) {
             return false;
         }
 

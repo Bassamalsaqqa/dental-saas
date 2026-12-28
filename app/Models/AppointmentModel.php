@@ -259,6 +259,13 @@ class AppointmentModel extends TenantAwareModel
         return $day->where('appointments.appointment_date', $date);
     }
 
+    public function countScheduledFrom(int $clinicId, string $date, string $time): int
+    {
+        return $this->clinicDay($clinicId, $date)
+            ->whereIn('appointments.status', ['scheduled', 'confirmed'])
+            ->where('appointments.appointment_time >=', $time)->countAllResults();
+    }
+
     public function countAppointmentsOnDate(int $clinicId, string $date): int
     {
         return $this->clinicDay($clinicId, $date)->countAllResults();

@@ -18,7 +18,7 @@ function render(locale) {
     `, locale, 'directory'));
     const styles = content.slice(0, content.indexOf('<header'));
     return shell.replace(/<link [^>]*https:\/\/fonts\.[^>]*>/g, '')
-        .replace(/<link [^>]*studio-security\.css/, match => styles + match)
+        .replace('</head>', () => styles + '</head>')
         .replace('</main>', () => content.slice(styles.length) + '</main>')
         .replace('<template id="studio-action-icons">', match => scripts + match);
 }
@@ -101,6 +101,7 @@ async function check(browser, locale, width) {
         ]);
     }
     await page.goto(origin+'/patients');
+    assert.equal(await page.locator('#directory-search:focus').count(), width > 800 ? 1 : 0);
     await ready(1,100);
     const trigger = (index = 0) => page.locator('#directory-table .directory-action:visible, .directory-mobile-record nav button:visible').nth(index);
     const nextTrigger = page.locator('#directory-table .directory-action:visible, .directory-mobile-record nav button:visible').nth(1);
@@ -201,8 +202,19 @@ async function check(browser, locale, width) {
         }
     });
     await ready(73,1);
+    await table.locator('a[href*="/73/edit"]').focus();
     await resize(390);
     await ready(73,1);
+    await cards.locator('a[href*="/73/edit"]:focus').waitFor();
+    await resize(768);
+    await ready(73,1);
+    await table.locator('a[href*="/73/edit"]:focus').waitFor();
+    await page.locator('#directory-sort').focus();
+    await resize(390);
+    await ready(73,1);
+    assert(await page.locator('#directory-sort:focus').isVisible());
+    await page.keyboard.press('Escape');
+    assert(await page.locator('#directory-options:focus').isVisible());
     await page.fill('#directory-search','denied');
     await page.locator('#directory-retry').waitFor();
     assert.equal(await cards.locator('article').count(), 0);

@@ -92,6 +92,16 @@ foreach (['en','ar'] as $locale) {
     check(!str_contains($html, 'value="1" checked') && str_contains($html, 'value="2" checked')
         && str_contains($html, '&lt;Stock&gt;'), 'primary excluded and checked label escaped');
     check(!str_contains(explode('data-access-summary', $html)[1], 'duplicate'), 'primary counted once');
+    $multipleRoles = false;
+    $canCreateRole = true;
+    ob_start();
+    require __DIR__.'/../../app/Views/users/partials/role_access.php';
+    $single = ob_get_clean();
+    check(str_contains($single, $labels['primaryOnly']) && str_contains($single, '/roles/create')
+        && !str_contains($single, 'name="additional_roles[]"') && !str_contains($single, 'name="roles_complete"'),
+        'Legacy storage keeps one primary role and offers a reviewed role');
+    $multipleRoles = true;
+    $canCreateRole = false;
     $loginPaused = true;
     ob_start();
     require __DIR__.'/../../app/Views/users/partials/role_access.php';

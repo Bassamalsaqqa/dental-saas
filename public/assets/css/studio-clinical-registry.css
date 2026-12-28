@@ -37,3 +37,15 @@
 @container records (max-width: 22rem) {
     .clinical-table .row-actions .exam-row-open { flex-basis: 100%; }
 }
+
+/* The actual panel can be narrower than the screen beside navigation, or at text zoom. */
+@media screen {
+    .registry-list { container: registry / inline-size; min-inline-size:0 }
+    @container registry (max-width:46rem) {
+        .registry-controls { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+        .registry-controls>.form-field:nth-child(-n+2) { grid-column:1/-1 }
+    }
+    @container registry (max-width:22rem) {
+        .registry-controls { grid-template-columns:minmax(0,1fr) }
+    }
+}

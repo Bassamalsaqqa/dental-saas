@@ -1684,7 +1684,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('0.00 ILS',$row['amount_original_formatted']);
         foreach (['en','ar'] as $locale) {
             $this->login($locale);
-            self::assertMatchesRegularExpression('/0\.00 ILS\s+@ 1\.00/',$this->get('/finance/'.$bill)->getBody());
+            $detail = $this->get('/finance/'.$bill)->getBody();
+            self::assertMatchesRegularExpression('/0\.00 ILS<\/bdi>\s+· '.preg_quote(lang('Finance.recordedRate'),'/').' <bdi dir="ltr">1\.00<\/bdi>/u',html_entity_decode($detail));
         }
     }
 
@@ -3929,6 +3930,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             [$permissions['create'],$permissions['edit'],$permissions['reports']])->delete();
         $link = ['membership_id'=>$membership,'role_id'=>$cashier];
         $db->table('clinic_membership_roles')->insert($link);
+        $ops = config('ClinicOperations');
+        $priorPayees = $ops->employeeSalaryPayees;
+        $ops->employeeSalaryPayees = true;
         try {
             $viewer = $this->payoutPage();
             self::assertFalse($viewer['permissions']['edit']);
@@ -3964,6 +3968,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permissions['create'],'granted'=>1]);
             self::assertStringContainsString('category=salaries', $get($profile));
         } finally {
+            $ops->employeeSalaryPayees = $priorPayees;
             $db->table('clinic_membership_roles')->where($link)->delete();
         }
     }
@@ -6288,10 +6293,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'payment_date' => '2026-12-02', 'created_at' => '2026-12-02 12:00:00', 'created_by' => $this->actor,
         ]);
         $mixed = $read->statement($this->clinic, 'salary', 'Currency evidence payee', '2026-12-01', '2026-12-31', 'USD');
-        self::assertSame(1000.0, $mixed['totals']['ILS']['opening']);
-        self::assertNull($mixed['totals']['ILS']['closing']);
-        self::assertSame('USD', $mixed['events'][0]['base_currency']);
-        self::assertSame(20.0, $mixed['events'][0]['amount_base']);
+        // A dated USD sibling contradicts the audited ILS bill. All readers must
+        // quarantine this group, including the opening, even across the report cutoff.
+        self::assertSame(['UNKNOWN'=>['opening'=>null,'movement'=>null,'closing'=>null]], $mixed['totals']);
+        self::assertCount(1,$mixed['events']);
+        self::assertSame('UNKNOWN', $mixed['events'][0]['base_currency']);
+        self::assertNull($mixed['events'][0]['amount_base']);
+        self::assertNull($mixed['events'][0]['amount_original']);
+        $priorPeriod = $read->statement($this->clinic, 'salary', 'Currency evidence payee', '2026-11-01', '2026-11-30', 'USD');
+        self::assertArrayNotHasKey('USD',$priorPeriod['totals']);
+        self::assertNull($priorPeriod['totals']['UNKNOWN']['closing']);
         self::assertSame('UNKNOWN', $mixed['events'][0]['currency']);
         self::assertNull($mixed['events'][0]['exchange_rate']);
     }
@@ -6691,7 +6702,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $forged = ['description'=>'Must roll back','charge_enabled'=>'1','charge_quantity'=>'1',
                 'charge_unit_price'=>'20','charge_currency'=>'ILS'] + $post;
             $rejected = $this->postFinance("/treatment/$id/update", $this->reviewedForm("treatment/$id") + $forged);
-            self::assertStringContainsString('already invoiced', $this->retryPage($this->retryLocation($rejected, "/treatment/$id/edit")));
+            self::assertStringContainsString(lang('Treatment.chargeInvoiced'), $this->retryPage($this->retryLocation($rejected, "/treatment/$id/edit")));
             self::assertSame($saved,$this->stockEvidence($probe));
         }
         $probe->close();
@@ -6713,7 +6724,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $response->assertRedirect();
         $saved = $this->stockEvidence($probe);
         if ($linked) {
-            self::assertStringContainsString('already linked', $this->retryPage($this->retryLocation($response, "/treatment/$id/edit")));
+            self::assertStringContainsString(lang('Treatment.chargeLinked'), $this->retryPage($this->retryLocation($response, "/treatment/$id/edit")));
             self::assertSame($before,$saved);
         } else {
             $new = array_pop($saved['clinical_charge_lines']);
@@ -7084,18 +7095,22 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $treatment = $db->table('treatments')->where('id',$id)->get()->getRowArray();
         $update = fn() => $editor->syncTreatmentChargeLine($this->clinic, $treatment, $post, $this->actor);
 
-        // Billing holds both rows while the charge writer reaches its NOWAIT lock.
+        // Both writers lock the clinic before the charge. Bound the two real session waits.
+        $wait = (int)$db->query('SELECT @@innodb_lock_wait_timeout AS n')->getRow('n');
+        $billing->query('SET SESSION innodb_lock_wait_timeout = 1');
+        $db->query('SET SESSION innodb_lock_wait_timeout = 1');
         self::assertTrue($billing->transBegin());
         try {
             self::assertTrue($claim($stale));
             try {
                 $update();
                 self::fail('Charge changed under a billing lock');
-            } catch (\RuntimeException $error) {
+            } catch (\App\Services\FinanceCreationTransactionException $error) {
                 self::assertSame(1205, $error->getCode());
             }
             self::assertSame($before,$this->stockEvidence($probe));
         } finally {
+            $db->query("SET SESSION innodb_lock_wait_timeout = $wait");
             $billing->transRollback();
             $db->resetTransStatus();
         }
@@ -7110,7 +7125,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $blocked = false;
             $billing->transBegin();
             try {
-                $blocked = !$claim($stale) && (int) $billing->error()['code'] === 1205;
+                $claim($stale);
+            } catch (\App\Services\FinanceCreationTransactionException $error) {
+                $blocked = $error->getCode() === 1205;
             } finally {
                 $billing->transRollback();
                 $billing->resetTransStatus();
@@ -7156,7 +7173,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $editor->syncTreatmentChargeLine($this->clinic,$treatment,[],$this->actor));
         $result = $editor->syncTreatmentChargeLine($this->clinic,$treatment,$post,$this->actor);
         self::assertFalse($result['success']);
-        self::assertStringContainsString('already invoiced',$result['message']);
+        self::assertStringContainsString(lang('Treatment.chargeInvoiced'),$result['message']);
         foreach ([1,2] as $index) {
             $row = $billed['clinical_charge_lines'][$index];
             self::assertSame($invoice['id'],$row['finance_id']);
@@ -9406,8 +9423,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             '/reports?report_type=overview&date_mode=custom&custom_from=2026-11-01&custom_to=2026-11-30'
         );
         $overview->assertOK();
-        self::assertStringContainsString(lang('Finance.moneyReceived'), (string) $overview->getBody());
-        self::assertStringContainsString('160.00', (string) $overview->getBody());
+        // The overview shows gross inflow. The finance endpoint above reports 150 after correction.
+        $text = html_entity_decode(strip_tags((string)$overview->getBody()), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        self::assertMatchesRegularExpression('/160\.00\s*₪\s*'.preg_quote(lang('Reports.grossIncoming'), '/').'/u', $text);
+        self::assertStringNotContainsString(lang('Finance.moneyReceived'), $text);
 
     }
 

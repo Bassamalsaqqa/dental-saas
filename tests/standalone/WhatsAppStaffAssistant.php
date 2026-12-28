@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 use App\Services\WhatsAppStaffAssistant;
+use App\Services\ClinicAssistantLanguage;
+use App\Services\ClinicAssistantReads;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Model;
 
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/WhatsAppWebhookJournal.php';
+require_once __DIR__ . '/../../app/Services/ClinicAssistantReads.php';
 require __DIR__ . '/../../app/Models/ClinicSubscriptionModel.php';
 require __DIR__ . '/../../app/Services/WhatsAppStaffSession.php';
 
@@ -244,6 +247,159 @@ foreach ([70 => ['help', 'Cash received today', null], 71 => ['شو في فاض�
     $db->notifications[$id]['status'] = $db->attempts[$id][0]['status'] = 'sent';
     check(!$record($event) && $send($event, 'help') === 'silent' && !$assistant->claim($event), 'no repeat delivery');
 }
+$savedGrants = $permissions->grants;
+$permissions->grants += ['patients.view'=>true, 'finance.view'=>true, 'finance.edit'=>true];
+$owners[0]['dailySummary'] = static fn($intent, $locale) => $intent . '/' . $locale;
+foreach ([120=>['كم موعد ضايل اليوم؟','remaining/ar','2026-12-18'],121=>['وبكرا بعد الأربعة؟','tomorrow/ar','2026-12-19'],
+          122=>['How many visits are left today?', 'remaining/en','2026-12-18'],123=>['And tomorrow after four?', 'tomorrow/en','2026-12-19']]
+        as $event=>[$question,$summary,$date]) {
+    $id = $prepare($event, $question);
+    check($db->jobs[$event]['target_date'] === $date && $db->jobs[$event]['intent'] === 'schedule', 'scoped schedule family');
+    check($record($event) && str_starts_with(end($recorded)['text'], $summary), 'fresh visit count');
+    $db->notifications[$id]['status'] = 'sent';
+}
+foreach ([124=>'طيب احجز أول موعد لنور',125=>'Received from Noor 75.50 ILS card',126=>'تحصيلات المرضى اليوم',
+          127=>'Book Noor Salem tomorrow afternoon with Dr. Layla, 30 minutes'] as $event=>$question) {
+    $id = $prepare($event, $question);
+    check($record($event), 'simulated draft accepted');
+    $reply = end($recorded);
+    $handle = $reply['continuation'];
+    check(is_string($handle) && strlen($handle) === 48 && !$assistant->open($event)
+        && !preg_match('/Noor|نور|75[.]50/u', serialize($reply)), 'opaque continuation only');
+    if ($event === 125) $permissions->grants['finance.edit'] = false;
+    if ($event === 126) $app->clinic = 8;
+    $draft = $assistant->resume($handle);
+    check(match ($event) {
+        124 => $draft['name'] === 'نور' && $draft['after'] === '16:00',
+        127 => $draft['name'] === 'noor salem' && $draft['minutes'] === 30,
+        default => $draft === null,
+    }, 'same verified actor, selection and current rights');
+    $permissions->grants['finance.edit'] = true;
+    $app->clinic = 7;
+    check(!$assistant->resume($handle), 'continuation single use');
+    $db->notifications[$id]['status'] = 'sent';
+}
+// Read the same structured task on each channel. Money stays behind authenticated continuation.
+$continue = static function (int $event, string $text) use ($prepare, $assistant, $db): ?string {
+    $id = $prepare($event, $text);
+    $reply = null;
+    check($assistant->recordReply(7, $id, $event, 'recorder', static function ($row) use (&$reply) {
+        $reply = $row;
+        return true;
+    }), 'isolated reply');
+    $db->notifications[$id]['status'] = 'sent';
+    check(!preg_match('/Noor|نور|USD|75[.]50|120[.]00/u', serialize($reply)), 'no draft details in chat');
+    return $reply['continuation'] ?? null;
+};
+$event = 200;
+foreach (['مية وعشرين'=>12000,'مية و عشرين'=>12000,'ألف و ميتين'=>120000,'ألف و مية و خمسة و عشرين و نص'=>112550,
+    'ميتين وربع'=>20025,'ألفين و ثلاث أرباع'=>200075,'١٢٣٫٤٥'=>12345] as $words=>$amount) {
+    $body = "قبضت من سارة $words شيكل كاش";
+    $local = ClinicAssistantLanguage::parse($body);
+    check($local['name'] === 'سارة' && $local['cents'] === $amount, 'complete amount and patient');
+    check($restart()->resume($continue(++$event, $body)) === $local, 'staff and app amount match');
+    $continue(++$event, 'قبضت من سارة ١ شيكل كاش');
+    $edit = "لا، $words بالبطاقة";
+    $updated = $restart()->resume($continue(++$event, $edit));
+    check($updated['edit'] && $updated['name'] === 'سارة' && $updated['cents'] === $amount && $updated['method'] === 'card', 'staff correction');
+}
+foreach (['مية و','مليون و ميتين','مية عشرين','مية و 20','مية و و عشرين','١،٢٠٠','نص وربع','ألف و ميتين أو مية'] as $invalid) {
+    $body = "قبضت من سارة $invalid شيكل كاش";
+    check(ClinicAssistantLanguage::parse($body) === ['intent'=>'clarify'] && !$continue(++$event,$body), 'no partial amount');
+    $continue(++$event, 'قبضت من سارة ١ شيكل كاش');
+    check(!$continue(++$event,"لا، $invalid بالبطاقة"), 'no partial correction');
+}
+foreach (['خمسمية','تلاتمية','وَأَرْبَعْمِيّة','ثلاثمائة','أحدعش','وحداش','تسعتعش','طعش'] as $fragment) {
+    $body = "قبضت من سارة $fragment مبلغ عشرين شيكل كاش";
+    check(ClinicAssistantLanguage::parse($body) === ['intent'=>'clarify'] && !$continue(++$event, $body), 'fused number in name');
+}
+foreach (['قبضت من سارة مية مبلغ عشرين شيكل كاش', 'قبضت من سارة ومية مبلغ عشرين شيكل كاش',
+    'received from Noor one hundred 20 ILS cash', 'received from Noor twenty-five 20 ILS cash'] as $body) {
+    check(ClinicAssistantLanguage::parse($body) === ['intent'=>'clarify'] && !$continue(++$event, $body), 'amount in patient name');
+}
+check(ClinicAssistantLanguage::parse('قبضت من سارة سالم مبلغ مية و عشرين شيكل كاش')['name'] === 'سارة سالم', 'explicit name boundary');
+$boundary = new DateTimeImmutable('2027-01-01T01:10:00+02:00');
+foreach ([
+    ['Patient collections this week', 'Just cash', 'Compare with last week', 'All methods'],
+    ['قديش قبضنا من المرضى هالأسبوع؟', 'طيب بس نقدي؟', 'وقارنها بالأسبوع اللي قبله', 'كل الطرق'],
+    ['How much have patients paid today and what do they still owe?', 'Cash only, compare to yesterday'],
+    ['كم قبضنا من المرضى اليوم وكم بقي عليهم؟', 'بس الكاش، وقارنه بمبارح'],
+] as $index=>$questions) {
+    $local = [];
+    foreach ($questions as $step=>$question) {
+        $local = ClinicAssistantLanguage::parse($question, $local);
+        $handle = $continue(++$event, $question);
+        $resumed = $assistant->resume($handle);
+        check($local === $resumed && $local['intent'] === 'report' && !$assistant->resume($handle), 'private report parity');
+        check($resumed['cash'] === ($step > 0 && $step < 3), 'method retained or reset');
+    }
+    $weekly = $index < 2;
+    $expected = $weekly ? [['2026-12-28','2027-01-01'],['2026-12-21','2026-12-25']]
+        : [['2027-01-01','2027-01-01'],['2026-12-31','2026-12-31']];
+    $dates = [];
+    $answer = ClinicAssistantReads::report($resumed, $boundary, (bool)($index%2),
+        static function ($from,$to) use (&$dates) {
+            $dates[] = [$from,$to];
+            return ['cash'=>75.50,'total'=>120.00,'currency'=>count($dates) === 1 ? 'USD' : 'UNKNOWN'];
+        }, static fn($day)=>$day === '2027-01-01' ? '44.50 USD' : null);
+    check($dates === $expected && str_contains($answer, $weekly ? '120.00 USD' : '75.50 USD')
+        && !str_contains($answer, 'UNKNOWN') && str_contains($answer,'44.50 USD') === !$weekly, 'dates, separate position and unknown unit');
+}
+foreach ([['Received from Noor 120 USD cash','Actually 75.50 card'],['قبضت من نور ١٢٠ USD كاش','لا، ٧٥٫٥٠ بالبطاقة']] as [$initial,$edit]) {
+    $old = $continue(++$event,$initial);
+    $new = $continue(++$event,$edit);
+    $draft = $assistant->resume($new);
+    check(!$assistant->resume($old) && $draft === ClinicAssistantLanguage::parse($edit, ClinicAssistantLanguage::parse($initial))
+        && $draft['currency'] === 'USD' && $draft['cents'] === 7550 && $draft['method'] === 'card', 'edit supersedes draft');
+}
+$stale = $continue(++$event,'Patient collections today');
+$delayed = ++$event;
+$lateId = $prepare($delayed,'Just cash');
+$replacement = $continue(++$event,'Patient collections this week');
+check(!$assistant->resume($stale) && !$assistant->recordReply(7,$lateId,$delayed,'recorder',$never)
+    && $assistant->resume($replacement)['week'], 'late daily filter cannot move to weekly report');
+$interrupted = ++$event;
+$interruptedId = $prepare($interrupted,'Just cash');
+$recovered = null;
+check($restart()->recordReply(7,$interruptedId,$interrupted,'recorder',static function ($reply) use (&$recovered) {
+    $recovered = $reply['continuation'];
+    return true;
+}), 'new worker recovers journal-bound context');
+check(!str_contains(serialize($db->jobs), $recovered), 'handle omitted from command storage');
+$restored = $restart()->resume($recovered);
+check($restored['cash'] && $restored['week'] && !$restart()->resume($recovered), 'exact filters recovered once after restart');
+check(!$restart()->recordReply(7,$interruptedId,$interrupted,'recorder',$never), 'restart refuses repeated delivery');
+$lost = $continue(++$event, 'Patient collections today');
+unset($db->journal[$event]);
+check(!$restart()->resume($lost), 'retired journal cannot be inferred from cash enum');
+foreach (['yes','لا تسجل','compare with yesterday','احجز لنور اليوم بكرا بعد العصر عند د. ليلى نص ساعة'] as $refusal) {
+    check($continue(++$event,$refusal) === null, 'no continuation on refusal or orphan follow-up');
+}
+$old = $continue(++$event,'Received from Noor 120 USD cash');
+check($continue(++$event,'cancel') === null && !$assistant->resume($old), 'cancel invalidates a pending draft');
+$before = $now;
+$revoked = $continue(++$event,'Patient collections today');
+$permissions->grants['finance.reports'] = false;
+check(!$assistant->resume($revoked), 'report grant checked at handoff');
+$permissions->grants['finance.reports'] = true;
+check(!$continue(++$event,'Just cash'), 'restored permission cannot revive discarded context');
+$localTime = $owners[0]['clinicNow'];
+$owners[0]['clinicNow'] = new DateTimeImmutable('2026-12-18T23:59:00+02:00');
+$now = $owners[0]['clinicNow']->setTimezone(new DateTimeZone('UTC'));
+$priorDay = $continue(++$event,'Patient collections today');
+$owners[0]['clinicNow'] = $owners[0]['clinicNow']->modify('+2 minutes');
+$now = $now->modify('+2 minutes');
+check(!$continue(++$event,'بس نقدي') && !$assistant->resume($priorDay), 'clinic midnight breaks context before expiry');
+$owners[0]['clinicNow'] = $localTime;
+$now = $before;
+$expired = $continue(++$event,'Patient collections today');
+$now = $now->modify('+301 seconds');
+check(!$assistant->resume($expired) && !$continue(++$event,'Just cash'), 'expired handoff and follow-up');
+$now = $before;
+echo "Signed channel parity passed for daily and weekly reports, edits, interruptions and refusals.\n";
+check($send(128, 'schedule today', identifiers:['context'=>['forwarded'=>true]]) === 'silent', 'forwarded');
+check($send(129, 'schedule today', identifiers:['group_id'=>'synthetic']) === 'silent', 'group');
+$permissions->grants = $savedGrants;
 $reads = [];
 $owners[0]['dailySummary'] = static function ($intent, $locale) use (&$reads) {
     $reads[] = [$intent, $locale];
@@ -293,7 +449,7 @@ foreach ([95 => 'schedule today', 96 => 'received today', 97 => 'كاش اليو
         $now = $now->modify('+2 seconds');
         return 'Private summary';
     };
-    check(!$record($event) && count($recorded) === 4, 'summary crossing clinic midnight is discarded');
+    check(!$record($event) && count($recorded) === 12, 'summary crossing clinic midnight is discarded');
 }
 unset($owners[0]['dailySummary']);
 $owners[0]['clinicNow'] = $localTime;
@@ -350,7 +506,7 @@ check($replay(51) === 'silent', 'inconsistent withdrawal routing');
 $db->journal[51]['provider_event_id'] = 'wrong';
 check($replay(51) === 'silent', 'matching provider id cannot override a different address');
 check($send(25, 'توقف') === 'opt_out' && $assistant->process(24, $token, $never) === 'cancelled', 'withdrawal');
-check(!$record(77) && count($recorded) === 4, 'withdrawal cancels confirmed handoff before delivery');
+check(!$record(77) && count($recorded) === 12, 'withdrawal cancels confirmed handoff before delivery');
 $owners[0]['actor'] = $auth->actor = $membership->row['user_id'] = 43;
 check(!$restart()->begin($number), 'suppression survives reassignment and service recreation');
 check($send(26, 'STOP', false, '001234') === 'opt_out', 'patient-only withdrawal');

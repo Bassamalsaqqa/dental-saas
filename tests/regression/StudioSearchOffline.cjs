@@ -84,10 +84,17 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             assert.match(blocked[0], /^https:\/\/fonts\.googleapis\.com\/css2\?family=Manrope:.*Noto\+Sans\+Arabic/);
             assert(await page.locator('svg:visible').count());
             assert.deepEqual(errors,[]);
+            const returnFocus = width >= 1280 ? '[data-sidebar-toggle]' : '[data-nav-open]';
             if (shell === 'studio') {
                 const more = page.locator('[data-nav-open]');
-                await more.press('Enter');
-                await page.locator('#more-clinic-links:popover-open').waitFor();
+                if (width >= 1280) {
+                    assert.equal(await more.isVisible(), false);
+                    assert.equal(await page.locator('#studio-nav a.nav-link:visible').count(), 14);
+                    await page.locator(returnFocus).focus();
+                } else {
+                    await more.press('Enter');
+                    await page.locator('#more-clinic-links:popover-open').waitFor();
+                }
                 assert.equal(await page.locator('#studio-nav [aria-current=page]').count(), 1);
                 assert.equal(await page.locator('#studio-nav a.nav-link').count(), 14);
             }
@@ -132,11 +139,11 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             assert(await page.locator('.nav-link span').evaluateAll(nodes =>
                 nodes.length && nodes.every(n => n.clientWidth && n.scrollWidth <= n.clientWidth + 1)));
             await page.keyboard.press('Escape');
-            await page.locator('[data-nav-open]:focus').waitFor();
+            await page.locator(returnFocus + ':focus').waitFor();
             await page.keyboard.press('/');
             await page.locator('#patient-search:focus').waitFor();
             await page.keyboard.press('Escape');
-            await page.locator('[data-nav-open]:focus').waitFor();
+            await page.locator(returnFocus + ':focus').waitFor();
             await page.keyboard.press('Control+k');
             const input = page.locator('#patient-search:focus');
             const results = page.locator('#search-results[aria-busy="false"]');
@@ -192,7 +199,7 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             await page.locator('#search-results p').filter({hasText:ar?'لا توجد نتائج':'No matches'}).waitFor();
             assert.equal(await page.locator('.command-result').count(),0);
             await page.keyboard.press('Escape');
-            await page.locator('[data-nav-open]:focus').waitFor();
+            await page.locator(returnFocus + ':focus').waitFor();
             await page.locator('.search-trigger').press('Enter');
             await input.waitFor();
             await page.keyboard.press('Escape');

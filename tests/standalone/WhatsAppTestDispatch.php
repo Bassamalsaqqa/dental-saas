@@ -15,7 +15,8 @@ namespace App\Models {
         public function first() {
             return ['configured_by_clinic'=>1, 'enabled_by_superadmin'=>1, 'validated'=>1, 'config_encrypted'=>'approved-row'];
         }
-        public function decodeConfigRow(array $row) { return ['identity'=>$row['config_encrypted']]; }
+        public static string $sender = 'fixture';
+        public function decodeConfigRow(array $row) { return ['phone_number_id'=>self::$sender, 'identity'=>$row['config_encrypted']]; }
         // Simulate an interleaved replacement immediately after the readiness read.
         public function getConfig(...$args) { return ['identity'=>'different-row']; }
     }
@@ -114,6 +115,7 @@ namespace App\Services {
         exit;
     }
     require __DIR__ . '/../../app/Libraries/ApiRuntimeContext.php';
+    require __DIR__ . '/../../app/Services/WhatsAppClient.php';
     require __DIR__ . '/../../app/Services/DispatchService.php';
     require __DIR__ . '/../../app/Services/ControlPlaneWhatsAppTestSendService.php';
 
@@ -210,6 +212,10 @@ namespace App\Services {
         'Shared template overrides manual name and language');
     check(array_column($resolved['payload']['template_components'][0]['parameters'], 'text') === ['زيارة أولى', 'Second value'],
         'Multiline body order');
+    ClinicNotificationChannelModel::$sender = 'replacement';
+    check($preview->send($fields, 3, $resolved['revision'])['reason'] === 'Changed' && !$preview->worker->claims,
+        'Changed sender invalidates review');
+    ClinicNotificationChannelModel::$sender = 'fixture';
     WhatsAppTemplateRegistryService::$name = 'changed';
     check($preview->send($fields, 3, $resolved['revision'])['reason'] === 'Changed' && !$preview->worker->claims,
         'Stale template cannot dispatch');
@@ -223,14 +229,14 @@ namespace App\Services {
     check($json['payload']['template_components'][0]['parameters'] === [], 'Custom JSON replaces guided parameters');
     $matching = $preview->send($fields, 3, $resolved['revision']);
     check($matching['ok'] && $preview->worker->claims === [9], 'Matching review claims once on offline worker');
-    check(json_decode($matching['notification']['payload_json'], true) === $resolved['payload'] + ['control_plane_test'=>true],
+    check(json_decode($matching['notification']['payload_json'], true) === $resolved['payload'] + ['control_plane_test'=>true, 'reviewed_sender'=>hash('sha256', 'fixture')],
         'Reviewed payload persisted verbatim');
     $input = ['clinic_id'=>7, 'target_number'=>'offline_target', 'message'=>'Synthetic'];
     $cp = new OfflineSend();
     $result = $cp->send($input);
     check($cp->worker->claims === [9], 'Test claimed an unrelated notification');
     check($result['ok'] && $result['attempt']['id'] === 10, 'Scoped receipt');
-    check(json_decode($result['notification']['payload_json'], true) === ['message'=>'Synthetic', 'control_plane_test'=>true], 'Ledger marker');
+    check(json_decode($result['notification']['payload_json'], true) === ['message'=>'Synthetic', 'control_plane_test'=>true, 'reviewed_sender'=>hash('sha256', 'fixture')], 'Ledger marker');
     $lostInsert = new OfflineSend();
     $lostInsert->ledger()->loseAcknowledgement = true;
     $insert = $lostInsert->send($input);

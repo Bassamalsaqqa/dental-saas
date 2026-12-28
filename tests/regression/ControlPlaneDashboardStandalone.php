@@ -18,6 +18,10 @@ final class OverviewFixture
     public function endSection(): void {}
     public function render(array $plans): string
     {
+        $checkedAt = '2026-12-28 09:00:00';
+        $followUp = [['id'=>23, 'name'=>'<Clinic>', 'date'=>'2026-12-26', 'issue'=>'EXPIRED', 'target'=>'subscription']];
+        $accessIssues = [['id'=>51, 'name'=>'Clinic C', 'issue'=>'Access', 'target'=>'access']];
+        $deliveryIssues = [['id'=>42, 'name'=>'Clinic B', 'date'=>'2026-12-27', 'total'=>3]];
         $stats = ['mrr'=>1234.56];
         $chart_data = ['mrr_series'=>[['label'=>'Obsolete', 'value'=>9876.54]],
             'clinic_growth'=>array_map(fn($month) => ['label'=>sprintf('2026-%02d', $month), 'value'=>7], range(7, 12)),
@@ -39,6 +43,11 @@ foreach (['en','ar'] as $locale) {
     $fixture = new OverviewFixture();
     $plans = array_map(fn($id) => ['label'=>"{$ui['cpPlans']} <{$id}> & Studio", 'value'=>$id + 1000], range(1, 225));
     $html = $fixture->render($plans);
+    checkOverview(str_contains($html, esc($messages['pcFollowUp'])) && str_contains($html, '&lt;Clinic&gt;')
+        && str_contains($html, '/controlplane/clinics/23#clinic-subscription')
+        && str_contains($html, '/controlplane/clinics/42#clinic-support')
+        && str_contains($html, '/controlplane/clinics/51#clinic-access')
+        && str_contains($html, 'name="q"'), "Actionable follow-up in $locale");
     if (str_contains($html, 'Obsolete') || substr_count($html, esc($messages['platformMrr'])) !== 1
         || !str_contains($html, '$1,234.56')) throw new RuntimeException("Unexpected revenue display in $locale");
     foreach (['platformClinicGrowth','platformAuditVolume','platformPlanDistribution','platformClinicStatus'] as $key) {

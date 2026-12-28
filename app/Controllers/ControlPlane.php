@@ -111,6 +111,7 @@ class ControlPlane extends BaseController
         session()->set('global_mode', false);
         session()->remove('impersonated_clinic_id');
         session()->remove('is_impersonating');
+        session()->remove('platform_review');
 
         $returnClinicId = ControlPlaneSubscriptionService::positiveId(session()->get('controlplane_return_clinic_id'));
         $returnMembership = $returnClinicId > 0
@@ -160,6 +161,7 @@ class ControlPlane extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
+        $visit = session('impersonation_visit');
         session()->set('global_mode', true);
         session()->remove([
             'active_clinic_id',
@@ -173,9 +175,10 @@ class ControlPlane extends BaseController
 
         $this->auditService->logEvent('impersonation_end', [
             'route' => '/controlplane/impersonation/exit',
-            'metadata' => ['clinic_id' => $target],
+            'metadata' => ['clinic_id' => $target, 'visit_id'=>hash('sha256', $visit['id'])],
         ]);
 
-        return redirect()->to('/controlplane/dashboard')->with('success', lang('Studio.impersonationEnded'));
+        $return = !empty($visit['return_detail']) ? '/controlplane/clinics/'.$target : '/controlplane/dashboard';
+        return redirect()->to($return)->with('success', lang('Studio.impersonationEnded'));
     }
 }

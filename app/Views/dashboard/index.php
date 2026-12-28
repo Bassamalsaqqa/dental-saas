@@ -79,6 +79,9 @@ $renderUnavailable = static function (): void { ?>
       </div>
     </div>
     <div class="dashboard-actions-group heading-actions">
+      <?php if (\App\Services\ClinicAssistantSession::enabled()): ?>
+        <a class="button secondary" href="<?= base_url('assistant') ?>"><?= esc(lang('Assistant.title')) ?></a>
+      <?php endif ?>
       <?php if ($v4Can('patients', 'create')): ?>
         <a class="dashboard-btn-secondary button secondary" data-patient-create-open href="<?= base_url('patient/create?return_to=dashboard') ?>">
           <?= $studioIcon('people') ?>
@@ -100,6 +103,9 @@ $renderUnavailable = static function (): void { ?>
   <?php else: ?>
   <?php if ($showSetup): ?>
     <div class="desk-setup">
+      <?php if ($v4Can('settings', 'view') && $v4Can('settings', 'edit') && !session('is_impersonating')): ?>
+        <a class="button secondary" href="<?= base_url('settings?tab=hours') ?>"><?= esc(lang('Studio.pcHoursSetup')) ?></a>
+      <?php endif ?>
       <?php // This partial returns after the setup section. Keep its single resume token and permission checks. ?>
       <?= view('appointment/partials/studio_booking_fields', array_merge($this->getData(), [
           'booking_context' => $deskContext, 'editing' => false, 'bookingReturn' => 'dashboard',

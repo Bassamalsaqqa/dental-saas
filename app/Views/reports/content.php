@@ -181,6 +181,11 @@ foreach ($specific as $field => [$label]) {
         <?php endif ?>
     <?php endforeach ?>
     <?php if ($canSeeFinance && $v4Can('finance', 'reports')): ?>
+        <?php if ($v4Can('finance', 'view')): ?>
+            <a href="<?= esc(base_url('finance') . '#money-receipts-title', 'attr') ?>">
+                <?= $studioIcon('receipt') ?><span><?= esc(lang('Reports.todayDrawer')) ?></span>
+            </a>
+        <?php endif ?>
         <a href="<?= esc(base_url('finance/reports' . $financeQuery), 'attr') ?>">
             <?= $studioIcon('wallet') ?><span><?= esc(lang('Studio.financialAnalysis')) ?></span>
         </a>
@@ -277,6 +282,9 @@ foreach ($specific as $name => [$label, $options]):
 </details>
 <footer class="reports-filter-actions"><button type="submit" class="button primary"><?= esc($tm('applyFilters')) ?></button></footer></form>
 <?php if ($validReport): ?>
+<?php if ($activeReportType === 'overview' && $canSeeFinance): ?>
+    <p class="money-context-note"><?= esc(lang('FinanceDay.scope')) ?></p>
+<?php endif ?>
 <?php if ($activeReportType === 'overview' && $canSeeFinance && $scope['excluded'] > 0): ?>
     <p class="form-notice" role="status"><?= esc($scope['notice']) ?></p>
 <?php endif ?>

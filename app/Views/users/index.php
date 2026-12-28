@@ -11,7 +11,7 @@
 <header class="page-title-row">
 <div>
 <h1>
-<?= esc(lang('UI.menuUserManagement')) ?>
+<?= esc(lang('UserRole.teamHeading')) ?>
 </h1>
 </div>
 <div class="management-actions">
@@ -114,7 +114,12 @@ if (!$reopenStaffForm && (session('error') || !empty($error) || $managementError
 <span class="staff-badge inactive" title="<?= esc(lang('UserRole.globallyDisabledWarning'),'attr') ?>">
 <?= esc(lang($staff->email ? 'DoctorScheduleSettings.loginOff' : 'DoctorScheduleSettings.noLogin')) ?>
 </span>
+<?php else: ?>
+<span class="staff-badge"><?= esc(lang('UserRole.loginEnabled')) ?></span>
 <?php endif; ?>
+<?php if (isset($bookable[$staff->id])): ?>
+<span class="staff-badge"><?= esc(lang('UserRole.bookableDoctor')) ?></span>
+<?php endif ?>
 </td>
 <td class="staff-row-actions"><div class="management-actions">
 <?php if ($v4Can('users','view')): ?>
@@ -129,10 +134,12 @@ if (!$reopenStaffForm && (session('error') || !empty($error) || $managementError
 <?php endif ?>
 <?php if (!$self && ($v4Can('users','edit') || $v4Can('users','delete'))): ?>
 <div class="workspace-action-menu"><?= view('components/studio_row_menu_trigger',['rowMenuLabel'=>lang('Studio.actions').': '.$name,'rowMenuId'=>'staff-menu-'.(int)$staff->id]) ?><nav id="<?= esc('staff-menu-'.(int)$staff->id,'attr') ?>" popover="auto" data-studio-menu-panel>
+<?php $memberReview = $active && $v4Can('appointments','view') && $v4Can('users','view')
+    ? workflow_context_url('users/'.(int)$staff->id.'?tab=profile').'#assigned-visits' : null; ?>
 <?php if ($v4Can('users','edit')): ?>
 
 <?= view('users/partials/membership_action', [
-    'member' => $staff,
+    'member' => $staff, 'memberReview'=>$memberReview,
     'change' => $active ? 'deactivate' : 'activate',
     'blocked' => $globallyDisabled && $staff->email && !$active,
     'withPrerequisite' => false,
@@ -140,7 +147,7 @@ if (!$reopenStaffForm && (session('error') || !empty($error) || $managementError
 ]) ?>
 <?php endif; ?>
 <?php if($v4Can('users','delete')): ?>
-<?= view('users/partials/membership_action', ['member' => $staff, 'change' => 'remove']) ?>
+<?= view('users/partials/membership_action', ['member' => $staff, 'change' => 'remove', 'memberReview'=>$memberReview]) ?>
 <?php endif; ?>
 </nav></div>
 <?php endif ?>

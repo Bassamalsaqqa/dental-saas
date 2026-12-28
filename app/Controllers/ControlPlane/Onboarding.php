@@ -4,6 +4,8 @@ namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
 use App\Libraries\PlatformFormResult;
+use App\Libraries\PlatformSettingsReview;
+use App\Models\SettingsModel;
 use App\Models\PlanModel;
 use App\Models\UserModel;
 use App\Models\ClinicUserModel;
@@ -54,6 +56,8 @@ class Onboarding extends BaseController
         }
         $data = [
             'draft' => $retry['draft'] ?? [],
+            'clinicDefaults' => (new SettingsModel())->withoutTenantScope()
+                ->globalValues(['default_currency', 'default_timezone']) + PlatformSettingsReview::DEFAULTS['Defaults'],
             'errors' => $errors,
             'problem' => isset($retry['problem']) ? lang($retry['problem']) : null,
             'languageRetry' => $retry['languageRetry'] ?? null,
@@ -87,13 +91,19 @@ class Onboarding extends BaseController
             'admin_name' => ['label' => 'Studio.platformAdminName', 'rules' => 'required|min_length[3]|max_length[100]'],
             'admin_email' => ['label' => 'Studio.platformEmail', 'rules' => 'required|valid_email'],
             'admin_password' => ['label' => 'UserRole.password', 'rules' => $passwordRule],
+            'default_currency' => ['label'=>'Studio.pcCurrency', 'rules'=>PlatformSettingsReview::CLINIC_RULES['default_currency']],
+            'default_timezone' => ['label'=>'Studio.pcZone', 'rules'=>PlatformSettingsReview::CLINIC_RULES['default_timezone']],
             'plan_id' => ['label' => 'Studio.platformStartingPlan', 'rules' => 'required|integer'],
         ];
+
+        // Older open forms have neither field. Never accept a partial pair.
+        $legacy = $this->request->getPost('default_currency') === null && $this->request->getPost('default_timezone') === null;
+        if ($legacy) unset($rules['default_currency'], $rules['default_timezone']);
 
         // Defer translation until display, including after a language switch. Never retain the failing value.
         foreach (array_keys($rules) as $field) {
             $rules[$field]['errors'] = [
-                'required'=>'required', 'string'=>'invalid', 'integer'=>'invalid', 'valid_email'=>'validEmail',
+                'required'=>'required', 'timezone'=>'invalid', 'in_list'=>'invalid', 'string'=>'invalid', 'integer'=>'invalid', 'valid_email'=>'validEmail',
                 'min_length'=>'minLength {param}', 'max_length'=>'maxLength {param}',
             ];
         }
@@ -124,6 +134,10 @@ class Onboarding extends BaseController
                 'admin_password' => $this->request->getPost('admin_password'),
                 'reviewed_admin' => $this->request->getPost('reviewed_admin'),
                 'plan_id'        => $planId,
+                'clinic_defaults' => $legacy ? [] : [
+                    'default_currency'=>$this->request->getPost('default_currency'),
+                    'default_timezone'=>$this->request->getPost('default_timezone'),
+                ],
                 'reviewed_plan'  => is_array($versions) ? ($versions[$planId] ?? null) : null,
             ];
 
@@ -160,7 +174,7 @@ class Onboarding extends BaseController
 
     private function retryCreate(array $errors = [], ?string $problem = null)
     {
-        $draft = PlatformFormResult::fields($this->request, ['clinic_name', 'admin_name', 'admin_email', 'plan_id']);
+        $draft = PlatformFormResult::fields($this->request, ['clinic_name', 'admin_name', 'admin_email', 'plan_id', 'default_currency', 'default_timezone']);
         // A changed or invalid plan needs a new selection from the current active plans.
         if (isset($errors['plan_id']) || in_array($problem, ['Studio.planChanged', 'UI.onboardingInvalidPlan'], true)) {
             unset($draft['plan_id']);

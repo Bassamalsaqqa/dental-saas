@@ -557,6 +557,8 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         }
         foreach ([['clinic_id'=>$this->otherClinic], ['quantity'=>0], ['status'=>'inactive']] as $offset=>$extra) {
             $this->db->table('inventory')->insert($extra + ['item_name'=>"Test supplies 0$offset"] + $item);
+            // Active zero-stock items stay selectable for recorded shortages.
+            if ($offset === 1) $emptyItem = (int)$this->db->insertID();
         }
         $treatment = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'created_by'=>$this->actor,
             'treatment_type'=>'comprehensive_oral_evaluation', 'treatment_name'=>'Synthetic procedure', 'status'=>'active'];
@@ -578,7 +580,8 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertTrue($first['pagination']['more']);
         self::assertFalse($last['pagination']['more']);
         self::assertCount(5, $first['results']);
-        self::assertSame($ids, array_map('intval', array_column([...$first['results'], ...$last['results']], 'id')));
+        self::assertSame(0, $first['results'][0]['quantity']);
+        self::assertSame([$emptyItem,...$ids], array_map('intval', array_column([...$first['results'], ...$last['results']], 'id')));
         self::assertStringContainsString('2022-01-01', $last['results'][0]['warning']);
         self::assertSame('1.35', $last['results'][0]['price']);
         self::assertSame(5, $last['results'][0]['quantity']);
@@ -596,6 +599,8 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $payload = ['request_key'=>'00000000'.bin2hex(random_bytes(20)), 'usage_date'=>date('Y-m-d'), 'treatment_id'=>$linked, 'items'=>[
             ['item_id'=>$ids[0], 'quantity'=>'3'], ['item_id'=>$ids[0], 'quantity'=>'4'],
         ]];
+        // An active shortage is a valid, warned usage. Force a real validation failure instead.
+        $payload['usage_date'] = '2099-02-30';
         foreach (['First notes', 'Second notes'] as $notes) {
             $failed = $this->postInventory('/inventory/record-usage', $payload + ['notes'=>$notes]);
             $failed->assertRedirect();
@@ -621,7 +626,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $retry->assertDontSee('Second notes');
         $retry->assertDontSee('Test supplies 7');
         $retry->assertSee('Synthetic procedure');
-        $this->db->table('inventory')->where('id', $ids[0])->update(['quantity'=>0]);
+        $this->db->table('inventory')->where('id', $ids[0])->update(['status'=>'inactive']);
         $this->db->table('treatments')->where('id', $linked)->update(['deleted_at'=>date('Y-m-d H:i:s')]);
         $retry = $this->withSession()->get('/inventory/usage?'.$queries[1]);
         $retry->assertOK();

@@ -21,6 +21,8 @@ $clinic = $prepared['clinic'];
     <dl>
         <dt><?= $wm('Clinic') ?></dt>
         <dd><bdi><?= esc($clinic['name']) ?></bdi> <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi></dd>
+        <dt><?= esc(lang('Studio.wa_sender')) ?></dt>
+        <dd><bdi dir="ltr">•••• <?= esc(substr($prepared['sender'], -4)) ?></bdi></dd>
         <dt><?= $wm('Target') ?></dt>
         <dd><bdi dir="ltr"><?= esc($prepared['recipient']['display']) ?></bdi></dd>
         <?php if ($prepared['mode'] === 'text'): ?>

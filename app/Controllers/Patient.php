@@ -1312,6 +1312,10 @@ class Patient extends BaseController
             'contracts_enabled' => $contractsEnabled,
             'contracts' => $contracts,
             'odontogram_snapshots' => $odontogramSnapshots,
+            'patient_wa_permission' => ENVIRONMENT === 'testing' && $whatsAppIdentity && !session('is_impersonating')
+                && $this->hasPermission('patients', 'edit')
+                ? (new \App\Services\PatientMessagingPermission(db_connect()))->review((int)$clinicId, (int)$id, $whatsAppIdentity)
+                : null,
             'patient_whatsapp' => $whatsAppIdentity,
             'patient_whatsapp_optout' => $this->whatsAppOptoutModel->blocksRecipient(
                 (int) $clinicId,
@@ -1422,6 +1426,23 @@ class Patient extends BaseController
         ];
 
         return $this->view('patient/odontogram_versions', $data);
+    }
+
+    public function saveMessagingPermission(int $patientId)
+    {
+        if (ENVIRONMENT !== 'testing' || !StudioContext::matchesSubmission($this->request)) {
+            return $this->response->setStatusCode(403)->setBody(lang('Studio.contextChanged'));
+        }
+        $return = redirect()->to(base_url('patient/' . $patientId));
+        try {
+            (new \App\Services\PatientMessagingPermission(db_connect()))->record(
+                (int) session('active_clinic_id'), $patientId, (int) session('user_id'), $this->request->getPost()
+            );
+        } catch (\Throwable $failure) {
+            log_message('warning', 'Patient permission rejected ({type})', ['type' => $failure::class]);
+            return $return->with('error', lang($this->request->getPost('action') === 'withdraw' ? 'UI.waStopReview' : 'Studio.recordNeedsReview'));
+        }
+        return $return->with('success', lang('UI.waRecorded'));
     }
 
     public function saveWhatsAppIdentity($patientId)

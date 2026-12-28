@@ -9,6 +9,7 @@ use App\Models\ExaminationModel;
 use App\Models\AppointmentModel;
 use App\Models\TreatmentModel;
 use App\Services\PlanGuard;
+use App\Services\ReportSnapshot;
 use App\Services\FinanceCashReadService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 
@@ -249,7 +250,7 @@ class Reports extends BaseController
         switch ($reportType) {
             case 'overview':
                 return [
-                    $this->makeDetailTable('overview_finance_transactions', lang('Finance.moneyReceived'), [
+                    $this->makeDetailTable('overview_finance_transactions', lang('Reports.grossIncoming'), [
                         ['key' => 'month_label', 'label' => lang('TenantMisc.month')],
                         ['key' => 'transaction_id', 'label' => lang('TenantMisc.transaction')],
                         ['key' => 'patient_id', 'label' => lang('TenantMisc.patient')],
@@ -329,7 +330,8 @@ class Reports extends BaseController
             in_array($table['id'], ['overview_examinations', 'overview_appointments'], true)));
     }
 
-    private function buildReportDataByType(array $filters, bool $canAccessFinance): array
+    /** The chart endpoint also serves series that the screen and downloads never render. */
+    private function buildReportDataByType(array $filters, bool $canAccessFinance, bool $includeChartExtras = false): array
     {
         $reportType = $filters['report_type'];
         $startDate = $filters['start_date'];
@@ -340,18 +342,18 @@ class Reports extends BaseController
 
         switch ($reportType) {
             case 'patients':
-                return $this->getPatientReports($startDate, $endDate, $filters, $canAccessFinance);
+                return $this->getPatientReports($startDate, $endDate, $filters, $canAccessFinance, $includeChartExtras);
             case 'examinations':
                 return $this->getExaminationReports($startDate, $endDate, $filters);
             case 'appointments':
-                return $this->getAppointmentReports($startDate, $endDate, $filters);
+                return $this->getAppointmentReports($startDate, $endDate, $filters, $includeChartExtras);
             case 'treatments':
-                return $this->getTreatmentReports($startDate, $endDate, $filters);
+                return $this->getTreatmentReports($startDate, $endDate, $filters, $includeChartExtras);
             case 'overview':
             default:
                 return $canAccessFinance
-                    ? $this->getOverviewReports($startDate, $endDate, $compareWindow)
-                    : $this->getActivityOverview($startDate, $endDate, $compareWindow);
+                    ? $this->getOverviewReports($startDate, $endDate, $compareWindow, $includeChartExtras)
+                    : $this->getActivityOverview($startDate, $endDate, $compareWindow, $includeChartExtras);
         }
     }
 
@@ -400,7 +402,7 @@ class Reports extends BaseController
     }
 
     private function detailPage(array $table, array $filters, int $page = 1, int $perPage = 100,
-        string $search = '', string $drill = '', string $sortBy = '', string $sortDir = 'asc'): array
+        string $search = '', string $drill = '', string $sortBy = '', string $sortDir = 'asc', ?int $initialCount = null): array
     {
         $type = preg_replace('/^overview_/', '', $table['id']);
         $cash = $type === 'finance_transactions';
@@ -446,7 +448,7 @@ class Reports extends BaseController
             }
             $query->groupEnd();
         }
-        $total = (clone $query)->countAllResults();
+        $total = $initialCount ?? (clone $query)->countAllResults();
         $last = max(1, (int) ceil($total / $perPage));
         $page = min(max(1, $page), $last);
         $offset = ($page - 1) * $perPage;
@@ -477,7 +479,12 @@ class Reports extends BaseController
             $ledger = $service->ledger($clinic, $filters['start_date'], $filters['end_date'], null, $rows);
             $events = [];
             $monthLabels = [];
-            foreach ($service::filterEvents($ledger['rows'], '', 'in') as $event) {
+            // Gross keys include positive supplier voids. They correct the outgoing side
+            // in net analysis, so a direction filter would discard a selected source row.
+            foreach ($ledger['rows'] as $event) {
+                if (($event['signed_amount_base'] ?? 0) <= 0) {
+                    throw new \RuntimeException('Gross entry unavailable.');
+                }
                 $rank = $event['event_source'] === 'direct_transaction' ? 0 : 1;
                 $events[$rank][$event['id']] = $event;
             }
@@ -512,15 +519,33 @@ class Reports extends BaseController
         ];
     }
 
-    private function firstPages(array $filters, bool $canAccessFinance): array
+    /** Reuse complete period groups only inside the same snapshot as the first page. */
+    private function reportWorkspace(array $filters, bool $canAccessFinance, bool $withRows): array
     {
-        $tables = $this->accessibleDetailTables($filters['report_type'], $canAccessFinance);
-        foreach ($tables as &$table) {
-            $page = $this->detailPage($table, $filters);
-            $table['rows'] = $page['rows'];
-            $table['row_count'] = $page['pagination']['total_rows'];
-        }
-        return $tables;
+        return ReportSnapshot::read($this->db, function () use ($filters, $canAccessFinance, $withRows): array {
+            $reports = $this->buildReportDataByType($filters, $canAccessFinance, includeChartExtras: !$withRows);
+            $tables = $this->accessibleDetailTables($filters['report_type'], $canAccessFinance);
+            foreach ($tables as &$table) {
+                $id = $table['id'];
+                $count = match ($id) {
+                    'overview_examinations' => $reports['summary']['examinations_this_period'],
+                    'overview_appointments' => $reports['summary']['appointments_this_period'],
+                    'patients' => $reports['new_vs_returning']['new'],
+                    'examinations' => array_sum(array_column($reports['examination_types'], 'count')),
+                    'appointments', 'treatments' => array_sum(array_column($reports['status_distribution'], 'count')),
+                    default => null,
+                };
+                if ($withRows) {
+                    $page = $this->detailPage($table, $filters, initialCount: $count);
+                    $table['rows'] = $page['rows'];
+                    $table['row_count'] = $page['pagination']['total_rows'];
+                } else {
+                    $type = preg_replace('/^overview_/', '', $id);
+                    $table['row_count'] = $count ?? $this->detailQuery($type, $filters)->countAllResults();
+                }
+            }
+            return [$reports, $tables];
+        });
     }
 
     private function html(string $value): string
@@ -607,14 +632,13 @@ class Reports extends BaseController
                 $this->response->setStatusCode(422);
                 $data['reports'] = $data['detail_tables'] = [];
             } else {
-                if ($reportType !== 'overview') {
+                if ($reportType !== 'overview' && !$data['can_search_patients']) {
                     // Preserve the local report choices for roles without directory search.
                     $data['report_patients'] = $this->patientModel->select(self::PATIENT_FIELDS . ', phone')
                         ->where('clinic_id', $clinicId)->orderBy('first_name')->orderBy('last_name')
                         ->orderBy('id')->findAll(300);
                 }
-                $data['reports'] = $this->buildReportDataByType($filters, $canAccessFinance);
-                $data['detail_tables'] = $this->firstPages($filters, $canAccessFinance);
+                [$data['reports'], $data['detail_tables']] = $this->reportWorkspace($filters, $canAccessFinance, true);
             }
 
             return $this->view('reports/index', $data);
@@ -641,12 +665,8 @@ class Reports extends BaseController
                 return $this->response->setStatusCode(422)->setJSON(['error' => lang($filters['filter_error'])]);
             }
             $canAccessFinance = $this->canAccessFinanceReports($clinicId);
-            $data = $this->buildReportDataByType($filters, $canAccessFinance);
-            $data['_detail_tables'] = $this->accessibleDetailTables($filters['report_type'], $canAccessFinance);
-            foreach ($data['_detail_tables'] as $index => $table) {
-                $type = preg_replace('/^overview_/', '', $table['id']);
-                $data['_detail_tables'][$index]['row_count'] = $this->detailQuery($type, $filters)->countAllResults();
-            }
+            [$data, $tables] = $this->reportWorkspace($filters, $canAccessFinance, false);
+            $data['_detail_tables'] = $tables;
             $data['_filters'] = $filters;
             return $this->response->setJSON($data);
         } catch (\Exception $e) {
@@ -708,7 +728,8 @@ class Reports extends BaseController
                 || !in_array($sortDir, ['asc','desc'], true)) {
                 return $this->response->setStatusCode(422)->setJSON(['error'=>lang('Reports.invalid')]);
             }
-            $paged = $this->detailPage($table, $filters, $page, $perPage, $search, $drillQuery, $sortBy, $sortDir);
+            $paged = ReportSnapshot::read($this->db, fn() =>
+                $this->detailPage($table, $filters, $page, $perPage, $search, $drillQuery, $sortBy, $sortDir));
 
             return $this->response->setJSON([
                 'table' => [
@@ -793,14 +814,14 @@ class Reports extends BaseController
         }
     }
 
-    private function getOverviewReports($startDate, $endDate, ?array $compareWindow = null)
+    private function getOverviewReports($startDate, $endDate, ?array $compareWindow = null, bool $includeChartExtras = true)
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             throw new \RuntimeException('Report clinic context unavailable.');
         }
 
-        $result = $this->getActivityOverview($startDate, $endDate, $compareWindow);
+        $result = $this->getActivityOverview($startDate, $endDate, $compareWindow, $includeChartExtras);
         $cash = $this->reportCash((int) $clinicId);
         $scope = $cash->receiptOverview((int) $clinicId, $startDate, $endDate, $compareWindow);
         $monthlyRevenueData = $scope['monthly'];
@@ -816,7 +837,7 @@ class Reports extends BaseController
         $result['receipt_scope'] = $scope + [
             'label' => $scope['excluded'] > 0
                 ? lang('Finance.receiptSubtotal', ['currency' => $unit])
-                : lang('Finance.moneyReceived') . ' · ' . $unit,
+                : lang('Reports.grossIncoming') . ' · ' . $unit,
             'notice' => $scope['excluded'] > 0 ? lang('Finance.receiptExclusions', [
                 'count' => $scope['excluded_period'], 'total' => $scope['excluded'],
             ]) : '',
@@ -826,12 +847,12 @@ class Reports extends BaseController
             ? null : round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2);
         $result['charts']['monthly_revenue'] = $monthlyRevenueData;
         if (isset($result['comparison'])) {
-            $result['comparison']['summary']['revenue_this_period'] = $comparison;
+            $result['comparison']['summary']['revenue_this_period'] = $scope['excluded_period'] ? null : $comparison;
         }
         return $result;
     }
 
-    private function getActivityOverview(string $startDate, string $endDate, ?array $compareWindow): array
+    private function getActivityOverview(string $startDate, string $endDate, ?array $compareWindow, bool $includeChartExtras = true): array
     {
         $clinicId = $this->requireTenantClinicId();
         if (!$clinicId) {
@@ -845,12 +866,12 @@ class Reports extends BaseController
                 'total_patients' => $this->patientModel->where('clinic_id', $clinicId)->countAllResults(),
                 'new_patients' => $this->patientModel->where('clinic_id', $clinicId)->where('created_at >=', $startDate . ' 00:00:00')->where('created_at <=', $endDate . ' 23:59:59')->countAllResults(),
                 'total_examinations' => $this->examinationModel->where('clinic_id', $clinicId)->countAllResults(),
-                'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $startDate)->where('examination_date <=', $endDate)->countAllResults(),
+                'examinations_this_period' => array_sum(array_column($examinationTypesData, 'count')),
                 'total_appointments' => $this->appointmentModel->where('clinic_id', $clinicId)->countAllResults(),
                 'appointments_this_period' => array_sum(array_column($appointmentStatusData, 'count')),
             ],
             'charts' => [
-                'monthly_patients' => $this->getMonthlyPatientsData($startDate, $endDate),
+                'monthly_patients' => $includeChartExtras ? $this->getMonthlyPatientsData($startDate, $endDate) : [],
                 'examination_types' => $examinationTypesData,
                 'appointment_status' => $appointmentStatusData,
             ],
@@ -872,7 +893,7 @@ class Reports extends BaseController
         return $result;
     }
 
-    private function getPatientReports($startDate, $endDate, array $filters, bool $canAccessFinance)
+    private function getPatientReports($startDate, $endDate, array $filters, bool $canAccessFinance, bool $includeChartExtras = true)
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
@@ -884,10 +905,11 @@ class Reports extends BaseController
             ];
         }
 
+        $genders = $this->getGenderDistributionData($startDate, $endDate, $filters);
         $result = [
-            'age_groups' => $this->getAgeGroupData($filters),
-            'gender_distribution' => $this->getGenderDistributionData($startDate, $endDate, $filters),
-            'new_vs_returning' => $this->getNewVsReturningData($startDate, $endDate, $filters),
+            'age_groups' => $includeChartExtras ? $this->getAgeGroupData($filters) : [],
+            'gender_distribution' => $genders,
+            'new_vs_returning' => $this->getNewVsReturningData($startDate, $endDate, $filters, $genders),
         ];
         if (!$canAccessFinance) {
             return $result;
@@ -930,7 +952,7 @@ class Reports extends BaseController
         ];
     }
 
-    private function getAppointmentReports($startDate, $endDate, array $filters = [])
+    private function getAppointmentReports($startDate, $endDate, array $filters = [], bool $includeChartExtras = true)
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
@@ -946,13 +968,13 @@ class Reports extends BaseController
         return [
             'appointment_types' => (clone $appointments)->select('appointment_type, COUNT(*) as count')
                 ->groupBy('appointment_type')->get()->getResultArray(),
-            'monthly_appointments' => $this->getMonthlyAppointmentsData($startDate, $endDate, $filters),
+            'monthly_appointments' => $includeChartExtras ? $this->getMonthlyAppointmentsData($startDate, $endDate, $filters) : [],
             'status_distribution' => $appointments->select('status, COUNT(*) as count')
                 ->groupBy('status')->get()->getResultArray(),
         ];
     }
 
-    private function getTreatmentReports($startDate, $endDate, array $filters = [])
+    private function getTreatmentReports($startDate, $endDate, array $filters = [], bool $includeChartExtras = true)
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
@@ -966,7 +988,7 @@ class Reports extends BaseController
 
         return [
             'treatment_types' => $this->getTreatmentTypesData($startDate, $endDate, $filters),
-            'monthly_treatments' => $this->getMonthlyTreatmentsData($startDate, $endDate, $filters),
+            'monthly_treatments' => $includeChartExtras ? $this->getMonthlyTreatmentsData($startDate, $endDate, $filters) : [],
             'status_distribution' => $this->getTreatmentStatusData($startDate, $endDate, $filters),
         ];
     }
@@ -1125,27 +1147,22 @@ class Reports extends BaseController
         return $query->groupBy('gender')->findAll();
     }
 
-    private function getNewVsReturningData($startDate, $endDate, array $filters = [])
+    private function getNewVsReturningData($startDate, $endDate, array $filters = [], ?array $genders = null)
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return ['new' => 0, 'returning' => 0];
         }
 
-        $newQuery = $this->patientModel->where('clinic_id', $clinicId)
-            ->where('created_at >=', $startDate . ' 00:00:00')
-            ->where('created_at <=', $endDate . ' 23:59:59');
+        // GROUP BY includes the null bucket, so every registration in this window counts.
+        $genders ??= $this->getGenderDistributionData($startDate, $endDate, $filters);
         $returningQuery = (new PatientModel($this->db))->where('clinic_id', $clinicId)->where('created_at <', $startDate);
         if (!empty($filters['patient_id'])) {
-            $newQuery->where('id', (int) $filters['patient_id']);
             $returningQuery->where('id', (int) $filters['patient_id']);
         }
-        $new = $newQuery->countAllResults();
-        $returning = $returningQuery->countAllResults();
-        
         return [
-            'new' => $new,
-            'returning' => $returning,
+            'new' => array_sum(array_column($genders, 'count')),
+            'returning' => $returningQuery->countAllResults(),
         ];
     }
 
@@ -1286,6 +1303,7 @@ class Reports extends BaseController
                 }, $value];
             }
         }
+        if ($scope) yield [lang('Reports.grossIncoming'), lang('FinanceDay.scope')];
         if (!empty($scope['notice'])) yield [lang('Finance.currency'), $scope['notice']];
     }
 

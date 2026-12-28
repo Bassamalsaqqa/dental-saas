@@ -15,6 +15,12 @@ final class StudioContext
     /** An exact patient creation retry may follow a return to the same membership. */
     public static function registrationReplayMarker(): string
     {
+        return self::membershipReplayMarker();
+    }
+
+    /** Lookup continuity only. Write authorization remains bound to the current visit. */
+    public static function membershipReplayMarker(): string
+    {
         return self::digest(null, false);
     }
 

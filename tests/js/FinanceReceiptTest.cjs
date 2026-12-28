@@ -46,7 +46,7 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     date.form = form;
     if (provider) form.dataset.url = body.match(/data-url="([^"]+)"/)[1];
     const options = body.split('name="payment_method"')[1].split('</select>')[0];
-    const labels = new Map([...options.matchAll(/<option value="([^"]+)"[^>]*data-receiving-account="([^"]+)"/g)]
+    const labels = new Map([...body.matchAll(/<input type="radio" name="payment_method" required value="([^"]+)"[^>]*data-receiving-account="([^"]+)"/g)]
         .map(([, key, label]) => [key, label]));
     const outgoing = new Map([...options.matchAll(/<option value="([^"]+)" data-accounts="([^"]+)"/g)]
         .map(([, key, accounts]) => [key, accounts]));
@@ -77,10 +77,11 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     form.id = id;
     if (body.includes('data-suggest-due')) form.dataset.suggestDue = '1';
     form.contains = () => false;
-    form.querySelector = key => fields[key] || null;
+    form.querySelector = key => key === 'input[name="payment_method"]:checked' ? method.selectedOptions[0] : fields[key] || null;
     form.querySelectorAll = key => key.includes('clinic-date') ? [date] : [amount, currency, rate];
     form.reportValidity = () => date.reportValidity() && rate.reportValidity();
     const context = vm.createContext({
+        queueMicrotask,
         Option: function(text, value, _, selected) { Object.assign(this, {text, value, selected, dataset:{}}); },
         document: {
             readyState: 'complete', documentElement: {getAttribute: () => locale === 'ar' ? 'rtl' : 'ltr'},
@@ -196,7 +197,7 @@ for (const locale of ['en', 'ar']) {
         assert.equal(amount.value, '');
         for (const mode of ['receipt-draft','expense','converted']) assert.doesNotMatch(render(locale, mode), /data-suggest-due/);
     });
-    test(locale + ' keeps equal payments searchable by their collapsed references and limits cancellation', () => {
+    test(locale + ' keeps equal payments searchable by their visible references and limits cancellation', () => {
         const ledger = render(locale, 'ledger');
         for (const id of [31, 32]) {
             const row = ledger.split('#receipt-' + id + '" data-date=')[1].split('</tr>')[0];
@@ -538,7 +539,7 @@ for (const locale of ['en', 'ar']) {
         }
     });
     test(locale + ' account preview is read-only and history only uses recorded custody', () => {
-        const {method, account, body} = fixture(html, locale);
+        const {method, account, body, form} = fixture(html, locale);
         const [cash, bank, checks, invoice, unknown] = locale === 'ar'
             ? ['نقد الصندوق', 'الرصيد البنكي', 'شيكات في الحيازة', 'الطريقة عند إصدار الفاتورة', 'غير معروف']
             : ['Cash Box', 'Bank', 'Checks on Hand', 'Method listed when invoiced', 'Unknown'];
@@ -546,7 +547,7 @@ for (const locale of ['en', 'ar']) {
         assert.equal(account.textContent, cash);
         for (const [value, label] of [['card', bank], ['bank_transfer', bank], ['check', checks], ['other', bank], ['missing', '']]) {
             method.value = value;
-            method.emit('change');
+            form.emit('change');
             assert.equal(account.textContent, label);
             assert.equal(account.parentElement.hidden, !label);
         }
@@ -600,12 +601,16 @@ test('correction errors retain the draft and focus the editable amount', async (
     find('linked-reasons').options = [{value:'Reason'}];
     find('[role="status"].rl-live-feedback').id = 'invoice-correction-feedback';
     let error;
+    find('[data-correction-history]').href = 'https://studio.invalid/finance/17?review=payments&return_to=patient%2F5#payment-history';
     vm.runInNewContext(asset('studio-invoice-correction'), {
+        URL,
         window:{StudioFinanceTask:{post:async () => ({response:{ok:false,status:409},result:{error,message:'Check amount'}})}},
         document:{getElementById:find,querySelectorAll:()=>[button]}, financeBaseCurrency:'ILS', paymentReference:String,
         FormData:class extends Map { constructor() { super(); } },
     });
     button.emit('click');
+    assert.equal(find('[data-correction-history]').href,
+        'https://studio.invalid/finance/17?review=payments&return_to=patient%2F5&correct_receipt=31#receipt-31');
     for (const [value, code] of [['150.010','RECEIPT_INVALID_AMOUNT'],['450.01','RECEIPT_DUE_EXCEEDED']]) {
         error = code;
         const amount = form.elements.new_amount;

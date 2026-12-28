@@ -32,7 +32,7 @@ foreach ($financialLedgerRows as $ledgerRow):
         <td>
             <div class="patient-record-title" id="ledger-ref-<?= esc($ledgerRow['row_id'], 'attr') ?>"><bdi><?= esc($ledgerRow['reference']) ?></bdi></div>
             <?php if ($settlementPaymentId > 0): ?>
-                <details><summary><?= esc(lang('Finance.technicalDetails')) ?></summary><bdi dir="ltr">#<?= $settlementPaymentId ?></bdi></details>
+                <span><?= esc(lang('Finance.paymentRecordReference')) ?> <bdi dir="ltr">#<?= $settlementPaymentId ?></bdi></span>
             <?php endif ?>
         </td>
         <?php if ($showSources): ?>
@@ -85,11 +85,15 @@ foreach ($financialLedgerRows as $ledgerRow):
                     <?php endif ?>
                 <?php endif; ?>
                 <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $canEditLedger): ?>
+                    <a class="patient-table-action" data-ledger-action="correct"
+                       href="<?= esc($baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt='.$settlementPaymentId.'#receipt-'.$settlementPaymentId, 'attr') ?>"><?= esc(lang('ReceiptLink.editCorrect')) ?></a>
+                    <details><summary><?= esc(lang('ReceiptLink.moreActions')) ?></summary>
                     <?php foreach (!empty($ledgerRow['can_void_settlement']) ? ['refund', 'void'] : ['refund'] as $op):
                         $url = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?')
                             . 'receipt_action='.$op.'&correct_receipt='.$settlementPaymentId.'#receipt-'.$settlementPaymentId; ?>
                         <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= $op ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
                     <?php endforeach ?>
+                    </details>
                 <?php elseif (!empty($ledgerRow['can_correct']) && $canEditLedger): ?>
                     <?php
                     $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';

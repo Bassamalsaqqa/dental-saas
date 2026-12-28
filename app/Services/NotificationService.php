@@ -54,6 +54,14 @@ class NotificationService
             $attempt = $db->table('notification_attempts')->where([
                 'clinic_id' => $clinicId, 'notification_id' => $notificationId, 'channel_type' => 'whatsapp',
             ])->orderBy('id', 'DESC')->get(1)->getRowArray();
+            if (($original['recipient_type'] ?? null) === 'patient' && !WhatsAppClient::PATIENT_TRANSPORT_ENABLED) {
+                throw new \RuntimeException('Patient messaging is unavailable.');
+            }
+            if (in_array($attempt['error_code'] ?? null, ['WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION'], true)
+                || ($attempt['status'] ?? null) === 'sending'
+                || in_array($original['failure_reason'] ?? '', ['WA_SEND_FAILED:WA_OUTCOME_UNKNOWN', 'WA_SEND_FAILED:WA_NETWORK_EXCEPTION'], true)) {
+                throw new \RuntimeException('Check delivery before sending again.');
+            }
             if ($attempt && $attempt['next_retry_at'] !== null && $attempt['next_retry_at'] > date('Y-m-d H:i:s')) {
                 throw new \RuntimeException('Retry is not due yet.');
             }
@@ -123,6 +131,10 @@ class NotificationService
         ?int $jobAuditId = null,
         ?int $parentNotificationId = null
     ): array {
+        if ($channelType === 'whatsapp' && !WhatsAppClient::PATIENT_TRANSPORT_ENABLED
+            && in_array('patient', array_column($recipients, 'type'), true)) {
+            throw new \RuntimeException('Patient messaging is unavailable.');
+        }
         $this->reserve($clinicId, $channelType, count($recipients));
         return $this->recordRecipients(
             $clinicId, $channelType, $recipients, $payload, $initiatedByUserId, $jobAuditId, $parentNotificationId

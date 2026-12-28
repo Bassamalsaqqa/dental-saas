@@ -4,15 +4,17 @@ const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 
 async function check(browser, locale, width, scenario, role, status, supersede) {
-    const fixture = execFileSync('php', ['tests/_support/fixtures/DashboardTodayTablePresenter.php',
-        locale, 'allowed', scenario, role], {encoding:'utf8'});
+    const fixture = language => execFileSync('php', ['tests/_support/fixtures/DashboardTodayTablePresenter.php',
+        language, 'allowed', scenario, role], {encoding:'utf8'});
     const dir = locale === 'ar' ? 'rtl' : 'ltr';
     const styles = ['studio','studio-theme','studio-workspace','studio-forms','studio-create-dialog',
         'studio-dashboard','studio-scale','studio-security','studio-controls'];
-    const html = `<!doctype html><html lang="${locale}" dir="${dir}"><meta charset="utf-8">
+    const render = language => `<!doctype html><html lang="${language}" dir="${language === 'ar' ? 'rtl' : 'ltr'}"><meta charset="utf-8">
         ${styles.map(name => `<link rel="stylesheet" href="/assets/css/${name}.css">`).join('')}
+        <meta name="studio-context" content="fixture-one">
         <script defer src="/assets/js/studio.js"></script>
-        <body id="application"><nav id="studio-nav"></nav><main id="studio-workspace">${fixture}</main></body></html>`;
+        <body id="application"><a class="language-switch" lang="${language === 'ar' ? 'en' : 'ar'}" href="/translated">Language</a><nav id="studio-nav"></nav><main id="studio-workspace">${fixture(language)}</main></body></html>`;
+    const html = render(locale);
     const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width,height:850}});
     page.setDefaultTimeout(3500);
     const errors = [];
@@ -26,6 +28,9 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
     await page.route('**/*', async route => {
         const req = route.request(), url = new URL(req.url());
         if (url.origin !== origin) return route.abort();
+        if (url.pathname === '/detail') return route.fulfill({contentType:'text/html',body:'<main>Detail</main>'});
+        if (url.pathname === '/translated') return route.fulfill({contentType:'text/html',
+            body:render(locale === 'ar' ? 'en' : 'ar')});
         if (url.pathname === '/dashboard') return route.fulfill({contentType:'text/html',body:html});
         if (/^\/assets\/(css|js)\/studio[-\w]*\.(css|js)$/.test(url.pathname))
             return route.fulfill({path:'public' + url.pathname});
@@ -100,6 +105,24 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
         assert.equal(await page.locator('#panel-today .visit-entry:visible').count(), 2);
         assert.equal(await page.locator('#count-completed').innerText(), '1');
         assert(await page.locator('#today-finished').isHidden());
+        if (width === 390) {
+            await page.locator('#tab-upcoming').press('Enter');
+            await page.goto(origin + '/detail');
+            await page.goBack();
+            assert.equal(await page.locator('#tab-upcoming').getAttribute('aria-selected'), 'true');
+            await page.locator('#tab-today').press('Enter');
+            assert.equal(await page.locator('#visit-filter').inputValue(), 'waiting');
+            await page.locator('.language-switch').click();
+            await page.waitForURL(origin + '/translated');
+            assert.equal(await page.locator('#visit-filter').inputValue(), 'waiting');
+            assert.equal(await page.evaluate(() => sessionStorage.getItem('studio.today.language')), null);
+            await page.evaluate(locale => sessionStorage.setItem('studio.today.language',JSON.stringify({
+                marker:'fixture-other-clinic', locale, expires:Date.now()+30000, upcoming:true
+            })),locale);
+            await page.goto(origin + '/dashboard');
+            assert.equal(await page.locator('#tab-today').getAttribute('aria-selected'),'true');
+            assert.equal(await page.locator('#visit-filter').inputValue(),'all');
+        }
     } else {
         const waiting = page.locator('[data-filter=waiting]');
         await waiting.press('Enter');

@@ -58,7 +58,7 @@
 
 /* Text, icons and focus indicators share the active theme's foreground pairs. */
 .studio :is(.button,.icon-button,.nav-link,.command-result,.search-trigger,.studio-icon-action,.studio-row-menu-trigger):focus-visible,
-.studio :is(input,select,textarea,summary,[role=tab]):focus-visible {
+.studio :is(summary,[role=tab]):focus-visible {
     outline: 3px solid var(--color-focus); outline-offset: 2px;
     box-shadow: 0 0 0 2px var(--color-surface);
 }
@@ -85,9 +85,9 @@
 }
 .studio :is(input:not([type]),input[type=search],input[type=text],input[type=email],input[type=url],input[type=tel],input[type=number],input[type=password],textarea,select):not([hidden]):not(.select2-hidden-accessible) {
     color: var(--color-ink); background-color: var(--color-surface);
-    border: 1px solid var(--color-control-border);
+    border: 1px solid var(--field-edge,var(--color-control-border));
 }
-.studio :is(input,textarea,select)[aria-invalid=true] { border-color: var(--color-danger); }
+.studio :is(input,textarea,select)[aria-invalid=true] { --field-edge:var(--color-danger); border-color:var(--field-edge) }
 .studio .clinical-registry .records-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .studio :is(input,textarea)::placeholder { color: var(--color-ink-muted); opacity: 1; }
 
@@ -125,3 +125,24 @@
 
 .reason-choices:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;margin-block-end:8px}
 .reason-choices .button{white-space:normal;overflow-wrap:anywhere;min-height:44px;max-width:100%}
+
+/* Paint a single edge for the edited value. Picker buttons keep their own keyboard focus. */
+.studio :is(input,select,textarea):focus-visible {
+    outline:3px solid var(--color-focus); outline-offset:0; box-shadow:none;
+}
+.studio :is(.studio-date-field,.studio-time-field,.studio-password) {
+    border:1px solid var(--color-control-border); background:var(--color-surface);
+}
+.studio :is(.studio-date-field,.studio-time-field,.studio-password):has(>input[aria-invalid=true]) {
+    border-color:var(--color-danger);
+}
+.studio :is(.studio-date-field,.studio-time-field,.studio-password):has(>input:focus-visible) {
+    outline:3px solid var(--color-focus); outline-offset:0;
+}
+.studio :is(.studio-date-field,.studio-time-field,.studio-password)>input:not([hidden]):not(.select2-hidden-accessible) {
+    border:0; background:transparent; min-height:42px; border-radius:inherit;
+}
+.studio :is(.studio-date-field,.studio-time-field,.studio-password):has(>input:focus-visible)>input:focus-visible {
+    outline:none; box-shadow:none;
+}
+.studio :is(.studio-date-trigger,.studio-time-trigger) { min-width:44px; min-height:44px }

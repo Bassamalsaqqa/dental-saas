@@ -431,7 +431,7 @@ class WhatsApp extends BaseController
                 // entry and change may also contain unrelated messages.
                 $message = array_key_exists('message', $payload) ? $payload['message'] : $payload;
                 $body = $message['text']['body'] ?? null;
-                if (WhatsAppOptOutText::matches($body)) {
+                if (($payload['withdrawal_requested'] ?? false) === true || WhatsAppOptOutText::matches($body)) {
                     $kind = 'VerifyStop';
                 }
             }

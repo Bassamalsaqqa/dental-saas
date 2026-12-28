@@ -186,10 +186,26 @@ final class AppointmentEffectiveSchedule
                 ->where(['clinic_id'=>$clinic, 'scheduled_appointment_id'=>$appointment])->limit(1)->get()->getRowArray();
     }
 
+    private const ENCOUNTER_TABLES = ['examinations', 'clinical_procedures', 'clinical_charge_lines'];
+
+    /** Batched counterpart to hasEncounter for bounded staff assignment pages. */
+    public function encounterIds(int $clinic, array $appointments): array
+    {
+        if (!$appointments) return [];
+        $ids = [];
+        foreach (['prescriptions', ...self::ENCOUNTER_TABLES] as $table) {
+            $key = $table === 'prescriptions' ? 'source_appointment_id' : 'appointment_id';
+            $rows = $this->db->table($table)->select($key)->distinct()->where('clinic_id',$clinic)
+                ->whereIn($key,$appointments)->get()->getResultArray();
+            foreach ($rows as $row) $ids[(int)$row[$key]] = true;
+        }
+        return $ids;
+    }
+
     public function hasEncounter(int $clinic, int $appointment): bool
     {
         if ($this->hasPrescription($clinic, $appointment)) return true;
-        foreach (['examinations', 'clinical_procedures', 'clinical_charge_lines'] as $table) {
+        foreach (self::ENCOUNTER_TABLES as $table) {
             if ($this->db->table($table)->select('id')->where('clinic_id', $clinic)
                 ->where('appointment_id', $appointment)->limit(1)->get()->getRowArray()) {
                 return true;

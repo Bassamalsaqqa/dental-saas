@@ -5,6 +5,7 @@ helper('asset');
 include APPPATH . 'Views/layouts/partials/studio_icons.php';
 $label = static fn(string $key) => esc(lang('Studio.' . $key));
 $targets = [
+    'default_currency'=>'onboarding-currency', 'default_timezone'=>'onboarding-timezone',
     'clinic_name'=>'onboarding-clinic','admin_email'=>'onboarding-email','admin_name'=>'onboarding-admin',
     'admin_password'=>'admin_password','plan_id'=>'onboarding-plan',
 ];
@@ -69,6 +70,20 @@ foreach ($plans as $plan) {
                     <input id="onboarding-clinic" name="clinic_name" dir="auto" minlength="3" maxlength="100"
                            value="<?= $old('clinic_name') ?>" <?= $invalid('clinic_name') ?> required>
                 </div>
+                <?php foreach (['default_currency'=>'pcCurrency', 'default_timezone'=>'pcZone'] as $field=>$caption):
+                    $options = $field === 'default_currency' ? \App\Libraries\PlatformSettingsReview::CURRENCIES : DateTimeZone::listIdentifiers();
+                    $value = $draft[$field] ?? $clinicDefaults[$field] ?? '';
+                ?>
+                    <div class="form-field">
+                        <label for="<?= $targets[$field] ?>"><?= $label($caption) ?> *</label>
+                        <select id="<?= $targets[$field] ?>" name="<?= $field ?>" dir="ltr" required <?= $invalid($field) ?>>
+                            <?php if (!in_array($value, $options, true)): ?><option selected value="">—</option><?php endif ?>
+                            <?php foreach ($options as $option): ?>
+                                <option value="<?= esc($option, 'attr') ?>" <?= $option === $value ? 'selected' : '' ?>><?= esc($option) ?></option>
+                            <?php endforeach ?>
+                        </select>
+                    </div>
+                <?php endforeach ?>
             </section>
             <section class="form-section">
                 <header><h2><?= $label('platformInitialAdmin') ?></h2></header>
@@ -115,8 +130,9 @@ foreach ($plans as $plan) {
         <aside class="form-section platform-onboarding-finish">
             <h2><?= $label('platformCreateWorkspace') ?></h2>
             <p><?= $label('platformProvisionHelp') ?></p>
+            <p><?= $label('pcSetupHelp') ?></p>
             <dl>
-                <?php foreach (['clinic_name'=>'platformClinic','admin_name'=>'platformInitialAdmin','plan_id'=>'planName'] as $key=>$title): ?>
+                <?php foreach (['clinic_name'=>'platformClinic','admin_name'=>'platformInitialAdmin','plan_id'=>'planName','default_currency'=>'pcCurrency','default_timezone'=>'pcZone'] as $key=>$title): ?>
                     <div>
                         <dt><?= $label($title) ?></dt>
                         <dd><bdi data-onboarding-review="<?= $key ?>">—</bdi></dd>

@@ -79,8 +79,8 @@ for (const review of $$('dialog [data-command-review]')) {
     });
 }
 window.addEventListener('pageshow', event => {
-    if (!event.persisted || !document.querySelector('#directory-panel, .calendar-workspace')) return;
-    if (document.querySelector('dialog[open]')) return;
+    if (!event.persisted || !document.querySelector('#directory-panel, .calendar-workspace, #clinical-registry')) return;
+    if (document.querySelector('dialog[open]:not(#clinical-context)')) return;
     const main = document.getElementById('main');
     if (main) main.inert = true;
     location.reload();
@@ -131,8 +131,11 @@ document.addEventListener('click', event => {
 window.StudioReturnFocus = (dialog, opener, fallback) => {
     const active = document.activeElement;
     if (dialog.open || (active !== document.body && !dialog.contains(active) && !active?.closest('dialog:not([open])'))) return;
-    const target = opener?.isConnected && !opener.closest('dialog:not([open])') ? opener : fallback;
-    target?.focus();
+    for (const target of [opener, fallback]) {
+        if (!target?.isConnected || target.closest('dialog:not([open]),[inert],[hidden]') || target.matches(':disabled')) continue;
+        target.focus();
+        if (document.activeElement === target) break;
+    }
 };
 const boundDialogs = new WeakSet();
 function bindDialog(d) {

@@ -95,7 +95,9 @@ final class WhatsAppStaffDirectory
         return [[
             'actor' => $actor, 'clinic' => $clinic, 'sender_digest' => $sender, 'number' => $number,
             'clinicNow' => $now, 'patientMatches' => 0,
-            'dailySummary' => fn(string $intent, string $locale) => $this->summary($clinic, $now->format('Y-m-d'), $intent, $locale),
+            'dailySummary' => fn(string $intent, string $locale) => in_array($intent, ['remaining','tomorrow'], true)
+                ? ClinicAssistantReads::visits(new \App\Models\AppointmentModel($this->db), $clinic, $now, $intent, $locale === 'ar')
+                : $this->summary($clinic, $now->format('Y-m-d'), $intent, $locale),
             'uniqueStaff' => true, 'activeMember' => true, 'clinicSelected' => true,
             'enabled' => $approval['enabled'] ?? false, 'entitled' => $approval['entitled'] ?? false,
             'canReceive' => $approval['canReceive'] ?? false,

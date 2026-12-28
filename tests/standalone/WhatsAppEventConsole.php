@@ -22,6 +22,8 @@ namespace {
         ['message:text', ['message'=>['text'=>['body'=>'توقف مؤقت']]], 'MessageEvent'],
         ['message:audio', ['message'=>['text'=>['body'=>'STOP']]], 'MessageEvent'],
         ['private_kind', [], 'OtherEvent'],
+        ['message:text', ['withdrawal_requested'=>true], 'VerifyStop'],
+        ['message:text', ['withdrawal_requested'=>'false'], 'MessageEvent'],
         ['message:inbound', ['message'=>['text'=>['body'=>['STOP']]]], 'MessageEvent'],
     ] as $i => [$type,$data,$kind]) {
         $time = $i ? 'private_time' : '2026-12-01 17:04:05';
@@ -91,7 +93,7 @@ namespace {
         (new FixtureView())->render($result['rows']);
         $html = ob_get_clean();
         if (str_contains($html,'private_') || !str_contains($html,'WA-41')
-            || substr_count($html,$strings['woVerifyReason']) !== 3) throw new RuntimeException('Rendered diagnostic');
+            || substr_count($html,$strings['woVerifyReason']) !== 4) throw new RuntimeException('Rendered diagnostic');
         if (($argv[1] ?? '') === $locale) {
             $dir = $locale === 'ar' ? 'rtl' : 'ltr';
             echo "<!doctype html><html lang='$locale' dir='$dir'><meta charset='utf-8'><link rel='stylesheet' href='https://fixture.invalid/assets/css/studio.css'>", $html;

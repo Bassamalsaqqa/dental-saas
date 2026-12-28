@@ -65,6 +65,7 @@
     <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
     <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
 <?php endif ?>
+<?php require __DIR__.'/partials/assigned_visits.php'; ?>
 <div class="staff-profile-layout">
 <?php
 $created = $viewedUser->created_on ?? $viewedUser->created_at ?? null;
@@ -430,6 +431,7 @@ if ($facts = array_filter($facts)): ?>
 <?= view('users/partials/role_access', [
     'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
     'choices'=>$roleChoices ?? [], 'names'=>array_column($assignable_roles ?? [],'name','id'),
+    'currentGrants'=>$effectiveAccess, 'originalRole'=>$current_role_id ?? null, 'saved'=>$viewedUser->additional_roles ?? [],
     'selected'=>$current_role_id ?? 0, 'checked'=>$viewedUser->additional_roles ?? [],
     'loginPaused'=>$globallyDisabled,
     'multipleRoles'=>!empty($multipleRoles) && !empty($viewedUser->email),

@@ -234,8 +234,9 @@ class ClinicSubscriptionModel extends TenantAwareModel
         }
 
         $status = (string) ($sub['status'] ?? '');
-        if ($status !== 'active') {
-            return ['is_valid' => false, 'reason' => strtoupper($status ?: 'NONE')];
+        if (!in_array($status, ['active', 'expired'], true)) {
+            // Other states never qualify for the expired administrator recovery exception.
+            return ['is_valid' => false, 'reason' => strtoupper($status) === 'EXPIRED' ? 'INVALID_STATUS' : strtoupper($status ?: 'NONE')];
         }
 
         $now = $nowUtc ?? time();
@@ -259,10 +260,12 @@ class ClinicSubscriptionModel extends TenantAwareModel
             $days = filter_var($sub['grace_days'] ?? 0, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0,'max_range'=>65535]]);
             if ($days === false) return ['is_valid'=>false, 'reason'=>'INVALID_GRACE'];
             $until = $endTs + $days * 86400;
+            if ($status === 'expired' && $now < $until) return ['is_valid'=>false, 'reason'=>'INVALID_TERM'];
             if ($now < $until) return ['is_valid'=>true, 'reason'=>'GRACE', 'until'=>$until];
             return ['is_valid' => false, 'reason' => 'EXPIRED'];
         }
 
+        if ($status === 'expired') return ['is_valid'=>false, 'reason'=>'INVALID_TERM'];
         return ['is_valid' => true, 'reason' => 'ACTIVE'];
     }
 

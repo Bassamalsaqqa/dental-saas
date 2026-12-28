@@ -82,6 +82,18 @@ namespace App\Models {
             return $GLOBALS['member'];
         }
     }
+    class NotificationModel extends EmptyRows {
+        private array $filters = [];
+        public function select(...$args) {
+            check($args === ['id, created_at, failure_reason'], 'No recipient or payload in support read');
+            return $this;
+        }
+        public function where(...$args) { $this->filters[$args[0]] = $args[1]; return $this; }
+        public function findAll($limit = null) {
+            check($limit === 100 && $this->filters['clinic_id'] === 23 && $this->filters['status'] === 'failed', 'Bounded clinic failures');
+            return array_values(array_filter($GLOBALS['queue'], fn($row) => !isset($this->filters['id']) || $this->filters['id'] === $row['id']));
+        }
+    }
     class PlanModel extends EmptyRows {}
     class SettingsModel extends EmptyRows {}
     class ControlPlaneInvoiceModel extends EmptyRows {
@@ -166,7 +178,7 @@ namespace {
         throw new ErrorException($message, 0, $level, $file, $line);
     });
     define('APPPATH', dirname(__DIR__, 2) . '/app/');
-    foreach (['Libraries/ImpersonationVisit', 'Libraries/FormRetry', 'Libraries/PlatformFormResult', 'Services/PlatformAccountResult',
+    foreach (['Services/SettingsService', 'Libraries/PlatformSettingsReview', 'Services/PlatformPlanEditor', 'Libraries/ImpersonationVisit', 'Libraries/FormRetry', 'Libraries/PlatformFormResult', 'Services/PlatformAccountResult',
         'Libraries/RecordChanged', 'Services/PlatformAccountReview', 'Services/PlatformAccountActions', 'Libraries/WhatsAppNavigation', 'Services/WhatsAppWorkflowService', 'Services/WhatsAppPolicyEditor', 'Models/ClinicSubscriptionModel', 'Services/LocaleResolverService', 'Controllers/ControlPlane/Clinics',
         'Services/ClinicService', 'Services/PlatformClinicPreview', 'Controllers/ControlPlane/Entry', 'Controllers/ControlPlane',
         'Libraries/StudioContext', 'Libraries/PlatformNavigation',
@@ -342,6 +354,52 @@ namespace {
         foreach (['Studio', 'UI', 'PlatformAccount', 'SubscriptionReview'] as $group) $messages[$locale][$group] = require APPPATH . "Language/$locale/$group.php";
     }
     foreach (['en', 'ar'] as $locale) {
+        $session->data = $global;
+        $setup = view('control_plane/onboarding/create_clinic', [
+            'plans'=>[['id'=>4, 'name'=>'Starter', 'status'=>'active', 'limits_json'=>'{}', 'features_json'=>'{}']],
+            'errors'=>[], 'problem'=>null, 'clinicDefaults'=>App\Libraries\PlatformSettingsReview::DEFAULTS['Defaults'],
+            'draft'=>['default_currency'=>'JOD', 'default_timezone'=>'Asia/Amman'],
+        ]);
+        check(str_contains($setup, 'value="JOD" selected') && str_contains($setup, 'value="Asia/Amman" selected')
+            && str_contains($setup, lang('Studio.pcSetupHelp')) && str_contains($setup, 'data-onboarding-review="default_currency"'),
+            'Retain reviewed time zone and currency on retry');
+        $clinic['status'] = 'active';
+        $sub = ['end_at'=>'2020-01-01 00:00:00'] + $valid;
+        $queue = [
+            ['id'=>3, 'created_at'=>'2021-01-02', 'failure_reason'=>'CHANNEL_NOT_READY_AT_DISPATCH'],
+            ['id'=>2, 'created_at'=>'2021-01-01', 'failure_reason'=>'PRIVATE DETAILS'],
+        ];
+        $snapshot = [$sub, $queue];
+        $reads = $events = [];
+        $request->post = ['action'=>'start'];
+        $support = $controller->support(23);
+        $visit = session('platform_review');
+        check($visit['operator'] === 7 && $visit['clinic'] === 23 && $visit['expires'] > time()
+            && session('global_mode') && !session('active_clinic_id') && !session('is_impersonating')
+            && str_contains($support, lang('Studio.pcReviewChannel')) && !str_contains($support, 'PRIVATE DETAILS')
+            && str_contains($support, csrf_field()), 'Expired review stays redacted and outside tenant mode');
+        $request->post = ['action'=>'check','case'=>$locale === 'ar' ? '٣' : '3','visit'=>$visit['id']];
+        $result = $controller->support(23);
+        check(str_contains($result, '#3 ·') && !str_contains($result, '#2 ·'), 'Exact failed message');
+        concealed(fn() => $controller->support(24));
+        $session->set('user_id', 8);
+        concealed(fn() => $controller->support(23));
+        $session->set('user_id', 7);
+        $authorized = false;
+        concealed(fn() => $controller->support(23));
+        $authorized = true;
+        $clinic['status'] = 'suspended';
+        concealed(fn() => $controller->support(23));
+        $clinic['status'] = 'active';
+        $session->set('platform_review', ['expires'=>time()] + $visit);
+        concealed(fn() => $controller->support(23));
+        $session->set('platform_review', $visit);
+        $request->post['action'] = 'end';
+        check($controller->support(23)->url === '/controlplane/clinics/23#clinic-access' && !session('platform_review')
+            && array_column($events, 0) === ['clinic_support_start','clinic_support_check','clinic_support_end']
+            && $events[2][1]['metadata']['visit_id'] === hash('sha256', $visit['id']) && [$sub, $queue] === $snapshot, 'Audited exit, unchanged standing and queue');
+        concealed(fn() => $controller->support(23));
+        $request->post = [];
         $session->data = ['user_id'=>7, 'global_mode'=>false, 'active_clinic_id'=>'23', 'active_clinic_membership_id'=>13];
         $sub = $valid;
         $role = 4;
@@ -394,8 +452,9 @@ namespace {
             && session('active_clinic_membership_id') === 13 && session('controlplane_return_clinic_id') === null
             && array_column($events, 0) === ['surface_get', 'global_enter', 'global_exit'], 'Audited return to verified membership');
         $events = [];
-        $switch->request->post = $entryFields;
-        $switch->enter();
+        staleSwitch($switch, 'enter', $entryFields);
+        $switch->request->post = switchForm($entry->index(), 'enter');
+        check($switch->enter()->url === '/controlplane/dashboard', 'Fresh visit may reenter');
         $role = null;
         $reads = [];
         $header = platformToolbar();
@@ -427,7 +486,7 @@ namespace {
         check(!str_contains($header, '#23') && !str_contains($header, '&lt;Test&gt;')
             && str_contains($header, lang('Studio.platformClinicSelection')), 'Lost membership gives no saved clinic details');
         $switch->request->post = switchForm($header, 'exit');
-        check($switch->exit()->url === '/clinic/select' && array_column($events, 0) === ['global_enter', 'global_exit'],
+        check($switch->exit()->url === '/clinic/select' && array_column($events, 0) === ['surface_get', 'global_enter', 'global_exit'],
             'Selector fallback and audited transitions');
         $lookups = [];
         foreach ([null, '23abc', [23], true, -1] as $candidate) {
@@ -700,6 +759,14 @@ namespace {
                 && $events[$count][0] === 'impersonation_end' && $events[$count][1]['metadata']['clinic_id'] === $id,
                 'Only the current visit ended');
         }
+        $clinic['status'] = 'active';
+        $request->post = ['clinic_id'=>23, 'return_detail'=>'1'];
+        $controller->impersonate();
+        $trace = end($events)[1]['metadata']['visit_id'];
+        $token = App\Libraries\ImpersonationVisit::forForm();
+        check($trace !== $token && submitExit(['impersonation_visit'=>$token])->url === '/controlplane/clinics/23'
+            && end($events)[1]['metadata']['visit_id'] === $trace, 'Return to the same clinic with linked audit events');
+        $clinic['status'] = 'suspended';
         // A session opened before visit IDs existed can recover on a fresh authorized page.
         $session->data = $entered;
         $session->remove(['impersonation_visit', 'active_clinic_id']);

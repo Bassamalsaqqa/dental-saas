@@ -770,6 +770,13 @@ class RoleModel extends Model
         return compact('rows', 'total', 'page', 'pages');
     }
 
+    /** Same active assignments as the clinic directory, including eligible extra duties. */
+    public function clinicAssignmentCount(array $role, int $clinic): ?int
+    {
+        if ($clinic < 1 || (int) ($role['clinic_id'] ?? 0) !== $clinic) return null;
+        return $this->directoryCounts([$role], $clinic, false)[0]['user_count'] ?? null;
+    }
+
     private function directoryCounts(array $roles, ?int $clinic, bool $platform): array
     {
         $ids = array_column($roles, 'id');
@@ -963,12 +970,12 @@ class RoleModel extends Model
         return (bool)$this->db->query('SELECT id FROM clinic_membership_roles WHERE role_id=? LIMIT 1'.$suffix, [$id])->getRowArray();
     }
 
-    public function updateWithPermissions($id, $roleData, $permissions, array $expected, string $revision, ?bool &$restricted = null)
+    public function updateWithPermissions($id, $roleData, $permissions, array $expected, string $revision, ?bool &$restricted = null, ?bool &$roster = null)
     {
-        $restricted = false;
+        $restricted = $roster = false;
         $clinic = $expected['clinic_id'];
         $slug = $roleData['slug'] ?? $expected['slug'];
-        return $this->withRoleWrite($clinic, $slug, function ($target) use ($id, $roleData, $permissions, $expected, $clinic, $revision, &$restricted) {
+        return $this->withRoleWrite($clinic, $slug, function ($target) use ($id, $roleData, $permissions, $expected, $clinic, $revision, &$restricted, &$roster) {
             $current = $clinic === null
                 ? $this->lockedGlobalRole($expected['slug'])
                 : $this->db->query('SELECT * FROM roles WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinic, $id])->getRowArray();
@@ -990,6 +997,10 @@ class RoleModel extends Model
                     $restricted = true;
                     return false;
                 }
+            }
+            if ((new \App\Services\ClinicDutyImpact($this->db))->removesRoster($current, $roleData + $current)) {
+                $roster = true;
+                return false;
             }
             // Edit forms keep the current grants when no boxes are selected.
             return $this->update($id, $roleData) && (!$permissions || $this->assignPermissions($id, $permissions));

@@ -17,7 +17,7 @@ final class WhatsAppDeliveryEvidence
             // Query the ledger itself so an unclaimed test supersedes older receipts.
             $marker = "JSON_EXTRACT(IF(JSON_VALID(payload_json), payload_json, '{}'), '$.control_plane_test')";
             $row = (new NotificationModel())
-                ->select('status')
+                ->select('status, failure_reason')
                 ->forClinic($clinicId)
                 ->where('channel_type', 'whatsapp')
                 ->where('recipient_type', 'external')
@@ -44,7 +44,7 @@ final class WhatsAppDeliveryEvidence
 
         try {
             $row = (new NotificationAttemptModel())
-                ->select('status')
+                ->select('status, error_code')
                 ->forClinic($clinicId)
                 ->where('channel_type', 'whatsapp')
                 ->orderBy('id', 'DESC')
@@ -61,6 +61,14 @@ final class WhatsAppDeliveryEvidence
     {
         if ($row === null) {
             return 'none';
+        }
+
+        if (!in_array($row['status'] ?? '', ['delivered', 'read'], true)
+            && in_array($row['error_code'] ?? $row['failure_reason'] ?? '', [
+                'WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION',
+                'WA_SEND_FAILED:WA_OUTCOME_UNKNOWN', 'WA_SEND_FAILED:WA_NETWORK_EXCEPTION',
+            ], true)) {
+            return 'uncertain';
         }
 
         return match ($row['status'] ?? null) {

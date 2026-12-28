@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\ClinicChannelSettings;
+use App\Services\WhatsAppClient;
 
 class ClinicNotificationChannelModel extends TenantAwareModel
 {
@@ -128,6 +129,55 @@ class ClinicNotificationChannelModel extends TenantAwareModel
             $this->db->transRollback();
             throw $error;
         }
+    }
+
+    public function whatsAppOwner(string $phoneNumberId, bool $isPlatform): int
+    {
+        $rows = $this
+            ->withoutTenantScope()
+            ->where('channel_type', 'whatsapp')
+            ->findAll();
+
+        $owner = 0;
+        $platformCandidate = 0;
+        foreach ($rows as $row) {
+            $clinicId = (int) ($row['clinic_id'] ?? 0);
+            if ($clinicId <= 0) {
+                continue;
+            }
+
+            $encoded = $row['config_encrypted'] ?? null;
+            if ($encoded === null || $encoded === '') {
+                continue;
+            }
+
+            // An unreadable channel could be a second owner of this sender.
+            $config = $this->decodeConfigRow($row);
+            if ($config === null) {
+                return 0;
+            }
+
+            // Historical platform fallback traffic can still produce callbacks.
+            // A potential fallback is a veto only, never evidence of ownership.
+            if ($isPlatform && $config !== []) {
+                if ($platformCandidate !== 0 && $platformCandidate !== $clinicId) {
+                    return 0;
+                }
+                $platformCandidate = $clinicId;
+            }
+            $configured = WhatsAppClient::configuredSender($config);
+            if ($configured === null) {
+                return 0;
+            }
+            if ($configured !== '' && hash_equals($configured, $phoneNumberId)) {
+                if ($owner !== 0 && $owner !== $clinicId) {
+                    return 0;
+                }
+                $owner = $clinicId;
+            }
+        }
+
+        return $owner;
     }
 
     public function decodeConfigRow(array $row): ?array

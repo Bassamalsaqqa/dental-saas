@@ -38,6 +38,15 @@
 </ul>
 </section>
 <?php endif; ?>
+<?php if ($roleEditing && ($rolesRoute ?? '') === 'roles'): ?>
+<p class="form-notice"><?= esc(lang('UserRole.sharedDuty')) ?>
+    <?php if (!empty($assignmentCount) && has_permission('users', 'view')): ?>
+        <a class="button secondary" href="<?= esc(base_url('users?status=active&role='.(int)$role['id']), 'attr') ?>"><?= esc(lang('UserRole.teamHeading')) ?> · <?= (int)$assignmentCount ?></a>
+    <?php else: ?>
+    <bdi><?= isset($assignmentCount) ? (int)$assignmentCount : esc(lang('UI.settingsUnavailable')) ?></bdi>
+    <?php endif ?>
+</p>
+<?php endif ?>
 <?= view('roles/partials/studio_form',['record_revision'=>$record_revision??null,'roleEditing'=>$roleEditing,'role'=>$role??[],'permissions'=>$permissions??[],'role_permissions'=>$role_permissions??[],'rolesRoute'=>$rolesRoute??'roles','return_to'=>$return_to??null]) ?>
 </div>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer>

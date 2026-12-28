@@ -575,6 +575,38 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0, $db->transDepth);
     }
 
+    public function testDeactivationRechecksVisitsBookedAfterReview(): void
+    {
+        $this->login();
+        $doctor = $this->providers[0];
+        $membership = fn() => $this->db->table('clinic_users')
+            ->where(['clinic_id'=>$this->clinic, 'user_id'=>$doctor])->get()->getRowArray();
+        $before = $membership();
+        $revision = \App\Services\MembershipReview::of($before);
+        $service = new ClinicMembershipService(db: $this->db);
+        $deactivate = fn() => $service->updateStatus($this->clinic, $doctor, 'inactive', $this->actor, $revision);
+
+        // A receptionist books the clinician while the team form is open.
+        $this->db->table('appointments')->insert($this->payload() + [
+            'clinic_id'=>$this->clinic, 'appointment_id'=>$this->prefix, 'created_by'=>$this->actor,
+        ]);
+        $appointment = (int)$this->db->insertID();
+        $result = $deactivate();
+        self::assertFalse($result['success']);
+        self::assertSame('assigned_visits', $result['code']);
+        self::assertSame($before, $membership());
+        self::assertSame(0, $this->db->transDepth);
+
+        // A separately resolved visit no longer blocks a reviewed departure.
+        $this->db->table('appointments')->where(['clinic_id'=>$this->clinic,'id'=>$appointment])
+            ->update(['status'=>'cancelled']);
+        $result = $deactivate();
+        self::assertTrue($result['success'], $result['code'] ?? '');
+        self::assertSame('inactive', $membership()['status']);
+        self::assertSame($doctor, (int)$this->db->table('appointments')
+            ->where(['clinic_id'=>$this->clinic,'id'=>$appointment])->get()->getRow('provider_user_id'));
+    }
+
     public function testPrescriptionOnlyEncounterPreservesTheVisitAndPatient(): void
     {
         $clinic = $this->clinic;
@@ -597,6 +629,17 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertFalse($policy::batchEvaluate($this->db, $clinic, [$visit])[$appointment]);
         $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
         self::assertTrue($schedule->hasPrescription($clinic, $appointment));
+        $impact = new \App\Services\ClinicDutyImpact($this->db);
+        $this->db->transBegin();
+        try {
+            $this->db->table('appointments')->where(['id'=>$appointment,'clinic_id'=>$clinic])
+                ->update(['appointment_date'=>'2025-01-01','status'=>'confirmed']);
+            self::assertTrue($impact->blocks($clinic,$this->providers[0]));
+            self::assertContains($appointment,array_map('intval',array_column($impact->visits($clinic,$this->providers[0]),'id')));
+            self::assertSame([], $impact->visits($this->otherClinic, $this->providers[0]));
+        } finally {
+            $this->db->transRollback();
+        }
         self::assertNull($this->removeVisit(new \App\Models\AppointmentModel($this->db), $clinic, $appointment));
         self::assertFalse($schedule->hasPrescription($this->otherClinic, $appointment));
         $operations = config('ClinicOperations');

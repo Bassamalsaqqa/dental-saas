@@ -477,6 +477,21 @@ class Users extends BaseController
         return $this->retryStaff('users/create?from='.$from, $fields, $errors, $message, $reviewedRole);
     }
 
+    private function visitReview(int $clinic, int $person, bool $profile): array
+    {
+        if (!has_permission('appointments', 'view') || (!has_permission('users', 'edit') && !has_permission('users', 'delete'))) {
+            return [];
+        }
+        $data = ['refreshVisits'=>site_url('users/'.$person.($profile ? '?tab=profile' : '/edit')).'#assigned-visits'];
+        try {
+            $data['assignedVisits'] = (new \App\Services\ClinicDutyImpact(db_connect()))->visits($clinic, $person);
+        } catch (\Throwable $e) {
+            log_message('warning', 'STAFF_VISIT_REVIEW_UNAVAILABLE');
+            $data['visitCheckFailed'] = true;
+        }
+        return $data;
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -553,7 +568,8 @@ class Users extends BaseController
             $manageLogin = $localDoctor && has_permission('users','create')
                 && (!$user->email || $user->active || $members->disabledHere((int) $clinicId, (int) $id));
         }
-        $data = [
+        $data = (!$isSelf && $membershipStatus === 'active' && ($workspace['tab'] ?? 'profile') === 'profile'
+            ? $this->visitReview((int)$clinicId, (int)$id, true) : []) + [
             'localDoctor' => $localDoctor,
             'payrollContextBlocked' => $canViewFinance && !$this->inClinic((int) $clinicId),
             'manageLogin' => $manageLogin,
@@ -684,7 +700,9 @@ class Users extends BaseController
         $roleChoices = $doctorDuties = [];
         $roleReviews = MembershipReview::roles($rolesData, null, $doctorDuties, $roleChoices);
         $user->activation_revision = MembershipReview::activation($user->membership_revision, $roleReviews[$currentRoleId] ?? '');
-        $data = [
+        $access = $this->permissionService->tenantAccess((int)$id, (int)$clinicId);
+        $user->currentGrants = MembershipReview::labels($access['grants'] ?? [], $access['teamFinance'] ?? []);
+        $data = ($membershipStatus === 'active' ? $this->visitReview((int)$clinicId, (int)$id, false) : []) + [
             'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties, 'roleChoices'=>$roleChoices,
             'multipleRoles'=>db_connect()->tableExists('clinic_membership_roles'),
             'title' => 'Edit User',

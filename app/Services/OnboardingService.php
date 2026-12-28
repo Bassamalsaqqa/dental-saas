@@ -234,7 +234,7 @@ class OnboardingService
                 throw new \RuntimeException('SUBSCRIPTION_CREATE_FAILED: ' . json_encode($this->subscriptionModel->errors()));
             }
 
-            $this->seedClinicDefaults($clinicId, $clinicData['name'], $userId);
+            $this->seedClinicDefaults($clinicId, $clinicData['name'], $userId, $dto['clinic_defaults'] ?? []);
 
             // H. Audit
             $auditId = $this->auditModel->insert([
@@ -279,10 +279,12 @@ class OnboardingService
     // Private helpers
     // -------------------------------------------------------------------------
 
-    private function seedClinicDefaults(int $clinicId, string $clinicName, int $admin): void
+    private function seedClinicDefaults(int $clinicId, string $clinicName, int $admin, array $selected): void
     {
         $fallback = Review::DEFAULTS['Defaults'] + Review::DEFAULTS['Hours'];
         $values = $this->settingsModel->globalValues(array_keys($fallback), true) + $fallback;
+        // Only new clinics can choose these units. Keep legacy service calls on platform defaults.
+        $selected = array_intersect_key($selected, array_flip(['default_currency', 'default_timezone']));
         $days = $values['default_working_days'];
         foreach ($values as $key => $value) {
             if ($key !== 'default_working_days') {
@@ -297,6 +299,11 @@ class OnboardingService
             throw new \RuntimeException('DEFAULTS_INVALID: Check clinic defaults.');
         }
 
+        if ($selected && (count($selected) !== 2 || !\Config\Services::validation(null, false)
+            ->setRules(array_intersect_key(Review::CLINIC_RULES, $selected))->run($selected))) {
+            throw new \RuntimeException('DEFAULTS_INVALID: Check clinic choices.');
+        }
+        $values = $selected + $values;
         $values['default_working_days'] = array_values(array_unique($days));
         $defaults = ['clinic_name' => $clinicName];
         foreach ($values as $key => $value) $defaults[substr($key, 8)] = $value;
@@ -311,6 +318,9 @@ class OnboardingService
             'updated_at' => $now,
         ];
         foreach ($existing as $row) {
+            if (isset($selected['default_'.$row['setting_key']])) {
+                throw new \RuntimeException('DEFAULTS_INVALID: Conflicting clinic settings.');
+            }
             unset($defaults[$row['setting_key']]);
             if ($row['setting_key'] === $designation) {
                 if (!$adminRow || !$builder->where('clinic_id', $clinicId)->where('id', $row['id'])->update($adminRow)) {

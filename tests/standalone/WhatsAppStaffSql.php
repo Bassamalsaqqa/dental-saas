@@ -53,7 +53,9 @@ $number = '009876';
 $now = new DateTimeImmutable('2026-12-18T19:00:00Z');
 $make = static function (Connection $connection, int $elapsed = 0, ?Closure $clock = null) use ($now): WhatsAppStaffAssistant {
     $now = $now->modify("+$elapsed seconds");
-    return new WhatsAppStaffAssistant(new WhatsAppStaffStore($connection), new App\Services\PermissionService(),
+    $permissions = new App\Services\PermissionService();
+    $permissions->grants['patients.view'] = true;
+    return new WhatsAppStaffAssistant(new WhatsAppStaffStore($connection), $permissions,
         new App\Models\RoleModel(), new App\Services\PlanGuard(), str_repeat('k', 32),
         fn () => ['verified' => true, 'actor' => 42, 'clinic' => 7],
         fn ($clinic, $digest) => [['actor' => 42, 'clinic' => 7, 'sender_digest' => $digest,
@@ -174,8 +176,36 @@ check($token !== null && !$worker->claim(2), 'exclusive claim');
 check($worker->disconnect($number) && !$fresh->disconnect($number), 'revocation');
 $record(4, $fresh->begin($number), 'relink');
 check($inbound($worker, 4) === 'linked', 'new binding');
+foreach ([20=>['كم موعد ضايل اليوم؟', '2026-12-18'],21=>['And tomorrow after four?', '2026-12-19']] as $event=>[$text,$date]) {
+    $record($event, $text, "assistant-$event");
+    check($inbound($worker, $event) === 'queued' && $inbound($fresh, $event) === 'silent', 'assistant event replay');
+    $job = $peer->query('SELECT intent,target_date FROM whatsapp_staff_commands WHERE event_id=?',[$event])->getRowArray();
+    check($job === ['intent'=>'schedule','target_date'=>$date], 'assistant date and staged enum');
+    check($fresh->process($event,$fresh->claim($event),static fn($job)=>[
+        'notification_id'=>200+$event,'status'=>'queued','quotaConfirmed'=>true,'message_digest'=>$job['message_digest'],
+        'clinic_id'=>7,'recipient_type'=>'user','recipient_id'=>42,
+    ]) === 'completed' && $worker->open($event) === '/appointment?date='.$date, 'resolved signed schedule action');
+}
 $never = fn () => throw new LogicException('unexpected handoff');
 check($fresh->process(2, $token, $never) === 'cancelled', 'old revision fenced');
+// Delivery/resume owns the previous command while a different connection admits a follow-up.
+// Reading the completed predecessor must not wait for the handle update under the binding lock.
+$peer->query('UPDATE whatsapp_staff_commands SET delivered=1 WHERE event_id=21');
+$held = $connect();
+check($held->transBegin(), 'hold prior command');
+try {
+    $held->query('SELECT event_id FROM whatsapp_staff_commands WHERE event_id=21 FOR UPDATE');
+    $peer->query('SET SESSION innodb_lock_wait_timeout=1');
+    $record(22, 'طيب احجز أول موعد لنور', 'after-restart');
+    check($inbound($worker, 22) === 'queued', 'concurrent admission while predecessor locked');
+    check((int)$peer->query('SELECT prior_event FROM whatsapp_staff_commands WHERE event_id=22')->getRow('prior_event') === 21,
+        'follow-up uses only the delivered predecessor');
+} finally {
+    $held->transRollback();
+    $held->close();
+    $peer->query('SET SESSION innodb_lock_wait_timeout=DEFAULT');
+}
+
 foreach ([10 => null, 11 => ['status' => 'blocked'], 12 => ['status' => 'queued'],
     13 => ['notification_id' => 4294967296], 14 => ['notification_id' => 4294967295]] as $event => $evidence) {
     $record($event, 'help', "handoff-$event");

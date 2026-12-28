@@ -10,6 +10,7 @@ use App\Models\PlanModel;
 use App\Models\PlanRequestModel;
 use App\Models\UserModel;
 use App\Services\ControlPlaneAuditService;
+use App\Services\PlatformFollowUp;
 
 class Dashboard extends BaseController
 {
@@ -182,7 +183,7 @@ class Dashboard extends BaseController
             ];
         }
 
-        $data = [
+        $data = (new PlatformFollowUp(db_connect()))->overview($nowUtc, $thirtyDaysThreshold) + [
             'title' => lang('Studio.platformOverview'),
             'global_mode' => true,
             'stats' => [

@@ -213,6 +213,9 @@ class RoleController extends BaseController
         ];
         $data['rolesRoute'] = $this->getRolesRoute();
 
+        if ($data['rolesRoute'] === 'roles') {
+            $data['assignmentCount'] = $this->roleModel->clinicAssignmentCount($role, (int) session('active_clinic_id'));
+        }
         return $this->rolePage('edit', $data);
     }
 
@@ -312,7 +315,7 @@ class RoleController extends BaseController
             $values = array_intersect_key($draft, $fields) + ['description'=>null, 'is_medical'=>0, 'is_active'=>1];
             try {
                 $saved = $id
-                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision, $restricted)
+                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision, $restricted, $roster)
                     : $this->roleModel->createWithPermissions($values + [
                         'is_system'=>0, 'clinic_id'=>$clinicId, 'created_by'=>$this->getCurrentUser()->id,
                     ], $draft['permissions']);
@@ -324,6 +327,9 @@ class RoleController extends BaseController
                 if ((int) $error->getCode() !== 1062) throw $error;
                 $saved = false;
                 $errors = $this->roleModel->identityErrors($draft, $clinicId, $id);
+            }
+            if (!empty($roster)) {
+                $errors['is_active'] = 'rosterRestricted';
             }
             if (!empty($restricted)) {
                 $errors['role-categories'] = 'additionalRestricted';
@@ -495,13 +501,13 @@ class RoleController extends BaseController
         }
         try {
             $success = $this->roleModel->updateWithPermissions(
-                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision(), $restricted
+                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision(), $restricted, $roster
             );
         } catch (RecordChanged) {
             return $this->staleRoleAction();
         }
 
-        $message = $success ? lang('Studio.noticeRoleUpdated') : lang($restricted ? 'UserRole.additionalRestricted' : 'UserRole.errorUpdatingRoleStatus');
+        $message = $success ? lang('Studio.noticeRoleUpdated') : lang(!empty($roster) ? 'UserRole.rosterRestricted' : ($restricted ? 'UserRole.additionalRestricted' : 'UserRole.errorUpdatingRoleStatus'));
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['success' => $success, 'message' => $message]);
         }

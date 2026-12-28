@@ -377,7 +377,7 @@ final class FinanceCashReadService
         return $totals;
     }
 
-    private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false): \CodeIgniter\Database\BaseBuilder
+    private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false, bool $patientsOnly = false): \CodeIgniter\Database\BaseBuilder
     {
         [$direct, $payments] = $this->sources($clinic, $start, $end, inflowsOnly: true);
         $normalized = FinanceBookedCurrency::normalizedUnit('booked_currency');
@@ -394,6 +394,10 @@ final class FinanceCashReadService
                 CASE WHEN (finance_transaction_type='expense') = (type IN ('refund','void'))
                      THEN amount ELSE -amount END, {$normalized}", false)
             ->where('type !=', 'adjustment');
+        if ($patientsOnly) {
+            $documents->where('transaction_type', 'payment')->where('patient_id >', 0);
+            $settlements->where('finance_transaction_type', 'invoice')->where('patient_id >', 0);
+        }
         if ($cashEvidence) {
             // Keep receipts.* unchanged for report consumers. A converted base
             // amount alone cannot establish which banknotes were received.
@@ -504,7 +508,7 @@ final class FinanceCashReadService
         if ($this->reportClinic !== null && $clinic !== $this->reportClinic) {
             throw new \LogicException('Report clinic changed.');
         }
-        return $this->consistentRead(function () use ($clinic, $date, $page, $withCount, $drawer) {
+        return ReportSnapshot::read($this->db, function () use ($clinic, $date, $page, $withCount, $drawer) {
             $receipts = $this->ownerDay($clinic, $date, $page, $drawer);
             if ($withCount && isset($receipts['day'])) {
                 try {
@@ -519,7 +523,7 @@ final class FinanceCashReadService
 
     public function drawerSnapshot(int $clinic, string $date): array
     {
-        return $this->consistentRead(function () use ($clinic, $date) {
+        return ReportSnapshot::read($this->db, function () use ($clinic, $date) {
             $reader = new self($this->db, $clinic);
             return [$reader->closingBalances($clinic, $date), $reader->ownerDay($clinic, $date, 0), $reader->ledgerUnit($clinic)];
         });
@@ -557,26 +561,6 @@ final class FinanceCashReadService
         return $gross;
     }
 
-    private function consistentRead(callable $read): ?array
-    {
-        if ($this->db->transDepth !== 0 || !$this->db->transStatus()
-            || !$this->db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-            || !$this->db->transBegin()) {
-            throw new \RuntimeException('Daily receipts require a consistent read.');
-        }
-        try {
-            $result = $read();
-            if (!$this->db->transStatus() || !$this->db->transCommit()) {
-                throw new \RuntimeException('Daily receipts read failed.');
-            }
-            return $result;
-        } finally {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-        }
-    }
-
     private function reportingDayUnit(int $clinic, string $date): ?string
     {
         if ($clinic <= 0 || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
@@ -586,13 +570,48 @@ final class FinanceCashReadService
         return (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
     }
 
-    private function dailyBreakdown(int $clinic, string $date, string $unit): array
+    /** Gross patient payments only. Expense reversals belong to external inflow. */
+    public function dailyPatientReceipts(int $clinic, string $date): ?array
     {
-        $groups = $this->positiveEvents($clinic, $date, $date, true)
-            ->select('booked_currency, BINARY payment_method AS method, custody, received_unit, rate, COUNT(*) AS entries', false)
+        return $this->patientReceiptsBetween($clinic, $date, $date);
+    }
+
+    public function patientReceiptsBetween(int $clinic, string $start, string $end): ?array
+    {
+        if (!ClinicSchedulingSettings::validDate($start) || $start > $end) return null;
+        $unit = $this->reportingDayUnit($clinic, $end);
+        return $unit === null ? null : $this->dailyBreakdown($clinic, $end, $unit, true, $start);
+    }
+
+    private function dailyBreakdown(int $clinic, string $date, string $unit, bool $patientsOnly = false, ?string $start = null): array
+    {
+        return self::receiptTotals($this->receiptGroups($clinic, $start ?? $date, $date, $patientsOnly), $unit);
+    }
+
+    /** One bounded aggregate per requested window, including days with no patient receipts. */
+    public function patientReceiptDays(int $clinic, string $start, string $end): array
+    {
+        if (!ClinicSchedulingSettings::validDate($start) || $start > $end) return [];
+        $unit = $this->reportingDayUnit($clinic, $end);
+        $first = new \DateTimeImmutable($start);
+        if (!$unit || $first->modify('+6 days')->format('Y-m-d') < $end) return [];
+        $days = [];
+        for ($day = $first; $day->format('Y-m-d') <= $end; $day = $day->modify('+1 day')) {
+            $days[$day->format('Y-m-d')] = [];
+        }
+        foreach ($this->receiptGroups($clinic, $start, $end, true, true) as $row) {
+            $days[$row['report_date']][] = $row;
+        }
+        return array_map(static fn(array $groups) => self::receiptTotals($groups, $unit), $days);
+    }
+
+    private function receiptGroups(int $clinic, string $start, string $end, bool $patientsOnly, bool $byDay = false): array
+    {
+        $events = $this->positiveEvents($clinic, $start, $end, true, $patientsOnly);
+        if ($byDay) $events->select('report_date')->groupBy('report_date');
+        return $events->select('booked_currency, BINARY payment_method AS method, custody, received_unit, rate, COUNT(*) AS entries', false)
             ->selectSum('total_amount')->groupBy('booked_currency, method, custody, received_unit, rate')
             ->get()->getResultArray();
-        return self::receiptTotals($groups, $unit);
     }
 
     /** Gross booked receipts and physical cash use different evidence, even when the amounts match. */

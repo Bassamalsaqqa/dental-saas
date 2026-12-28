@@ -57,6 +57,10 @@ class WhatsAppDriver
         }
 
         $payload = json_decode((string) ($notification['payload_json'] ?? '{}'), true) ?? [];
+        if (($payload['control_plane_test'] ?? false) === true
+            && ($payload['reviewed_sender'] ?? null) !== hash('sha256', WhatsAppClient::clinicSenderId($channelConfig))) {
+            return $this->blocked('WA_SENDER_CHANGED', 'Review the clinic sender before testing.');
+        }
         $payload = $this->preparePayload($payload, $channelConfig);
         $transport = $this->sendPayload($clinicId, $channelConfig, $recipient, $payload, $patientId);
 

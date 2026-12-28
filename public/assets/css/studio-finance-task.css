@@ -59,3 +59,44 @@
     }
     .finance-inline-modal-actions button { max-width: 100%; white-space: normal; }
 }
+
+#paymentModal .receipt-amount-row { grid-template-columns: minmax(0, 1fr) minmax(6rem, 28%); }
+.receipt-methods { padding: 0; border: 0; min-inline-size: 0; margin: 0; }
+.receipt-methods legend { font-weight: 600; margin-block-end: 6px; }
+.receipt-methods > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.receipt-methods label {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 10px;
+    border: 1px solid var(--border); border-radius: var(--radius-control); cursor: pointer;
+}
+.receipt-methods label:has(:checked) { background: var(--muted); border-color: var(--primary); }
+.receipt-methods input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+#paymentReceivingAccount { align-self: center; overflow-wrap: anywhere; }
+@media (max-width: 20rem) {
+    #paymentModal .receipt-amount-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Invoice receipts keep the identity, balance and confirmation in view. */
+#paymentModal:has(.receipt-methods) {
+    .finance-task-identity span { color: var(--muted-foreground); }
+    [data-receipt-amount] { font-size: 1.25rem; font-weight: 700; }
+    .receipt-methods label { flex: 1 0 26%; justify-content: center; margin: 0; }
+    .receipt-methods input[type=radio] { flex: none; min-height: 0; padding: 0; }
+    @media (max-width: 40rem) {
+        .finance-task-body { gap: 12px; padding-block: 12px; }
+        .finance-task-context { gap: 6px; padding: 10px; }
+        .finance-task-context dl { gap: 6px; }
+        .finance-task-context[data-current-settlement-facts] > p,
+        #paymentModalDescription:not(:has(.money-warning)) {
+            position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+        }
+        .receipt-methods label { padding: 6px; }
+        .finance-inline-modal-header { padding-block: 8px; }
+        textarea { min-height: 44px; }
+    }
+    @media (min-width: 23rem) and (max-width: 40rem) {
+        .finance-task-context dl { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    }
+    @media (min-width: 40rem) {
+        .receipt-methods label { flex-basis: auto; }
+    }
+}

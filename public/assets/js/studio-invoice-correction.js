@@ -11,7 +11,8 @@
     const confirmEdit = confirm.textContent;
     const back = find('[data-back]');
     const status = find('[role="status"].rl-live-feedback');
-    const history = find('a');
+    const history = find('[data-correction-history]');
+    const historyBase = history.href;
     const actions = document.querySelectorAll('[data-correct-payment]');
     const isolate = value => '\u2068' + value + '\u2069';
     const method = key => Array.from(form.elements.new_method.options).find(option => option.value === key).text;
@@ -34,6 +35,10 @@
         actions.forEach(item => item.disabled = true);
         form.reset();
         const {correctPayment, kind, amount, date, method:key} = button.dataset;
+        const recovery = new URL(historyBase);
+        recovery.searchParams.set('correct_receipt', correctPayment);
+        recovery.hash = 'receipt-' + correctPayment;
+        history.href = recovery.href;
         url = panel.dataset.base + '/' + correctPayment + '/correct';
         find('h3').textContent = button.textContent.trim() + ' · ' + paymentReference(correctPayment);
         find('[data-original]').textContent = receipt(amount, financeBaseCurrency, date, key);
@@ -66,7 +71,7 @@
             target.textContent = text || '';
         };
         const person = identity => identity.map(isolate).join(' · ');
-        line('before', [person(p.source), isolate(p.invoice), receipt(p.amount, p.unit, p.date, p.method)].join(' · '));
+        line('before', [paymentReference(trigger.dataset.correctPayment), person(p.source), isolate(p.invoice), receipt(p.amount, p.unit, p.date, p.method)].join(' · '));
         line('after', [person(p.new.identity), receipt(p.new.amount, p.unit, p.new.date, p.new.method)].join(' · '));
         for (const key of ['due_before','due_after','credit_before','credit_after']) line(key, money(p[key]));
         line('advance', p.new.kind === 'transfer' ? money(p.new.amount) : '');

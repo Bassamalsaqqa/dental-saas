@@ -599,6 +599,119 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame([], $mask->invoke($kiosk, $last, $model->kioskOtherLabels($this->clinic, $number, $last)));
     }
 
+    public function testSyntheticMessagingPermissionTracksDestinationAndWithdrawal(): void
+    {
+        $this->grantPermission('patients', 'edit');
+        $this->login('ar');
+        $db = $this->db;
+        $where = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient];
+        $path = '/patient/'.$this->patient;
+        $form = function () use ($path) {
+            $response = $this->withSession(session()->get())->withHeaders([])->get($path);
+            $response->assertOK();
+            $html = (string)$response->response()->getBody();
+            $fields = [];
+            foreach (['record_revision','permission_revision','rendered_context'] as $name) {
+                self::assertSame(1, preg_match('/whatsapp-permission"[^>]*>.*?name="'.$name.'" value="([a-f0-9]{64})"/s', $html, $matches), $name);
+                $fields[$name] = $matches[1];
+            }
+            return $fields;
+        };
+        $post = function ($data) use ($path) {
+            $this->postWithCsrf($path.'/whatsapp-permission', $data)->assertStatus(302);
+        };
+        $state = function () use ($where, $db) {
+            return (new \App\Services\PatientMessagingPermission($db))->review($this->clinic, $this->patient,
+                $db->table('patient_whatsapp')->where($where)->get()->getRowArray());
+        };
+        try {
+            self::assertTrue($db->table('patient_whatsapp')->insert($where + [
+                'wa_number'=>'+1110000000', 'verified_at'=>'2026-10-02 09:45:00', 'resolution_status'=>'verified',
+            ]));
+            $grant = ['action'=>'grant', 'purposes'=>['appointment_reminder'], 'language'=>'ar','method'=>'written','self'=>'1'];
+            $first = $form();
+            $post($first + ['self'=>'0'] + $grant);
+            self::assertSame([], $state()['granted']);
+            $post($first + $grant);
+            self::assertSame($grant['purposes'], $state()['granted']);
+            self::assertTrue($db->table('patients')->insert([
+                'clinic_id'=>$this->clinic, 'patient_id'=>$this->prefix.'WA', 'first_name'=>'Synthetic',
+                'last_name'=>'Family', 'phone'=>'1110000000', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor,
+            ]));
+            $relative = ['clinic_id'=>$this->clinic, 'patient_id'=>(int)$db->insertID()];
+            try {
+                self::assertTrue($db->table('patient_whatsapp')->insert($relative + ['wa_number'=>'+(111) 000-0000']));
+                self::assertSame([], $state()['granted']);
+                self::assertTrue($db->table('patient_whatsapp')->where($relative)->update(['wa_number'=>'+١١١ ٠٠٠-٠٠٠٠']));
+                self::assertSame([], $state()['granted']);
+            } finally {
+                $db->table('patient_whatsapp')->where($relative)->delete();
+            }
+            $post($first + ['action'=>'withdraw']);
+            self::assertFalse($state()['blocked']);
+            $old = $form();
+            $db->table('patient_whatsapp')->where($where)->update(['wa_number'=>'+1110000001']);
+            self::assertSame([], $state()['granted']);
+            $post($old + $grant);
+            self::assertSame([], $state()['granted']);
+            $post($form() + $grant);
+            $now = new \DateTimeImmutable('2026-12-28T09:00:00Z');
+            $clinic = $this->clinic;
+            $actor = $this->actor;
+            $sim = new \App\Services\PatientWhatsAppSimulation([$clinic=>[
+                'name'=>'Demo', 'manager'=>$actor, 'sender'=>'0000001111', 'account'=>'demo',
+                'reception'=>1, 'verified'=>true, 'subscribed'=>true, 'timezone'=>'UTC',
+                'start'=>'08:00', 'end'=>'17:00', 'time_format'=>'24',
+            ]], 1, new \App\Services\PatientMessagingPermission($db));
+            $sim->platform(1, false);
+            $sim->connect($clinic, $actor, $sim->begin($clinic, $actor, $now), $now);
+            $sim->preferences($clinic, $actor, $grant['purposes'], 60);
+            $visit = ['id'=>1,'clinic_id'=>$clinic,'patient_id'=>$this->patient,'appointment_date'=>'2026-12-28',
+                'appointment_time'=>'10:00:00','schedule_revision'=>1,'status'=>'scheduled'];
+            $contact = ['id'=>$this->patient,'clinic_id'=>$clinic,'number'=>'+1110000001','relationship'=>'self',
+                'authority_verified'=>true,'verified'=>true,'revision'=>1,'exclusive'=>true,'disputed'=>false];
+            $checks = ['entitled'=>true,'plan_capacity'=>true,'call_capacity'=>true,'staffed'=>true,
+                'sender_valid'=>true,'templates'=>['demo'=>['appointment_reminder'=>['ar'=>[
+                    'approved'=>true,'version'=>1,'name'=>'reminder_ar','checked'=>$now,'expires'=>$now->modify('+1 day'),
+                ]]]]];
+            $job = $sim->queue($clinic,$visit,$contact,'appointment_reminder',$now,$checks);
+            $shared = clone $sim;
+            self::assertSame('accepted', $shared->dispatch($clinic,$job,$visit,$contact,$now,$checks,
+                static fn()=>['notification_status'=>'sent','provider_message_id'=>'local-1']));
+            $nextVisit = ['id'=>$visit['id']+1] + $visit;
+            $nextJob = $shared->queue($clinic,$nextVisit,$contact,'appointment_reminder',$now,$checks);
+            try {
+                self::assertTrue($db->table('patient_whatsapp')->insert($relative + ['wa_number'=>'+١١١ ٠٠٠-٠٠٠١']));
+                self::assertSame('ambiguous',$shared->inbound('0000001111','reply',$contact['number'],'change',$now)['status']);
+            } finally {
+                $db->table('patient_whatsapp')->where($relative)->delete();
+            }
+            self::assertSame('REPLY_REVIEW',$shared->dispatch($clinic,$nextJob,$nextVisit,$contact,$now,$checks,
+                static fn()=>self::fail('Held delivery reached transport')));
+            $db->table('patient_whatsapp')->where($where)->update(['wa_number'=>'+١١١ ٠٠٠-٠٠٠١']);
+            $fresh = $form();
+            $post($fresh + ['action'=>'withdraw']);
+            self::assertTrue($state()['blocked']);
+            $attempts = 0;
+            self::assertSame('WITHDRAWN', $sim->dispatch($clinic,$job,$visit,$contact,$now,$checks,
+                static function () use (&$attempts) { ++$attempts; }));
+            self::assertSame(0, $attempts);
+            $post($fresh + $grant);
+            self::assertSame([], $state()['granted']);
+            $db->table('patient_whatsapp')->where($where)->update(['wa_number'=>'+1110000002']);
+            $blocks = new \App\Models\WhatsAppOptoutModel($db);
+            self::assertTrue($blocks->blocksRecipient($clinic, $relative['patient_id'], ['wa_number'=>'1110000001']));
+            self::assertTrue($blocks->blocksRecipient($clinic, $relative['patient_id'], ['wa_number'=>'+1110000001']));
+            self::assertFalse($blocks->blocksRecipient($clinic, $relative['patient_id'], ['wa_number'=>'+1110000002']));
+            self::assertSame(1, $db->table('whatsapp_optouts')->where($where + ['wa_number'=>'+1110000001'])->countAllResults());
+            self::assertSame(3, $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+                'entity_id'=>$this->patient, 'action'=>'wa_permission_demo'])->countAllResults());
+        } finally {
+            $db->table('whatsapp_optouts')->where($where)->delete();
+            $db->table('patient_whatsapp')->where($where)->delete();
+        }
+    }
+
     public function testPatientWhatsAppChangeKeepsWithdrawalsAndRejectsStaleContact(): void
     {
         $db = $this->db;

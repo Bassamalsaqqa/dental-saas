@@ -80,6 +80,10 @@ class Examination extends BaseController
                 : ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0],
         ];
 
+        if (has_permission('examinations', 'view')) {
+            $data += \App\Libraries\PatientHistoryReturn::clinicalSelection($this->request, 'examination');
+            $data['documentation_filter'] = $data['registry_selection']['filter'] ?? $documentationFilter;
+        }
         return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('examination/index', $data));
     }
 
@@ -202,7 +206,12 @@ class Examination extends BaseController
             'return_to'=>is_string($post['return_to'] ?? null) ? $post['return_to'] : null,
             'draft'=>$draft, 'errors'=>$errors, 'error'=>$error,
         ]);
-        return redirect()->to(base_url($path . '?retry=' . $token));
+        $query = ['retry' => $token];
+        if ($path === 'examinations' && is_string($post['return_to'] ?? null)
+            && preg_match('/^examinations\?list_ref=([a-f0-9]{32})$/D', $post['return_to'], $match)) {
+            $query['list_ref'] = $match[1];
+        }
+        return redirect()->to(base_url($path . '?' . http_build_query($query)));
     }
 
     private const MIN_COMPLAINT = 10;
@@ -1084,6 +1093,9 @@ class Examination extends BaseController
             // Get total records count (scoped)
             $totalRecords = $this->examinationModel->countExaminationsByClinic($clinicId);
             
+            $selection = \App\Libraries\PatientHistoryReturn::clinicalPage(
+                $request, 'examination', $searchValue, $start, $length, $orderColumn . ':' . $orderDir, $documentationFilter
+            );
             // If no examinations exist, return empty result
             if ($totalRecords == 0) {
                 return $this->response->setJSON([
@@ -1091,7 +1103,7 @@ class Examination extends BaseController
                     'recordsTotal' => 0,
                     'recordsFiltered' => 0,
                     'data' => []
-                ]);
+                ] + $selection);
             }
             
             $filteredRecords = $searchValue === '' && $documentationFilter === ''
@@ -1130,7 +1142,7 @@ class Examination extends BaseController
                 'recordsTotal' => (string) $totalRecords,
                 'recordsFiltered' => (string) $filteredRecords,
                 'data' => $data
-            ]);
+            ] + $selection);
             
         } catch (\Throwable $e) {
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {

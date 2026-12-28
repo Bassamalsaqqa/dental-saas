@@ -10,4 +10,6 @@ class FinanceCheckout extends BaseConfig
     // camelCase financeCheckout.receiptLinksEnabled is silently ignored).
     // Readers always honor posted history regardless of this switch.
     public bool $receiptLinksEnabled = false;
+    // Server-attested clinic intervals only. Missing configuration keeps reviews read-only.
+    public array $bookingHistory = [];
 }
