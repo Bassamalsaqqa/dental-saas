@@ -169,7 +169,7 @@ namespace {
         $fake = new Fixture($locale);
         $controller = new App\Controllers\ClinicAssistant();
         $controller->request = $fake;
-        $context = ['clinic'=>7,'actor'=>42,'marker'=>'visit','grants'=>$fake->grants];
+        $context = ['clinic'=>7,'actor'=>42,'marker'=>'visit','replay'=>'membership','grants'=>$fake->grants];
         $answer = new ReflectionMethod($controller,'answer');
         $turn = static function ($input) use ($answer,$controller,$fake,&$context) {
             static $token = '';

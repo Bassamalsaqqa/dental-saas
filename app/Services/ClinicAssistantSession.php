@@ -27,7 +27,7 @@ final class ClinicAssistantSession
             new ClinicUserModel(), $permissions))->confirm($clinic)();
         if (!$binding) return null;
         $grants = $permissions->tenantGrants($binding['actor'], $clinic);
-        return $grants ? $binding + ['grants'=>$grants,'marker'=>StudioContext::marker()] : null;
+        return $grants ? $binding + ['grants'=>$grants,'marker'=>StudioContext::marker(), 'replay'=>StudioContext::membershipReplayMarker()] : null;
     }
 
     public static function allows(array $grants, string $intent): bool
@@ -48,7 +48,7 @@ final class ClinicAssistantSession
     /** Only a lookup identity survives a reload. It cannot be used to initiate a write. */
     public static function rememberAttempt(int $invoice, array $draft): void
     {
-        $key = self::KEY.'_attempt_'.$draft['marker'];
+        $key = self::KEY.'_attempt_'.$draft['replay'];
         $prior = session()->getTempdata($key);
         if ($prior && !hash_equals($prior['token_hash'], hash('sha256', $draft['token']))) {
             throw new FinanceSettlementConflict('SETTLEMENT_STALE');
@@ -61,7 +61,7 @@ final class ClinicAssistantSession
 
     public static function reconcile(array $context, mixed $acknowledged): ?array
     {
-        $key = self::KEY.'_attempt_'.$context['marker'];
+        $key = self::KEY.'_attempt_'.$context['replay'];
         $pending = session()->getTempdata($key);
         if (!$pending || !self::allows($context['grants'], 'payment')) return null;
         $invoice = $pending['invoice'];
@@ -105,7 +105,8 @@ final class ClinicAssistantSession
         } catch (\Throwable) {
             $state = null;
         }
-        if (!is_array($state) || ($state['marker'] ?? null) !== $context['marker'] || ($state['day'] ?? null) !== $day
+        if (!is_array($state) || ($state['marker'] ?? null) !== $context['marker']
+            || ($state['replay'] ?? null) !== $context['replay'] || ($state['day'] ?? null) !== $day
             || !is_string($state['token'] ?? null) || !is_int($state['expires'] ?? null) || $state['expires'] <= time()) {
             self::clear();
             return [];
@@ -116,7 +117,7 @@ final class ClinicAssistantSession
     public static function save(array $context, string $day, array $state): string
     {
         $token = bin2hex(random_bytes(24));
-        $record = ['marker'=>$context['marker'],'day'=>$day,'token'=>$token,'expires'=>time()+600] + $state;
+        $record = ['marker'=>$context['marker'],'replay'=>$context['replay'],'day'=>$day,'token'=>$token,'expires'=>time()+600] + $state;
         session()->setTempdata(self::KEY, base64_encode(service('encrypter')->encrypt(json_encode($record, JSON_THROW_ON_ERROR))), 600);
         return $token;
     }

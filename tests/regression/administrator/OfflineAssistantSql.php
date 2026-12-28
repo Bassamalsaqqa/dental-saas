@@ -212,12 +212,12 @@ final class OfflineAssistantSql extends ScheduleImpactFixture
             $held = ClinicAssistantSession::reconcile($context, $reviewed['token']);
             self::assertStringContainsString('#payment-history', $held['path']);
             self::assertArrayNotHasKey('dismiss', $held);
-            self::assertNotEmpty(session()->getTempdata('clinic_assistant_attempt_'.$context['marker']));
+            self::assertNotEmpty(session()->getTempdata('clinic_assistant_attempt_'.$context['replay']));
         } finally {
             $this->db->transRollback();
         }
         self::assertNull(ClinicAssistantSession::reconcile($context, null));
-        self::assertNull(session()->getTempdata('clinic_assistant_attempt_'.$context['marker']));
+        self::assertNull(session()->getTempdata('clinic_assistant_attempt_'.$context['replay']));
         $token = ClinicAssistantSession::save($context, $reviewed['day'], $reviewed);
         $first = $this->submit('payment',['token'=>$token,'amount'=>'9999']);
         $retry = $this->submit('payment',['token'=>$token]);
@@ -229,6 +229,25 @@ final class OfflineAssistantSql extends ScheduleImpactFixture
         self::assertSame(1,$this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance','action'=>'payment'])->countAllResults());
         $totals = (new FinanceCashReadService($this->db))->dailyPatientReceipts($this->clinic,$rows[0]['payment_date']);
         self::assertSame([75.5,0.0],[$totals['total'],$totals['cash']]);
+        // Returning to this membership rotates the visit. A stale draft cannot authorize a payment.
+        foreach (['active_clinic_id', 'active_clinic_membership_id', 'user_id'] as $key) {
+            $original = session($key);
+            session()->set($key, (int)$original + 1);
+            try {
+                $other = ['replay'=>StudioContext::membershipReplayMarker()] + $context;
+                self::assertNull(ClinicAssistantSession::reconcile($other, null));
+            } finally {
+                session()->set($key, $original);
+            }
+        }
+        $switcher = new \App\Services\ClinicService();
+        $home = $switcher->getMembership($this->actor, $this->clinic);
+        $switcher->clearContext();
+        self::assertNull(ClinicAssistantSession::current());
+        $switcher->setContext($home);
+        self::assertNotSame($context['marker'], StudioContext::marker());
+        $this->submit('payment', ['token'=>$token], 409);
+        $token = '';
         $again = $ask($ar ? 'قبضت من نور ٢٠ شيكل كاش' : 'Received from Noor 20 ILS cash');
         self::assertStringContainsString('#receipt-'.$rows[0]['id'], $again['path']);
         self::assertArrayNotHasKey('token', $again);
