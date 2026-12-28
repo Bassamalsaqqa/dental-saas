@@ -56,6 +56,7 @@ $routes->group('controlplane', function ($routes) {
         $routes->post('invoices/(:num)/email', 'ControlPlane\Invoices::email/$1');
         $routes->post('invoices/(:num)/delete', 'ControlPlane\Invoices::delete/$1');
         $routes->get('search/global', 'ControlPlane\Search::global'); // CP-GLASS-03, CP-SEARCH-01
+        $routes->post('clinics/(:num)/support', 'ControlPlane\Clinics::support/$1');
         $routes->post('impersonate', 'ControlPlane\Clinics::impersonate'); // CP-IMP-01
         
         // Users Management (New)

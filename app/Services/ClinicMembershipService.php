@@ -255,6 +255,7 @@ class ClinicMembershipService
             'invalid_role' => 'membershipInvalidRole',
             'membership_inactive' => 'membershipInactiveHelp',
             'membership_changed' => 'membershipChanged',
+            'assigned_visits' => 'assignedVisits',
             'login_paused' => 'pausedDuties',
             'paused_primary' => 'pausedPrimary',
         ];
@@ -901,6 +902,10 @@ class ClinicMembershipService
                 }
             }
 
+            if ($currentRoleId !== $newRoleId && (new ClinicDutyImpact($db))->blocks($clinicId, $targetUserId, $lockedRole)) {
+                return ['success'=>false, 'code'=>'assigned_visits'];
+            }
+
             $updated = $db->table('clinic_users')
                 ->where('id', $membership['id'])
                 ->update([
@@ -1095,6 +1100,10 @@ class ClinicMembershipService
                         'message' => 'Plan user limit reached.',
                     ];
                 }
+            }
+
+            if ($newStatus === 'inactive' && (new ClinicDutyImpact($db))->blocks($clinicId, $targetUserId)) {
+                return ['success'=>false, 'code'=>'assigned_visits'];
             }
 
             $updated = $db->table('clinic_users')

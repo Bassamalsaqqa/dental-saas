@@ -43,6 +43,7 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 </section>
 <?php endif; ?>
 
+<?php require __DIR__.'/partials/assigned_visits.php'; ?>
 <form action="<?= base_url($userEditing?'users/'.(int)$edited_user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $userEditing?'':'data-user-create-form' ?>>
 <?= csrf_field() ?>
 <?= view('components/studio_context') ?>

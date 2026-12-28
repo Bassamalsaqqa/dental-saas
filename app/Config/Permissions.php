@@ -64,7 +64,8 @@ class Permissions
                 'create' => 'Create Transactions',
                 'edit' => 'Edit Transactions',
                 'delete' => 'Delete Transactions',
-                'reports' => 'Financial Reports'
+                'reports' => 'Financial Reports',
+                'export' => 'Export Financial Data'
             ],
             
             // Reports

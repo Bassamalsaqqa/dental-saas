@@ -100,6 +100,9 @@ $renderUnavailable = static function (): void { ?>
   <?php else: ?>
   <?php if ($showSetup): ?>
     <div class="desk-setup">
+      <?php if ($v4Can('settings', 'view') && $v4Can('settings', 'edit') && !session('is_impersonating')): ?>
+        <a class="button secondary" href="<?= base_url('settings?tab=hours') ?>"><?= esc(lang('Studio.pcHoursSetup')) ?></a>
+      <?php endif ?>
       <?php // This partial returns after the setup section. Keep its single resume token and permission checks. ?>
       <?= view('appointment/partials/studio_booking_fields', array_merge($this->getData(), [
           'booking_context' => $deskContext, 'editing' => false, 'bookingReturn' => 'dashboard',

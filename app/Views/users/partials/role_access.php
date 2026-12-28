@@ -32,9 +32,20 @@ $doctor = $choices[$selected]['doctor'] ?? false;
         <?php endif ?>
         <input type="hidden" name="roles_complete" value="1">
     </fieldset>
+    <?php else: ?>
+        <p class="form-help"><?= esc(lang('UserRole.primaryOnly')) ?></p>
+        <?php if (!empty($canCreateRole)): ?>
+            <a class="button secondary" href="<?= esc(site_url('roles/create'), 'attr') ?>"><?= esc(lang('UserRole.fromPreset')) ?></a>
+        <?php endif ?>
     <?php endif ?>
     <p class="form-help" data-doctor-limit <?= $doctor ? '' : 'hidden' ?>><?= esc(lang('UserRole.doctorLimit')) ?></p>
     <p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
+    <?php if (!$paused && isset($originalRole, $choices[$originalRole]) && empty($loginPaused)): ?>
+        <div role="status" data-role-comparison="<?= (int)$originalRole ?>" data-current-grants="<?= esc(json_encode($currentGrants ?? null, JSON_THROW_ON_ERROR), 'attr') ?>">
+            <p hidden><strong><?= esc(lang('UserRole.addedDuty')) ?></strong> <span data-role-added></span></p>
+            <p hidden><strong><?= esc(lang('UserRole.removedDuty')) ?></strong> <span data-role-removed></span></p>
+        </div>
+    <?php endif ?>
     <strong><?= esc(lang('UserRole.effectiveAccess')) ?></strong>
     <p role="status" data-access-summary data-empty="<?= esc(lang('UserRole.noAccess'), 'attr') ?>"><?= esc($access ? implode(' • ', $access) : lang('UserRole.noAccess')) ?></p>
 </div>

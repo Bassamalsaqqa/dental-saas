@@ -19,6 +19,32 @@
 </a>
 </nav>
 </header>
+<section class="form-section">
+    <h2><?= esc(lang('Studio.pcFollowUp')) ?></h2>
+    <form action="<?= base_url('controlplane/clinics') ?>" method="get" class="studio-form">
+        <label class="form-field"><?= esc(lang('Studio.platformFindClinics')) ?>
+            <input type="search" name="q" dir="auto">
+        </label>
+        <button class="button primary"><?= esc(lang('Studio.platformFindClinics')) ?></button>
+    </form>
+    <?php if (isset($checkedAt)): ?>
+        <p><?= esc(lang('Studio.pcChecked')) ?> <bdi dir="ltr"><?= esc($checkedAt) ?> UTC</bdi></p>
+    <?php endif ?>
+    <?php foreach (['AdminIssues'=>$accessIssues ?? null, 'Terms'=>$followUp ?? null, 'Delivery'=>$deliveryIssues ?? null] as $type=>$issues): ?>
+        <h3><?= esc(lang('Studio.pc'.$type)) ?></h3>
+        <?php if (!$issues): ?>
+            <p><?= esc(lang($issues === null ? 'UI.settingsUnavailable' : 'Studio.emptyList')) ?></p>
+        <?php endif ?>
+        <?php foreach ($issues ?? [] as $issue): ?>
+            <p><a class="button secondary" href="<?= base_url('controlplane/clinics/'.(int)$issue['id'].'#clinic-'.($issue['target'] ?? 'support')) ?>">
+                <bdi><?= esc($issue['name']) ?></bdi> · <?= esc(lang('Studio.pcIssue'.($issue['issue'] ?? 'Failed'))) ?>
+                <?php if (isset($issue['total'])): ?><bdi><?= (int)$issue['total'] ?></bdi><?php endif ?>
+            </a>
+            <?php if (isset($issue['date'])): ?><bdi dir="ltr"><?= esc($issue['date']) ?> UTC</bdi><?php endif ?>
+            </p>
+        <?php endforeach ?>
+    <?php endforeach ?>
+</section>
 <section class="platform-overview-band" aria-label="<?= esc(lang('Studio.platformFootprint'),'attr') ?>">
 <a href="<?= base_url('controlplane/clinics') ?>">
 <span>

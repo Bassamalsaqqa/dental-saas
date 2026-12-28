@@ -346,10 +346,10 @@ class PlanGuard
     }
 
     /** Caller holds the clinic lock. Return a private denial code for a new administrator seat. */
-    public function administratorSeatDenial(int $clinicId, ?array $candidate = null): ?string
+    public function administratorSeatDenial(int $clinicId, ?array $candidate = null, ?string $supportVisit = null): ?string
     {
         try {
-            return $this->lockedAdministratorSeatDenial($clinicId, $candidate);
+            return $this->lockedAdministratorSeatDenial($clinicId, $candidate, $supportVisit);
         } catch (\Throwable $failure) {
             // MariaDB ER_CHECKREAD can reject a locking read after a concurrent
             // change to the snapshot. Standing is unverified. Roll back without replay.
@@ -360,7 +360,7 @@ class PlanGuard
         }
     }
 
-    private function lockedAdministratorSeatDenial(int $clinicId, ?array $candidate): ?string
+    private function lockedAdministratorSeatDenial(int $clinicId, ?array $candidate, ?string $supportVisit): ?string
     {
         // The ordinary read only selects a lock candidate. Revalidate after both waits.
         $subscriptions = $this->subscriptionModel->withoutTenantScope();
@@ -379,8 +379,14 @@ class PlanGuard
         $limit = $limits['users_max'] ?? 0;
         $unlimited = in_array($limit, [-1, '-1'], true);
         $used = $unlimited ? 0 : $this->clinicUserModel->countActiveByClinic($clinicId, forUpdate: true);
-        if (!ClinicSubscriptionModel::evaluateStanding($current)['is_valid']) {
-            return 'subscription_inactive';
+        $standing = ClinicSubscriptionModel::evaluateStanding($current);
+        if (!$standing['is_valid']) {
+            // Only a designated administrator repair may use a current support visit.
+            // A cancelled, suspended, missing or malformed term never qualifies.
+            if ($standing['reason'] !== 'EXPIRED' || $supportVisit === null
+                || !ClinicAdminLifecycleService::supportMatches($clinicId, (int)session('user_id'), $supportVisit)) {
+                return 'subscription_inactive';
+            }
         }
         return $unlimited || (is_numeric($limit) && $used + 1 <= $limit) ? null : 'plan_quota_exceeded';
     }

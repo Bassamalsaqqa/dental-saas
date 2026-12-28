@@ -22,11 +22,19 @@ echo '<footer>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-clinic.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-clinic.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<header class="page-title-row clinic-heading">
+<header id="clinic-support" class="page-title-row clinic-heading">
     <div>
         <a class="clinic-back" href="<?= base_url('controlplane/clinics') ?>"><?= $cl('Clinics') ?></a>
         <h1><bdi><?= esc($clinic['name']) ?></bdi></h1>
         <p><?= $clinicState($clinic['status'] ?? 'inactive') ?></p>
+        <p><bdi><?= esc($plan_name ?? '—') ?></bdi> · <?= esc($subscription_summary ?? '—') ?>
+            <?php if (!empty($subscription['end_at'])): ?>
+                · <?= $cl('End') ?> <bdi dir="ltr"><?= esc($subscription['end_at']) ?> UTC</bdi>
+            <?php endif ?>
+        </p>
+        <p><?= $cl('ActiveTeam') ?> <bdi><?= isset($staffCount) ? (int)$staffCount : '—' ?></bdi>
+            · <?= $cl('Doctors') ?> <bdi><?= isset($doctorCount) ? (int)$doctorCount : '—' ?></bdi>
+        </p>
         <details>
             <summary><?= $cl('Identity') ?></summary>
             <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi>
@@ -36,12 +44,30 @@ echo '<footer>
     <?php if (($can_impersonate ?? false) === true): ?>
         <?php $clinicForm('controlplane/impersonate', $cl('EnterClinic')); ?>
         <input type="hidden" name="clinic_id" value="<?= (int) $clinic['id'] ?>">
+        <input type="hidden" name="return_detail" value="1">
         <p data-review-note><?= $cl('SupportHelp') ?></p>
         <?php $clinicEnd($cl('EnterClinic')); ?>
     <?php else: ?>
         <a class="button secondary" href="#clinic-<?= ($clinic['status'] ?? '') === 'active' ? 'subscription' : 'lifecycle' ?>">
             <?= $cl('EnterClinic') ?> · <?= esc(lang('UI.settingsUnavailable')) ?>
         </a>
+    <?php endif ?>
+    <?php if (!empty($supportVisit)): ?>
+        <form class="studio-form" action="<?= base_url($clinicRoute.'/support') ?>" method="post">
+            <?= csrf_field() ?>
+            <input type="hidden" name="visit" value="<?= esc($supportVisit['id'], 'attr') ?>">
+            <p role="status"><?= $cl('ReviewSupport') ?> · <bdi><?= esc($clinic['name']) ?></bdi>
+                · <?= $cl('ReviewOperator') ?> #<?= (int)$supportVisit['operator'] ?>
+                · <?= $cl('ReviewUntil') ?> <bdi dir="ltr"><?= gmdate('Y-m-d H:i:s', $supportVisit['expires']) ?> UTC</bdi></p>
+            <button class="button secondary" name="action" value="check"><?= $cl('ReviewFailed') ?></button>
+            <button class="button secondary" name="action" value="end"><?= $cl('ReviewExit') ?></button>
+        </form>
+    <?php elseif (!empty($can_review)): ?>
+        <form class="studio-form" action="<?= base_url($clinicRoute.'/support') ?>" method="post">
+            <?= csrf_field() ?>
+            <button class="button secondary" name="action" value="start"><?= $cl('ReviewSupport') ?></button>
+            <p class="form-help"><?= $cl('ReviewScope') ?></p>
+        </form>
     <?php endif ?>
 </header>
 <?php if (!empty($platformOutcome['error'])): ?>
@@ -413,6 +439,10 @@ if (!empty($admin_info['roster_only']) && !empty($admin_info['membership'])):
 <?php $clinicForm($clinicRoute.'/admin/restore',$restoreLabel); ?>
 <input type="hidden" name="user_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
 <input type="hidden" name="record_revision" value="<?= esc($adminReviews[$admin_info['admin_user']['id'] ?? 0] ?? '', 'attr') ?>">
+<?php if (!empty($supportVisit)): ?>
+<input type="hidden" name="support_visit" value="<?= esc($supportVisit['id'], 'attr') ?>">
+<p><?= $cl('ReviewRecovery') ?></p>
+<?php endif ?>
 <input type="hidden" name="expected_designated_admin_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
 <p>
 <?= esc(lang('UI.clinicAdminRestoreHelp')) ?>

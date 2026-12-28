@@ -71,7 +71,7 @@ class ClinicAdminLifecycleService
 
     private function lockRoleCandidates(BaseConnection $db, array $slugs): array
     {
-        $rows = $db->query('SELECT id, slug, is_active FROM roles
+        $rows = $db->query('SELECT id, slug, is_active, is_doctor FROM roles
             WHERE clinic_id IS NULL AND slug IN (?, ?) ORDER BY id FOR UPDATE', $slugs);
         if (!$rows) {
             throw new \RuntimeException('Role lock failed');
@@ -630,14 +630,15 @@ class ClinicAdminLifecycleService
         return $db->transDepth === 0 && $db->transStatus();
     }
 
-    private function lockDesignation(BaseConnection $db, int $clinicId): ?array
+    private function lockDesignation(BaseConnection $db, int $clinicId, ?string &$status = null): ?array
     {
         // Lock the whole clinic row before any consistent read. getClinicAdministrator
         // reads its status again under this lock, alongside the review's audit history.
-        $clinic = $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
+        $clinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
         if (!$clinic || !$clinic->getRowArray()) {
             throw new \RuntimeException('Clinic lock unavailable.');
         }
+        $status = $clinic->getRow('status');
         $settings = $db->query(
             'SELECT * FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE',
             [$clinicId, self::SETTING_KEY_DESIGNATED_ADMIN]
@@ -845,6 +846,9 @@ class ClinicAdminLifecycleService
                 return $denial;
             }
 
+            if ((int)$targetMembership['role_id'] !== (int)$adminRole['id'] && (new ClinicDutyImpact($db))->blocks($clinicId, $userId, $adminRole)) {
+                return ['success'=>false, 'code'=>'assigned_visits'];
+            }
             // Promote target user membership to administrator role (do not alter membership status)
             $updated = $this->clinicUserModel->update($targetMembership['id'], [
                 'role_id' => $adminRole['id'],
@@ -1047,6 +1051,11 @@ class ClinicAdminLifecycleService
                     $outcome = 'demoted_to_staff';
                 }
             }
+            if (((int)$targetMembership['role_id'] !== (int)$adminRole['id'] && (new ClinicDutyImpact($db))->blocks($clinicId, $newUserId, $adminRole))
+                || ($changes && $prevMembership['status'] === 'active' && (new ClinicDutyImpact($db))->blocks(
+                    $clinicId, $previousUserId, isset($changes['role_id']) ? $staffRole : null))) {
+                return ['success'=>false, 'code'=>'assigned_visits'];
+            }
             if ($changes && !$this->clinicUserModel->update($prevMembership['id'], $changes)) {
                 throw new \RuntimeException('Failed to update previous administrator membership');
             }
@@ -1107,6 +1116,15 @@ class ClinicAdminLifecycleService
         }
     }
 
+    public static function supportMatches(int $clinic, int $actor, mixed $token): bool
+    {
+        $visit = session('platform_review');
+        return $actor > 0 && session('global_mode') === true && (int)session('user_id') === $actor
+            && is_array($visit) && ($visit['clinic'] ?? null) === $clinic && ($visit['operator'] ?? null) === $actor
+            && ($visit['purpose'] ?? null) === 'clinic_support' && ($visit['expires'] ?? 0) > time()
+            && is_string($token) && $token !== '' && is_string($visit['id'] ?? null) && hash_equals($visit['id'], $token);
+    }
+
     /**
      * Restore an administrator whose clinic membership or authority is degraded.
      * Restore repairs ONLY the designated administrator (Finding 4).
@@ -1121,7 +1139,8 @@ class ClinicAdminLifecycleService
         ?string $reason = null,
         ?int $expectedDesignatedAdminUserId = null,
         bool $fromUserProfile = false,
-        string $revision = ''
+        string $revision = '',
+        ?string $supportVisit = null
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
@@ -1151,7 +1170,12 @@ class ClinicAdminLifecycleService
             // PlanGuard rechecks both IDs under lock before allowing a new seat.
             $candidate = (new ClinicSubscriptionModel($db))->withoutTenantScope()->getCurrentSubscription($clinicId);
             $this->beginMutation($db, $owned);
-            $settingRow = $this->lockDesignation($db, $clinicId);
+            $settingRow = $this->lockDesignation($db, $clinicId, $status);
+
+            if ($supportVisit !== null && (!self::supportMatches($clinicId, $actorUserId, $supportVisit)
+                || $status !== 'active')) {
+                return ['success'=>false, 'code'=>'stale_state'];
+            }
 
             $designatedUserId = $settingRow ? (int) ($settingRow['setting_value'] ?? 0) : 0;
             if ($designatedUserId <= 0) {
@@ -1204,7 +1228,7 @@ class ClinicAdminLifecycleService
 
             // A role-only repair already occupies a seat. Check new seats under the clinic lock.
             if (($membership['status'] ?? null) !== 'active') {
-                $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId, $candidate ?? []);
+                $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId, $candidate ?? [], $supportVisit);
                 if ($denial !== null) {
                     return ['success' => false, 'code' => $denial];
                 }
@@ -1224,6 +1248,10 @@ class ClinicAdminLifecycleService
                 return $denial;
             }
 
+            if ($membership && $membership['status'] === 'active' && (int)$membership['role_id'] !== (int)$adminRole['id']
+                && (new ClinicDutyImpact($db))->blocks($clinicId, $userId, $adminRole)) {
+                return ['success'=>false, 'code'=>'assigned_visits'];
+            }
             if ($membership) {
                 $updatedMem = $this->clinicUserModel->update($membership['id'], [
                     'role_id' => $adminRole['id'],
@@ -1258,6 +1286,7 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/restore",
                 'method' => 'POST',
                 'metadata' => [
+                    'support_visit' => $supportVisit === null ? null : hash('sha256', $supportVisit),
                     'additional_role_ids' => [],
                     'previous_additional_role_ids' => $membership ? MembershipReview::clearLinks($db, (int)$membership['id']) : [],
                     'clinic_id' => $clinicId,

@@ -86,6 +86,18 @@ function manageConfirmations(dialog) {
         }
         action = current;
         const {memberName, memberIdentifier} = button.dataset;
+        const visits = dialog.querySelector('[data-member-review-link]');
+        if (visits) {
+            visits.hidden = true;
+            visits.removeAttribute('href');
+            if (button.dataset.memberReview) {
+                const target = new URL(button.dataset.memberReview, location.href);
+                if (target.origin === location.origin) {
+                    visits.href = target.href;
+                    visits.hidden = false;
+                }
+            }
+        }
         subject.hidden = !memberName;
         subject.querySelector('[data-member-name]').textContent = memberName || '';
         subject.querySelector('[data-member-identifier]').textContent = memberIdentifier || '';
@@ -239,16 +251,38 @@ document.querySelectorAll('[data-role-access]').forEach(panel => {
     const roles = JSON.parse(panel.dataset.roleAccess);
     const summary = panel.querySelector('[data-access-summary]');
     const extras = panel.querySelectorAll('input[type="checkbox"]');
+    const comparison = panel.querySelector('[data-role-comparison]');
+    function grants(id, duties) {
+        const role = roles[id];
+        const result = {...role?.access};
+        for (const duty of duties) {
+            if (role && String(duty) !== id && roles[duty]?.extra) {
+                Object.assign(result, roles[duty][role.doctor ? 'forDoctor' : 'forStaff']);
+            }
+        }
+        return result;
+    }
+    const saved = comparison && JSON.parse(comparison.dataset.currentGrants);
+    function difference(selector, from, against) {
+        const output = comparison.querySelector(selector);
+        const labels = Object.keys(from).filter(key => !Object.hasOwn(against, key)).map(key => from[key]);
+        output.textContent = labels.join(' • ');
+        output.parentElement.hidden = !labels.length;
+    }
     function sync() {
         const role = roles[primary.value];
-        const access = {...role?.access};
         panel.querySelector('[data-doctor-limit]').hidden = !role?.doctor;
         extras.forEach(box => {
             box.disabled = box.value === primary.value;
             box.closest('label').hidden = box.disabled;
             if (box.disabled) box.checked = false;
-            if (role && box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'forStaff']);
         });
+        const access = grants(primary.value, Array.from(extras).filter(box => box.checked).map(box => box.value));
+        if (saved) {
+            comparison.hidden = !role;
+            difference('[data-role-added]', access, saved);
+            difference('[data-role-removed]', saved, access);
+        }
         const help = panel.querySelector('[data-extra-help]');
         if (help) {
             help.hidden = !Array.from(extras).some(box => !box.disabled);

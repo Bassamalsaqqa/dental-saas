@@ -16,6 +16,7 @@
                 <strong><bdi data-member-name></bdi></strong><br><bdi data-member-identifier></bdi>
             </p>
             <p id="management-prompt" data-management-prompt></p>
+            <a class="button secondary" data-member-review-link hidden><?= esc(lang('UserRole.visitReview')) ?></a>
         </div>
         <button type="button" class="icon-button" data-close aria-label="<?= esc(lang('Studio.close')) ?>">
             <?= $studioIcon('close') ?>

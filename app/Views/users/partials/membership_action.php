@@ -18,6 +18,9 @@ $returnDoctor = !$remove && !empty($returnToRoster);
         data-record-revision="<?= esc($change === 'activate' ? ($member->activation_revision ?? '') : ($member->membership_revision ?? ''), 'attr') ?>"
         data-member-name="<?= esc($memberName ?: lang('UserRole.user'), 'attr') ?>"
         data-member-identifier="<?= esc($identifier, 'attr') ?>"
+        <?php if (($remove || $change === 'deactivate') && !empty($memberReview)): ?>
+            data-member-review="<?= esc($memberReview, 'attr') ?>"
+        <?php endif ?>
         data-confirm="<?= esc(lang($prompt), 'attr') ?>"
         <?php if (!$remove): ?>
             data-status="<?= $change === 'activate' ? 1 : 0 ?>"

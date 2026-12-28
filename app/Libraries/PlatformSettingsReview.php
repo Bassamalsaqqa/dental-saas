@@ -5,6 +5,8 @@ namespace App\Libraries;
 /** Each form reads, reviews and writes only its own fields. */
 final class PlatformSettingsReview
 {
+    public const CURRENCIES = ['ILS', 'USD', 'JOD', 'EUR', 'GBP'];
+
     public const CLINIC_RULES = [
         'default_timezone' => 'required|timezone',
         'default_date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',

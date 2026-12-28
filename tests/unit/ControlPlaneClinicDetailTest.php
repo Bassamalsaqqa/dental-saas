@@ -72,7 +72,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         }
         $this->db?->resetTransStatus();
         if ($this->fixtureClinics) {
-            foreach (['clinic_subscriptions', 'settings', 'clinic_users'] as $table) {
+            foreach (['notifications', 'clinic_subscriptions', 'settings', 'clinic_users'] as $table) {
                 $this->db->table($table)->whereIn('clinic_id', $this->fixtureClinics)->delete();
             }
             $this->db->table('clinics')->whereIn('id', $this->fixtureClinics)->delete();
@@ -573,6 +573,16 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testPostRestoreAdminSucceeds(): void
     {
+        $this->restoreScenario(false);
+    }
+
+    public function testExpiredSupportRestoresOnlyAdministratorBeforeSeparateRenewal(): void
+    {
+        $this->restoreScenario(true);
+    }
+
+    private function restoreScenario(bool $expired): void
+    {
         $this->startAdministratorFixture();
         $clinic = $this->createClinic('Restore Ctrl Clinic');
         $user = $this->createUser('ctrl_restore_user', 1);
@@ -599,7 +609,41 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
+        if ($expired) {
+            $id = (int)$clinic['id'];
+            $term = fn() => $this->db->table('clinic_subscriptions')->where('clinic_id', $id)->get()->getRowArray();
+            $this->db->table('clinic_subscriptions')->where('clinic_id', $id)->update([
+                'start_at'=>'2025-01-01 00:00:00', 'end_at'=>'2025-02-01 00:00:00', 'grace_days'=>0,
+            ]);
+            $before = $term();
+            $this->assertSame('EXPIRED', \App\Models\ClinicSubscriptionModel::evaluateStanding($before)['reason']);
+            $support = "/controlplane/clinics/$id/support";
+            $this->db->table('notifications')->insert(['clinic_id'=>$id, 'channel_type'=>'whatsapp',
+                'recipient_type'=>'external','recipient_address'=>'private@example.test','payload_json'=>'{}',
+                'status'=>'failed', 'failure_reason'=>'CHANNEL_NOT_READY_AT_DISPATCH','created_at'=>gmdate('Y-m-d H:i:s')]);
+            $case = (int)$this->db->insertID();
+            $queue = fn() => $this->db->table('notifications')->where('clinic_id', $id)->get()->getResultArray();
+            $failed = $queue();
+            $diagnosis = $this->postWithCsrf($support, ['action'=>'start','case'=>(string)$case], $sessionData);
+            $diagnosis->assertStatus(200);
+            $diagnosis->assertSee(lang('Studio.pcReviewChannel'));
+            $diagnosis->assertDontSee('private@example.test');
+            $sessionData['platform_review'] = session('platform_review');
+            $this->assertSame($id, $sessionData['platform_review']['clinic']);
+            $empty = $this->postWithCsrf($support, ['action'=>'start','case'=>'0'], $sessionData);
+            $empty->assertStatus(200);
+            $empty->assertSee(lang('Studio.pcReviewEmpty'));
+            $this->assertSame($sessionData['platform_review'], session('platform_review'));
+            $detail = $this->withSession($sessionData)->get("/controlplane/clinics/$id");
+            $detail->assertSee(lang('Studio.pcReviewExit'));
+            $detail->assertSee(lang('Studio.pcReviewUntil'));
+        }
+
         [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'restore');
+        if ($expired) {
+            $this->assertSame($sessionData['platform_review']['id'], $fields['support_visit']);
+            $this->assertFalse(ClinicAdminLifecycleService::supportMatches($id + 1, $sessionData['user_id'], $fields['support_visit']));
+        }
         $result = $this->postWithCsrf($route, $fields, $sessionData);
         $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_admin_restored', success: true);
 
@@ -607,6 +651,19 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $m = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user['id'])->first();
         $this->assertSame('active', $m['status']);
         $this->assertSame($adminRoleId, (int) $m['role_id']);
+        if ($expired) {
+            $this->assertSame($failed, $queue());
+            $this->assertSame($before, $term());
+            $this->assertFalse(\App\Models\ClinicSubscriptionModel::evaluateStanding($term())['is_valid']);
+            $this->postWithCsrf($support, ['action'=>'end','visit'=>$fields['support_visit']], $sessionData)->assertStatus(302);
+            $this->assertNull(session('platform_review'));
+            $renew = (new \App\Services\ControlPlaneSubscriptionService())->extendSubscription(
+                $id, 'monthly', $sessionData['user_id'], $before['end_at'],
+                $before['updated_at'] ?? \App\Services\ControlPlaneSubscriptionService::TOKEN_NULL,
+                expectedSubscriptionId:(int)$before['id'], renewToday:true);
+            $this->assertTrue($renew['success'], $renew['code'] ?? '');
+            $this->assertTrue(\App\Models\ClinicSubscriptionModel::evaluateStanding($term())['is_valid']);
+        }
     }
 
     /**

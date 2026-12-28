@@ -56,7 +56,7 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
             foreach (['clinic_subscriptions', 'settings', 'plan_audits', 'clinic_users'] as $table) {
                 $this->db->table($table)->where('clinic_id', $clinic['id'])->delete();
             }
-            $audits = $this->db->table('control_plane_audits')->where('event_type', 'onboarding_success')->get()->getResultArray();
+            $audits = $this->db->table('control_plane_audits')->whereIn('event_type', ['onboarding_success', 'clinic_room_create'])->get()->getResultArray();
             foreach ($audits as $audit) {
                 if ((int) (json_decode($audit['metadata_json'], true)['clinic_id'] ?? 0) === (int) $clinic['id']) {
                     $this->db->table('control_plane_audits')->where('id', $audit['id'])->delete();
@@ -98,6 +98,64 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $this->assertSame(1, $this->db->table('plan_audits')->where('clinic_id', $id)->countAllResults());
         $this->assertTrue((bool) session()->get('global_mode'));
         $this->assertNull(session()->get('active_clinic_id'));
+    }
+
+    public function testNewClinicAdministratorCreatesRoomAndFirstBooking(): void
+    {
+        $db = $this->db;
+        $id = (new OnboardingService())->createClinicWithAdmin($this->dto, (int)$this->operator['id']);
+        $actor = (int)$db->table('users')->where('email', $this->dto['admin_email'])->get()->getRow('id');
+        $member = $db->table('clinic_users')->where(['clinic_id'=>$id, 'user_id'=>$actor])->get()->getRowArray();
+        $this->assertSame('active', $member['status']);
+        $this->assertNull(session('active_clinic_id'));
+        // Start a separate clinic visit as the actual new administrator. No extra grants.
+        session()->destroy();
+        session()->set(['user_id'=>$actor, 'identity'=>$this->dto['admin_email'], 'global_mode'=>false,
+            'active_clinic_id'=>$id, 'active_clinic_membership_id'=>(int)$member['id'],
+            'active_clinic_role_id'=>(int)$member['role_id'], 'is_impersonating'=>false]);
+        \Config\Services::resetSingle('settings');
+        $doctor = null;
+        try {
+            $rooms = new \App\Services\ClinicRoomLifecycleService($db);
+            $rooms->save($id, $actor, 'create', null, 'Room 1', true);
+            $room = (int)$rooms->context($id)['rooms'][0]['id'];
+            $email = 'doctor-'.$this->dto['admin_email'];
+            $this->assertTrue($db->table('users')->insert(['username'=>$email, 'email'=>$email, 'active'=>1,
+                'password'=>password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT), 'created_on'=>time(),
+                'ip_address'=>'127.0.0.1', 'first_name'=>'Layla', 'last_name'=>'Sample']));
+            $doctor = (int)$db->insertID();
+            $role = $db->table('roles')->where(['clinic_id'=>null,'slug'=>'doctor'])->get()->getRow('id');
+            $this->assertTrue($db->table('clinic_users')->insert(['clinic_id'=>$id,'user_id'=>$doctor,'role_id'=>$role,'status'=>'active']));
+            $this->assertTrue($db->table('patients')->insert(['clinic_id'=>$id,'patient_id'=>'DEMO-'.$id,
+                'first_name'=>'Noor','last_name'=>'Sample','gender'=>'other','status'=>'active','created_by'=>$actor]));
+            $patient = (int)$db->insertID();
+            $settings = new \App\Services\ClinicSchedulingSettings($db);
+            $hours = $settings->hours($id);
+            $day = (new \DateTimeImmutable($settings->today($id)))->modify('next '.$hours['days'][0])->format('Y-m-d');
+            $input = ['patient_id'=>$patient,'provider_user_id'=>$doctor,'room_id'=>$room,
+                'appointment_date'=>$day,'appointment_time'=>$hours['start'],'duration'=>(int)$settings->get($id,'appointment_duration'),
+                'appointment_type'=>'consultation','status'=>'scheduled'];
+            $booking = new \App\Services\AppointmentSchedulingService();
+            $saved = $booking->createForClinic($id, $input, $actor);
+            $this->assertTrue($saved['success'], $saved['code'] ?? 'Booking denied');
+            $this->assertFalse($booking->createForClinic($id, $input, $actor)['success']);
+            $rows = $db->table('appointments')->where('clinic_id', $id)->get()->getResultArray();
+            $this->assertCount(1, $rows);
+            $this->assertSame([$actor,$patient,$room,$doctor], array_map('intval', [
+                $rows[0]['created_by'],$rows[0]['patient_id'],$rows[0]['room_id'],$rows[0]['provider_user_id'],
+            ]));
+            $this->assertSame($day, $rows[0]['appointment_date']);
+        } finally {
+            foreach (['appointment_status_history','activity_logs','appointments','patients','clinic_rooms'] as $table) {
+                if ($db->tableExists($table)) $db->table($table)->where('clinic_id',$id)->delete();
+            }
+            if ($doctor) {
+                $db->table('clinic_users')->where(['clinic_id'=>$id,'user_id'=>$doctor])->delete();
+                $db->table('users')->where('id',$doctor)->delete();
+            }
+            session()->destroy();
+            \Config\Services::resetSingle('settings');
+        }
     }
 
     public function testClinicDefaultsKeepPlatformTypesAndRejectAmbiguousCurrency(): void
@@ -438,6 +496,19 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $detail->assertStatus(200);
         $detail->assertSee(lang('UI.onboardingCreated'));
         $this->assertTrue((new \App\Services\ClinicAdminLifecycleService())->getClinicAdministrator((int) $clinic['id'])['is_healthy']);
+    }
+
+    public function testNewClinicChoicesAreLocalAndPersisted(): void
+    {
+        $choices = ['default_currency'=>'JOD', 'default_timezone'=>'Asia/Amman'];
+        $settings = (new SettingsModel())->withoutTenantScope();
+        $before = $settings->globalValues(array_keys($choices));
+        $id = (new OnboardingService())->createClinicWithAdmin($this->dto + ['clinic_defaults'=>$choices], (int)$this->operator['id']);
+        $rows = $this->db->table('settings')->where('clinic_id', $id)->whereIn('setting_key', ['currency','timezone'])
+            ->get()->getResultArray();
+        self::assertCount(2, $rows);
+        self::assertEquals(['currency'=>'JOD', 'timezone'=>'Asia/Amman'], array_column($rows, 'setting_value', 'setting_key'));
+        self::assertSame($before, $settings->globalValues(array_keys($choices)));
     }
 
     public function testEmailCheckDatabaseFailureReturnsSanitizedJson(): void
