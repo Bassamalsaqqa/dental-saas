@@ -4,6 +4,9 @@ $unavailable = array_diff_key($wa['workflows'], $available);
 $savedLater = in_array(true, array_column($unavailable, 'selected'), true);
 $canSave = $settingsEdit && ($available || $savedLater);
 ?>
+<?php if ($settingsEdit && isset($wa['practice'])): ?>
+    <?= view('settings/partials/communications/whatsapp_practice', ['practice'=>$wa['practice'], 'clinic'=>$renderedClinicId]) ?>
+<?php endif ?>
 <div class="settings-messaging">
     <section class="form-section settings-message-status" aria-labelledby="wa-patients">
         <h2 id="wa-patients"><?= esc(lang('Studio.wa_patients')) ?></h2>
@@ -57,6 +60,7 @@ $canSave = $settingsEdit && ($available || $savedLater);
         <?php else: ?>
             <p id="wa-status" data-wa-current><?= esc(lang('Studio.wa_' . $wa['state'])) ?></p>
         <?php endif ?>
+        <p class="settings-help" data-wa-hold><?= esc(lang('Studio.wa_patientHold')) ?></p>
         <dl class="settings-evidence">
             <div>
                 <dt><?= esc(lang('Studio.wa_attempt')) ?></dt>

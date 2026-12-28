@@ -384,6 +384,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <?= view('patient/partials/whatsapp_identity', [
                 'patient' => $patient,
                 'patient_whatsapp' => $patient_whatsapp ?? null,
+                'patient_wa_permission' => $patient_wa_permission ?? null,
                 'patient_wa_revision' => \App\Services\PatientWhatsAppContact::revision($patient, $patient_whatsapp ?? null),
                 'patient_whatsapp_optout' => $patient_whatsapp_optout ?? null,
             ]) ?>

@@ -3,11 +3,16 @@
 namespace App\Services;
 
 use App\Models\PlatformSecretModel;
+use App\Models\ClinicNotificationChannelModel;
 use CodeIgniter\HTTP\CURLRequest;
 use CodeIgniter\HTTP\ResponseInterface;
 
 class WhatsAppClient
 {
+    // A platform token and saved preferences cannot authorize patient outreach.
+    // The isolated simulator supplies its own transport. No live consent source is installed.
+    public const PATIENT_TRANSPORT_ENABLED = false;
+
     // Only the driver can explicitly identify an external recipient with null.
     // Omitted context must never silently skip the patient limit.
     private const MISSING_PATIENT_SCOPE = 0;
@@ -122,9 +127,9 @@ class WhatsAppClient
         $json = json_decode($body, true);
 
         if ($statusCode >= 200 && $statusCode < 300) {
-            $providerMessageId = null;
-            if (is_array($json) && !empty($json['messages'][0]['id'])) {
-                $providerMessageId = (string) $json['messages'][0]['id'];
+            $providerMessageId = $json['messages'][0]['id'] ?? null;
+            if (!is_string($providerMessageId) || trim($providerMessageId) === '') {
+                return $this->terminalFailure('WA_OUTCOME_UNKNOWN', 'Check delivery before sending again.');
             }
 
             return [
@@ -137,7 +142,8 @@ class WhatsAppClient
         }
 
         $providerCode = $this->extractProviderErrorCode($json);
-        $providerMessage = $this->extractProviderErrorMessage($json) ?: ('HTTP ' . $statusCode . ' from WhatsApp provider');
+        // Provider diagnostics can echo the destination or message content.
+        $providerMessage = 'HTTP ' . $statusCode . ' from WhatsApp provider';
 
         if ($providerCode === '131056') {
             // RL-001 (P1): pair-rate limit retryable with >= 60s backoff.
@@ -174,23 +180,50 @@ class WhatsAppClient
         ];
     }
 
+    /** Null means conflicting or malformed aliases. Empty means no sender was provided. */
+    public static function configuredSender(array $channelConfig): ?string
+    {
+        $sender = '';
+        foreach (['phone_number_id', 'wa_phone_number_id', 'whatsapp_phone_number_id'] as $key) {
+            $raw = $channelConfig[$key] ?? '';
+            if (!is_string($raw) && !is_int($raw)) {
+                return null;
+            }
+            $value = trim((string) $raw);
+            if ($value !== '') {
+                if ($sender !== '' && $sender !== $value) {
+                    return null;
+                }
+                $sender = $value;
+            }
+        }
+        return $sender;
+    }
+
     public static function clinicSenderId(array $channelConfig): string
     {
-        return self::firstNonEmpty($channelConfig, [
-            'phone_number_id',
-            'wa_phone_number_id',
-            'whatsapp_phone_number_id',
-        ]) ?? '';
+        return self::configuredSender($channelConfig) ?? '';
     }
 
     private function sendRequest(int $clinicId, array $channelConfig, array $requestBody, ?int $patientId, array $recipient): array
     {
-        $configuredPhoneNumberId = self::clinicSenderId($channelConfig);
-        $secretPhoneNumberId = trim((string) ($this->platformSecretModel->getSecret('wa_phone_number_id') ?? ''));
-        $phoneNumberId = $configuredPhoneNumberId !== '' ? $configuredPhoneNumberId : $secretPhoneNumberId;
-
+        if ($patientId !== null && !static::PATIENT_TRANSPORT_ENABLED) {
+            return ['local_refusal'=>'WA_PATIENT_AUTHORITY_REQUIRED']
+                + $this->terminalFailure('WA_PATIENT_AUTHORITY_REQUIRED', 'Patient messaging is unavailable.');
+        }
+        $phoneNumberId = self::clinicSenderId($channelConfig);
         if ($phoneNumberId === '') {
             return $this->terminalFailure('WA_PHONE_NUMBER_ID_MISSING', 'WhatsApp phone number ID is not configured for this clinic.');
+        }
+
+        try {
+            $platform = trim((string) $this->platformSecretModel->webhookSenderId());
+            $owner = (new ClinicNotificationChannelModel())->whatsAppOwner($phoneNumberId, $platform === $phoneNumberId);
+        } catch (\Throwable) {
+            $owner = 0;
+        }
+        if ($clinicId <= 0 || $owner !== $clinicId) {
+            return $this->terminalFailure('WA_SENDER_UNVERIFIED', 'Clinic sender ownership could not be confirmed.');
         }
 
         $accessToken = $this->platformSecretModel->getSecret('wa_access_token');
@@ -211,8 +244,8 @@ class WhatsAppClient
             return $this->terminalFailure('WA_INVALID_PAYLOAD', 'WhatsApp payload could not be encoded.');
         }
         $quota = new WhatsAppCallQuota($recipient);
-        $sendWithPhoneNumberId = function (string $targetPhoneNumberId) use ($apiVersion, $accessToken, $timeout, $body, $clinicId, $patientId, $quota) {
-            $endpoint = $this->baseUrl . '/' . $apiVersion . '/' . rawurlencode($targetPhoneNumberId) . '/messages';
+        try {
+            $endpoint = $this->baseUrl . '/' . $apiVersion . '/' . rawurlencode($phoneNumberId) . '/messages';
 
             // Failed CI clients retain request options; never reuse a default client.
             $http = $this->http ?? \Config\Services::curlrequest([], null, null, false);
@@ -233,47 +266,11 @@ class WhatsAppClient
                 return ['local_refusal' => $refusal] + $this->terminalFailure($refusal, 'WhatsApp call not admitted.');
             }
 
-            return $http->request('POST', $endpoint, $options);
-        };
-
-        try {
-            $response = $sendWithPhoneNumberId($phoneNumberId);
-        } catch (\Throwable $e) {
-            return $this->retryableFailure(
-                'WA_NETWORK_EXCEPTION',
-                substr($e->getMessage(), 0, 255),
-                $this->defaultRetryDelaySeconds,
-                'failed'
-            );
+            return $this->classifyResponse($http->request('POST', $endpoint, $options));
+        } catch (\Throwable) {
+            // The POST may already have succeeded. Preserve its charge and require reconciliation.
+            return $this->terminalFailure('WA_OUTCOME_UNKNOWN', 'Check delivery before sending again.');
         }
-
-        if (is_array($response)) {
-            return $response;
-        }
-        $classified = $this->classifyResponse($response);
-
-        // Guardrail fallback: if clinic config points to an invalid/unauthorized phone number ID,
-        // retry once against platform-level wa_phone_number_id.
-        if (
-            (string) ($classified['error_code'] ?? '') === '100'
-            && $secretPhoneNumberId !== ''
-            && $secretPhoneNumberId !== $phoneNumberId
-        ) {
-            try {
-                $retryResponse = $sendWithPhoneNumberId($secretPhoneNumberId);
-                if (is_array($retryResponse)) {
-                    return $retryResponse;
-                }
-                $retryClassified = $this->classifyResponse($retryResponse);
-                if (!empty($retryClassified['provider_message_id']) || (string) ($retryClassified['attempt_status'] ?? '') === 'sent') {
-                    return $retryClassified;
-                }
-            } catch (\Throwable $e) {
-                // Keep original classified failure to avoid hiding the primary error context.
-            }
-        }
-
-        return $classified;
     }
 
     private function extractProviderErrorCode($json): ?string
@@ -288,24 +285,6 @@ class WhatsAppClient
         }
 
         return (string) $code;
-    }
-
-    private function extractProviderErrorMessage($json): ?string
-    {
-        if (!is_array($json)) {
-            return null;
-        }
-
-        $message = $json['error']['error_user_msg']
-            ?? $json['error']['error_data']['details']
-            ?? $json['error']['message']
-            ?? null;
-
-        if ($message === null) {
-            return null;
-        }
-
-        return (string) $message;
     }
 
     private static function firstNonEmpty(array $config, array $keys): ?string

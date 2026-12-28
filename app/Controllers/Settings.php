@@ -192,7 +192,8 @@ class Settings extends BaseController
             $evidence = new \App\Services\WhatsAppDeliveryEvidence();
             $setup = $this->reviewedWhatsAppSetup($clinicId);
             $request = lang($setup['inactive'] ? 'Studio.wa_request' : 'Studio.wa_reviewRequest');
-            return ['wa' => $setup + [
+            $practice = $this->patientRehearsal($clinicId);
+            return ['wa' => $setup + ($practice ? ['practice'=>$practice->view()] : []) + [
                 'request' => $request,
                 'support' => in_array($setup['state'], ['checked', 'off'], true) ? null : $this->whatsAppSupport($request),
                 'attempt' => $evidence->latestAttempt($clinicId),
@@ -1018,6 +1019,40 @@ class Settings extends BaseController
         ]);
     }
 
+    private function patientRehearsal(int $clinic): ?\App\Services\PatientWhatsAppRehearsal
+    {
+        if (!defined('ENVIRONMENT') || ENVIRONMENT !== 'testing' || $clinic <= 0 || session('global_mode')
+            || session('is_impersonating') || session('impersonated_clinic_id') || !$this->hasPermission('settings', 'edit')) {
+            return null;
+        }
+        $actor = (int) session('user_id');
+        if ($actor <= 0 || $clinic !== (int) session('active_clinic_id')) {
+            return null;
+        }
+        return session("wa_practice_{$clinic}_{$actor}") ?? new \App\Services\PatientWhatsAppRehearsal($clinic, $actor);
+    }
+
+    public function rehearsePatientWhatsApp()
+    {
+        $clinic = (int) session('active_clinic_id');
+        $practice = $this->patientRehearsal($clinic);
+        if (!$practice) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        if ($stale = $this->staleForm('whatsapp')) {
+            return $stale;
+        }
+        $actor = (int) session('user_id');
+        $back = redirect()->to('/settings?tab=communications&subtab=whatsapp#wa-practice');
+        try {
+            $practice->act($clinic, $actor, $this->request->getPost());
+        } catch (\DomainException) {
+            return $back->with('error', lang('Studio.wa_review'));
+        }
+        session()->set("wa_practice_{$clinic}_{$actor}", $practice);
+        return $back;
+    }
+
     public function updateWhatsAppAutomationSettings()
     {
         if ($stale = $this->staleForm('whatsapp')) {
@@ -1221,9 +1256,8 @@ class Settings extends BaseController
         $platform = trim((string) $secrets->getSecret('wa_phone_number_id'));
         $sender = match (true) {
             !is_array($config) || !$config => 'missing',
-            $clinic === '' => $platform === '' ? 'missing' : 'platform',
+            $clinic === '' => 'missing',
             $platform === $clinic => 'platform',
-            $platform !== '' => 'fallback',
             default => 'clinic',
         };
         $configured = (string) ($channel['configured_by_clinic'] ?? '') === '1' && $sender !== 'missing';

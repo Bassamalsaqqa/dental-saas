@@ -235,6 +235,9 @@ foreach (['patient', 'patients'] as $prefix) {
         $routes->get('(:num)/imaging', 'Patient::imaging/$1', ['filter' => 'permission:patients,view']);
         $routes->get('(:num)/odontogram-versions', 'Patient::odontogramVersions/$1', ['filter' => 'permission:patients,view']);
         $routes->get('(:num)/odontogram-versions/(:num)', 'Patient::odontogramVersions/$1/$2', ['filter' => 'permission:patients,view']);
+        if (ENVIRONMENT === 'testing') {
+            $routes->post('(:num)/whatsapp-permission', 'Patient::saveMessagingPermission/$1', ['filter' => 'permission:patients,edit']);
+        }
         $routes->post('(:num)/whatsapp-identity', 'Patient::saveWhatsAppIdentity/$1', ['filter' => 'permission:patients,edit']);
         $routes->get('(:num)/edit', 'Patient::edit/$1', ['filter' => 'permission:patients,edit']);
         $routes->post('(:num)/update', 'Patient::update/$1', ['filter' => 'permission:patients,edit']);
@@ -656,6 +659,9 @@ $routes->group('settings', ['filter' => ['auth', 'tenant', 'subscription']], fun
     $routes->post('updateChannelConfig', 'Settings::updateChannelConfig', ['filter' => 'permission:settings,edit']);
     $routes->post('getChannelConfig', 'Settings::getChannelConfig', ['filter' => 'permission:settings,edit']);
     $routes->post('testWhatsAppChannel', 'Settings::testWhatsAppChannel', ['filter' => 'permission:settings,edit']);
+    if (ENVIRONMENT === 'testing') {
+        $routes->post('rehearsePatientWhatsApp', 'Settings::rehearsePatientWhatsApp', ['filter' => 'permission:settings,edit']);
+    }
     $routes->post('updateWhatsAppAutomationSettings', 'Settings::updateWhatsAppAutomationSettings', ['filter' => 'permission:settings,edit']);
 });
 

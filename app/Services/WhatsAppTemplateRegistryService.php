@@ -155,12 +155,9 @@ class WhatsAppTemplateRegistryService
 
     public function isGlobalTriggerEnabled(string $triggerKey): bool
     {
-        $toggles = $this->getGlobalTriggerToggles();
-        if (!array_key_exists($triggerKey, $toggles)) {
-            return true;
-        }
-
-        return (int) $toggles[$triggerKey] === 1;
+        // A locally saved choice cannot start a patient workflow by itself.
+        return WhatsAppClient::PATIENT_TRANSPORT_ENABLED
+            && (int) ($this->getGlobalTriggerToggles()[$triggerKey] ?? 0) === 1;
     }
 
     public function getGlobalTriggerTemplates(): array

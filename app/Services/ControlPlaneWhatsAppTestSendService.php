@@ -60,6 +60,12 @@ class ControlPlaneWhatsAppTestSendService
             return $this->fail('WhatsApp channel is not configured for the selected clinic.');
         }
 
+        $config = $this->channelModel->decodeConfigRow($channel);
+        $sender = WhatsAppClient::clinicSenderId($config ?? []);
+        if ($sender === '') {
+            return $this->fail('The selected clinic needs a sender number.');
+        }
+
         if (empty($channel['enabled_by_superadmin'])) {
             return $this->fail('WhatsApp is disabled by the platform administrator for the selected clinic.');
         }
@@ -85,10 +91,11 @@ class ControlPlaneWhatsAppTestSendService
         return [
             'ok'=>true,
             'clinic'=>$clinic,
+            'sender'=>$sender,
             'recipient'=>$recipient,
             'mode'=>$payloadResult['mode'],
             'payload'=>$payloadResult['payload'],
-            'revision'=>hash('sha256', serialize([$clinicId, $clinic['name'] ?? '', $recipient, $payloadResult['payload']])),
+            'revision'=>hash('sha256', serialize([$clinicId, $clinic['name'] ?? '', $sender, $recipient, $payloadResult['payload']])),
         ];
     }
 
@@ -116,7 +123,7 @@ class ControlPlaneWhatsAppTestSendService
                 'recipient_type' => 'external',
                 'recipient_id' => null,
                 'recipient_address' => $recipient['address'],
-                'payload_json' => json_encode($prepared['payload'] + ['control_plane_test' => true], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'payload_json' => json_encode($prepared['payload'] + ['control_plane_test' => true, 'reviewed_sender' => hash('sha256', $prepared['sender'])], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'status' => 'pending',
                 'failure_reason' => null,
                 'initiated_by_user_id' => $actorUserId,
@@ -208,11 +215,6 @@ class ControlPlaneWhatsAppTestSendService
             if (!is_string($value) || trim($value) === '') {
                 $errors[] = 'Platform secret ' . $secretKey . ' is missing.';
             }
-        }
-
-        $globalPhoneNumberId = trim((string) ($this->platformSecretModel->getSecret('wa_phone_number_id') ?? ''));
-        if ($globalPhoneNumberId === '') {
-            $errors[] = 'WhatsApp Phone Number ID is missing from platform secrets.';
         }
 
         return $errors;

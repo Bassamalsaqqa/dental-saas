@@ -95,7 +95,7 @@ final class WhatsAppCallQuota
                 return 'WHATSAPP_TENANT_SUSPENDED';
             }
 
-            // Establish the read snapshot only after both locks, even on sender fallback.
+            // Establish the read snapshot only after both locks.
             if ($contacts) {
                 if ($patientId !== null) {
                     $current = WhatsAppDriver::patientRecipient($contacts->findByPatient($clinicId, $patientId));

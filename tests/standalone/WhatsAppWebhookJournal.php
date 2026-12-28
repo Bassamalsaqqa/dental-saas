@@ -242,6 +242,17 @@ namespace {
     check($controller->code === 200 && $summary['journaled'] === 4 && $summary['duplicates'] === 2
         && $summary['processed'] === 4 && !$summary['errors'] && $summary['optouts_created'] === 1, 'mixed batch');
     $original = Model::$rows;
+    foreach ($original as $row) {
+        $data = json_decode($row['payload_json'], true, flags: JSON_THROW_ON_ERROR);
+        check(!isset($data['entry']) && !isset($data['change']), 'no repeated batch');
+        if ($row['event_type'] !== 'message:text') {
+            check(!str_contains($row['payload_json'], 'STOP'), 'no sibling text');
+        }
+    }
+    check(App\Services\WhatsAppOptOutText::matches('ما تبعتولي رسائل')
+        && !App\Services\WhatsAppOptOutText::matches('ألغي الموعد'), 'message objection versus booking request');
+    $withdrawal = json_decode($original['same/message:text']['payload_json'], true);
+    check(($withdrawal['withdrawal_requested'] ?? null) === true && !isset($withdrawal['message']['text']), 'minimal STOP marker');
     check(count($original) === 4 && isset($original['same/status:sent'], $original['same/status:read'],
         $original['same/message:text']) && in_array('identity:user_id_update', array_column($original, 'event_type'), true),
         'composite keys');
@@ -279,6 +290,7 @@ namespace {
         && $record['wa_number'] === '009876' && $record['patient_id'] === null, 'address only for ambiguous patient');
     check(!$inbound('ordinary', $metadata, 'appointment')['optouts_created']
         && count(WhatsAppOptoutModel::$records) === 2, 'ordinary message');
+    check(!str_contains(Model::$rows['ordinary/message:text']['payload_json'], 'appointment'), 'omit conversation');
     PatientWhatsAppModel::$matches = [];
     $alias = ['phone_number_id'=>'  ', 'wa_phone_number_id'=>'', 'whatsapp_phone_number_id'=>'fixture'];
     $direct = ['phone_number_id'=>'fixture'];
@@ -289,6 +301,8 @@ namespace {
         [7=>$direct, 8=>$implicit], [8=>$implicit, 7=>$direct],
         [7=>$direct, 8=>$distinct], [8=>$distinct, 7=>$direct],
         [7=>$implicit],
+        [7=>['phone_number_id'=>'fixture', 'wa_phone_number_id'=>'other']],
+        [7=>['phone_number_id'=>['fixture']]],
         [7=>$alias, 8=>$direct], [8=>$direct, 7=>$alias],
         [7=>['phone_number_id'=>'', 'wa_phone_number_id'=>'fixture'], 8=>$direct],
         [8=>$direct, 7=>['phone_number_id'=>'', 'wa_phone_number_id'=>'fixture']],
@@ -323,7 +337,7 @@ namespace {
     check($inbound('absent', $metadata)['optouts_created'] === 1, 'absent platform sender');
     Model::$sender = 'other';
     check($inbound('distinct', $metadata)['optouts_created'] === 1, 'unique non-platform sender');
-    foreach (['توقف', ' إلغاء الاشتراك ', 'الغاء  الاشتراك'] as $i => $phrase) {
+    foreach (['توقف', ' إلغاء الاشتراك ', 'الغاء  الاشتراك', 'ما تبعتولي رسائل'] as $i => $phrase) {
         $before = count(WhatsAppOptoutModel::$records);
         check($inbound('ar-stop-'.$i, $metadata, $phrase)['optouts_created'] === 1, 'Arabic withdrawal');
         check($inbound('ar-stop-'.$i, $metadata, $phrase)['duplicates'] === 1, 'Arabic replay');
@@ -349,6 +363,8 @@ namespace {
         $before = count(WhatsAppOptoutModel::$records);
         $result = $controller->events()['summary'];
         $added = array_slice(WhatsAppOptoutModel::$records, $before);
+        check(!str_contains(Model::$rows["batch-a-$index/message:text"]['payload_json'], 'second')
+            && !str_contains(Model::$rows["batch-b-$index/message:text"]['payload_json'], 'first'), 'omit unrelated contacts');
         check(array_column($added, 'bsuid') === ['first', $index < 2 ? 'second' : null], 'batch subject attribution');
         check(array_column($added, 'parent_bsuid') === ['parent-a', $index < 2 ? 'parent-b' : null], 'batch parent attribution');
         check(!$result['errors'] && array_column($added, 'wa_number') === ['00111','00222'], 'no borrowed sender');
@@ -521,6 +537,9 @@ namespace {
         $silent = ['status' => 'silent'];
         check($send('before', $help) === $silent, 'directory alone grants nothing');
         $code = $link->begin('009876');
+        foreach ([['group_id'=>'private'], ['context'=>['forwarded'=>true]], ['context'=>['frequently_forwarded'=>true]]] as $i=>$flags) {
+            check($send('excluded-'.$i, $code, $flags) === [], 'excluded before staff link');
+        }
         check($send('proof', $code, tamper: true) === [], 'invalid proof signature');
         check($send('wrong', $code, owner: $distinct) === $silent, 'wrong clinic');
         check($send('proof', $code) === ['status' => 'linked'] && $send('proof', $code) === [], 'single proof');

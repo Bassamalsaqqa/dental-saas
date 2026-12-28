@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 // CLI only. Real driver, client and admission service, no bootstrap, SQL or network.
 namespace App\Models {
+    class ClinicNotificationChannelModel
+    {
+        public function whatsAppOwner(string $sender, bool $platform): int
+        {
+            return $sender === ($GLOBALS['sender'] ?? 'local') && empty($GLOBALS['ambiguous']) ? $GLOBALS['owner'] : 0;
+        }
+    }
     class PlatformSecretModel
     {
+        public function webhookSenderId() { return 'offline'; }
         public function getSecret($key) { return $GLOBALS['configured'] ? 'offline' : null; }
     }
     class WhatsAppTenantPolicyModel
@@ -101,6 +109,11 @@ namespace {
     require __DIR__ . '/../../app/Services/WhatsAppCallQuota.php';
     require __DIR__ . '/../../app/Services/WhatsAppClient.php';
     require __DIR__ . '/../../app/Services/NotificationDrivers/WhatsAppDriver.php';
+
+    final class OfflineClient extends WhatsAppClient
+    {
+        public const PATIENT_TRANSPORT_ENABLED = true;
+    }
 
     function env($key) { return $key === 'wa.graph_base_url' ? 'https://fixture.invalid' : null; }
     function db_connect($group = null, bool $shared = true): Ledger
@@ -219,13 +232,14 @@ namespace {
         $GLOBALS['contact'] = ['wa_number'=>'+0000000001', 'bsuid'=>'offline_subject', 'parent_bsuid'=>'offline_parent'];
         $ledger = new Ledger();
         $http = new CURLRequest();
-        $driver = new WhatsAppDriver(new WhatsAppClient($http));
+        $driver = new WhatsAppDriver(new OfflineClient($http));
         $configured = true;
         $stop = false;
     }
     function send(?int $patient = 9, int $clinic = 1, string $payload = '{"message":"test"}'): array
     {
         global $driver;
+        $GLOBALS['owner'] = $clinic;
         return $driver->send([
             'recipient_type'=>$patient === null ? 'external' : 'patient', 'recipient_id'=>$patient,
             'recipient_address'=>'offline_external', 'payload_json'=>$payload,
@@ -238,7 +252,12 @@ namespace {
     }
 
     resetFixture();
-    check(send(null, 1, '{"message":"test","control_plane_test":true}')['notification_status'] === 'sent', 'marked test');
+    $unapproved = (new WhatsAppClient($http))->sendText(1, ['phone_number_id'=>'local'], $contact, 'test', 9);
+    check($unapproved['local_refusal'] === 'WA_PATIENT_AUTHORITY_REQUIRED' && !$http->posts && !$ledger->calls, 'patient lane closed');
+    check(denied(send(null, 1, '{"message":"test","control_plane_test":true}'), 'WA_SENDER_CHANGED')
+        && !$http->posts, 'old test cannot be sent from a different number');
+    check(send(null, 1, json_encode(['message'=>'test', 'control_plane_test'=>true,
+        'reviewed_sender'=>hash('sha256', 'local')]))['notification_status'] === 'sent', 'marked test');
     resetFixture();
     $http->responses = [200, 200, 429];
     check(send()['notification_status'] === 'sent', 'first');
@@ -264,8 +283,10 @@ namespace {
 
     resetFixture();
     $http->responses = [100, 200, 100];
-    check(send()['notification_status'] === 'sent' && $http->posts === 2, 'fallback charged twice');
-    check(denied(send()) && $http->posts === 3 && count($ledger->calls) === 3, 'fallback denied after first charge');
+    check(send()['error_code'] === '100' && $http->posts === 1 && count($ledger->calls) === 1, 'no alternate sender');
+    $ambiguous = true;
+    check(send()['error_code'] === 'WA_SENDER_UNVERIFIED' && $http->posts === 1, 'ambiguous sender');
+    $ambiguous = false;
 
     foreach ([
         'number' => static fn() => $GLOBALS['contact']['wa_number'] = '+0000000002',
@@ -278,8 +299,8 @@ namespace {
         resetFixture();
         $http->responses = [100, 200];
         $http->duringPost = $change;
-        check(denied(send(9, 1, '{"template_name":"offline"}'), $reason)
-            && $http->posts === 1 && count($ledger->calls) === 1, "refused fallback after $case");
+        check(send(9, 1, '{"template_name":"offline"}')['error_code'] === '100'
+            && $http->posts === 1 && count($ledger->calls) === 1, "single attempt after $case");
         resetFixture();
         $ledger->duringPolicyLock = $change;
         check(denied(send(), $reason) && !$http->posts && !$ledger->calls, "refused first POST after $case");
@@ -287,26 +308,29 @@ namespace {
     resetFixture();
     $http->responses = [100, 200];
     $http->duringPost = static fn() => $GLOBALS['stop'] = true;
-    check(denied(send(null), 'WHATSAPP_RECIPIENT_OPTOUT') && $http->posts === 1
+    check(send(null)['error_code'] === '100' && denied(send(null), 'WHATSAPP_RECIPIENT_OPTOUT') && $http->posts === 1
         && count($ledger->calls) === 1, 'external withdrawal before fallback');
     resetFixture();
     $http->responses = [100, 200];
-    $http->duringPost = static fn() => $GLOBALS['ledger']->failure = 'withdrawal';
+    $ledger->failure = 'withdrawal';
     $failedLookup = send();
-    check(denied($failedLookup, WhatsAppCallQuota::UNAVAILABLE) && $http->posts === 1
-        && count($ledger->calls) === 1 && $failedLookup['error_message'] === 'WhatsApp call not admitted.',
+    check(denied($failedLookup, WhatsAppCallQuota::UNAVAILABLE) && !$http->posts
+        && !$ledger->calls && $failedLookup['error_message'] === 'WhatsApp call not admitted.',
         'private withdrawal lookup failure');
     resetFixture();
     $http->responses = [100, 200];
     $contact = ['bsuid'=>'offline_subject'];
     $recipient = ['bsuid'=>&$contact['bsuid']];
-    $http->duringPost = static fn() => $GLOBALS['contact']['bsuid'] = 'changed';
-    $result = (new WhatsAppClient($http))->sendText(1, ['phone_number_id'=>'local'], $recipient, 'offline', 9);
+    $ledger->duringPolicyLock = static fn() => $GLOBALS['contact']['bsuid'] = 'changed';
+    $result = (new OfflineClient($http))->sendText(1, ['phone_number_id'=>'local'], $recipient, 'offline', 9);
     check(($result['local_refusal'] ?? null) === 'WHATSAPP_RECIPIENT_CHANGED'
-        && $http->posts === 1 && count($ledger->calls) === 1, 'pin original identifier by value');
+        && !$http->posts && !$ledger->calls, 'pin original identifier by value');
     resetFixture();
     $http->responses = [500, 0, 200];
-    check(send()['retryable'] && send()['error_code'] === 'WA_NETWORK_EXCEPTION', 'failed calls');
+    check(send()['retryable'], 'server rejection');
+    $uncertain = send();
+    check(!$uncertain['retryable'] && $uncertain['error_code'] === 'WA_OUTCOME_UNKNOWN'
+        && !str_contains($uncertain['error_message'], 'offline failure'), 'hold uncertain POST');
     check(send()['notification_status'] === 'sent' && denied(send()) && $http->posts === 3, 'retries charged');
 
     resetFixture();
@@ -315,10 +339,11 @@ namespace {
     check(send()['notification_status'] === 'sent' && $http->posts === 1, 'unlocked transport');
 
     resetFixture();
-    $client = new WhatsAppClient($http);
+    $client = new OfflineClient($http);
     $recipient = ['bsuid'=>'offline_subject'];
-    check($client->sendText(1, [], $recipient, 'offline')['local_refusal'] === WhatsAppCallQuota::UNAVAILABLE, 'missing scope');
-    check($client->sendText(1, [], $recipient, "\xff", 9)['error_code'] === 'WA_INVALID_PAYLOAD', 'encoding');
+    check($client->sendText(1, [], $recipient, 'offline', 9)['error_code'] === 'WA_PHONE_NUMBER_ID_MISSING', 'no default');
+    check($client->sendText(1, ['phone_number_id'=>'local'], $recipient, 'offline')['local_refusal'] === WhatsAppCallQuota::UNAVAILABLE, 'missing scope');
+    check($client->sendText(1, ['phone_number_id'=>'local'], $recipient, "\xff", 9)['error_code'] === 'WA_INVALID_PAYLOAD', 'encoding');
     check($client->sendTemplate(1, [], $recipient, '')['error_code'] === 'WA_TEMPLATE_NAME_MISSING', 'template name');
     $stop = true;
     check(denied(send(), 'WHATSAPP_RECIPIENT_OPTOUT'), 'STOP');

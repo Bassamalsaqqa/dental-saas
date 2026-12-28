@@ -13,6 +13,7 @@ use CodeIgniter\Test\CIUnitTestCase;
 // Dedicated process only. Replace the client class before even constructing the dispatcher.
 final class RecordingTransport
 {
+    public const PATIENT_TRANSPORT_ENABLED = true;
     public static function clinicSenderId(array $config): string { return $config['phone_number_id']; }
 
     public static array $calls = [];
@@ -93,6 +94,11 @@ final class OfflineChannel
         }
         $this->filters = [];
         return array_map(static fn(int $id) => ['clinic_id' => $id, 'config_encrypted' => 'offline'], self::$owners);
+    }
+
+    public function whatsAppOwner(string $sender, bool $platform): int
+    {
+        return $sender === 'offline-channel' && count(self::$owners) === 1 ? self::$owners[0] : 0;
     }
 
     public function decodeConfigRow(array $row): array { return $this->getConfig(); }

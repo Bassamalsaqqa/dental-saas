@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'waRecorder' => 'Recorded by',
+    'waStopReview' => 'Messages have not been stopped. Reopen WhatsApp, check the current number and stop messages again.',
+    'waDemo' => 'Simulation only · No messages sent',
+    'wa_appointment_confirmation' => 'Appointment confirmations',
+    'wa_appointment_reminder' => 'Appointment reminders',
+    'waLanguage' => 'Message language',
+    'waMethod' => 'Permission given',
+    'waVerbal' => 'Verbally',
+    'waWritten' => 'In writing',
+    'waSelf' => 'The patient owns this number and agreed to the selected messages.',
+    'waGrant' => 'Save permission',
+    'waWithdraw' => 'Stop all messages',
+    'waRecorded' => 'Simulation updated. No messages sent.',
     'patientWaDetach' => 'Using a different number disconnects the previous WhatsApp account.',
     'patientWaLinked' => 'Linked WhatsApp account',
     'patientWaNumber' => 'WhatsApp number',

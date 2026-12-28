@@ -93,8 +93,11 @@ namespace {
         invokeCommand(DispatchNotifications::class, [...$scope, '--channel=whatsapp', '--limit', '5']);
         if (Delivery::$calls !== [[19, 'whatsapp', 5, null]]) throw new RuntimeException('Dispatch scope lost');
     }
-    invokeCommand(WhatsAppQueueProductFlows::class, ['--appointments']);
-    if (Queue::$calls !== [['visit', null]]) throw new RuntimeException('All-clinic mode changed');
+    foreach ([[], ['--appointments'], ['--payments']] as $args) {
+        invokeCommand(WhatsAppQueueProductFlows::class, $args, true);
+    }
+    invokeCommand(WhatsAppQueueProductFlows::class, ['--appointments', '--clinic-id=19']);
+    if (Queue::$calls !== [['visit', 19]]) throw new RuntimeException('Appointment scope lost');
     invokeCommand(WhatsAppQueueProductFlows::class, ['--payments', '--clinic-id', '7']);
     if (Queue::$calls !== [['invoice', 7]]) throw new RuntimeException('Invoice mode changed');
     foreach ([['--clinic-id'], ['--clinic-id='], ['--clinic-id', '0'], ['--clinic-id', '-1'], ['--clinic-id', '7x'],

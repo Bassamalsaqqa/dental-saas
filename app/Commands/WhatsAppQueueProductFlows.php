@@ -12,9 +12,9 @@ class WhatsAppQueueProductFlows extends BaseCommand
     protected $group = 'SaaS';
     protected $name = 'whatsapp:queue-product-flows';
     protected $description = 'Queues template-first WhatsApp reminders for real product workflows without sending directly.';
-    protected $usage = 'whatsapp:queue-product-flows [--clinic-id 19] [--appointments] [--payments]';
+    protected $usage = 'whatsapp:queue-product-flows --clinic-id 19 [--appointments] [--payments]';
     protected $options = [
-        '--clinic-id' => 'Optional tenant clinic scope. Omit for all clinics.',
+        '--clinic-id' => 'Required clinic for this run.',
         '--appointments' => 'Queue appointment reminders only.',
         '--payments' => 'Queue invoice payment reminders only.',
     ];
@@ -22,11 +22,11 @@ class WhatsAppQueueProductFlows extends BaseCommand
     public function run(array $params)
     {
         $options = ClinicCommandOptions::parse($params, $this->options, ['appointments', 'payments']);
-        if ($options === null) {
+        if (!isset($options['clinic-id'])) {
             CLI::error('Invalid options. Supply one positive --clinic-id when targeting a clinic.');
             return EXIT_ERROR;
         }
-        $clinicId = $options['clinic-id'] ?? 0;
+        $clinicId = $options['clinic-id'];
         $appointmentsOnly = isset($options['appointments']);
         $paymentsOnly = isset($options['payments']);
 
@@ -39,15 +39,15 @@ class WhatsAppQueueProductFlows extends BaseCommand
         $paymentSummary = null;
 
         if ($runAppointments) {
-            $appointmentSummary = $workflowService->queueDueAppointmentReminders($clinicId > 0 ? $clinicId : null);
+            $appointmentSummary = $workflowService->queueDueAppointmentReminders($clinicId);
         }
 
         if ($runPayments) {
-            $paymentSummary = $workflowService->queueDueInvoicePaymentReminders($clinicId > 0 ? $clinicId : null);
+            $paymentSummary = $workflowService->queueDueInvoicePaymentReminders($clinicId);
         }
 
         CLI::write('WhatsApp Product Flow Queue Summary', 'cyan');
-        CLI::write('- Scope: ' . ($clinicId > 0 ? 'clinic_id=' . $clinicId : 'all clinics'));
+        CLI::write('- Scope: clinic_id=' . $clinicId);
 
         if ($appointmentSummary !== null) {
             CLI::write(sprintf(

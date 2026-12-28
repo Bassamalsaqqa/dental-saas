@@ -19,7 +19,7 @@ namespace Config {
 namespace App\Models {
     class NotificationModel {
         private array $filters = [];
-        public function select($fields) { check($fields === 'status', 'minimal test projection'); return $this; }
+        public function select($fields) { check($fields === 'status, failure_reason', 'minimal test projection'); return $this; }
         public function forClinic($id) { $this->filters['clinic_id'] = $id; return $this; }
         public function where($key, $value, $escape = true) {
             if (!$escape) {
@@ -36,7 +36,7 @@ namespace App\Models {
             check($this->filters === ['clinic_id'=>7,'channel_type'=>'whatsapp','recipient_type'=>'external','marker'=>true], 'test scope');
             if ($GLOBALS['tests'] === false) throw new \RuntimeException('private_test');
             foreach (array_reverse($GLOBALS['tests']) as [$clinic,$channel,$recipient,$marker,$status]) {
-                if ([$clinic,$channel,$recipient,$marker] === array_values($this->filters)) return ['status'=>$status];
+                if ([$clinic,$channel,$recipient,$marker] === array_values($this->filters)) return ['status'=>$status, 'failure_reason'=>$GLOBALS['testFailure'] ?? null];
             }
             return null;
         }
@@ -44,14 +44,14 @@ namespace App\Models {
     class NotificationAttemptModel {
         private int $clinic;
         private string $channel;
-        public function select($fields) { check($fields === 'status', 'minimal projection'); return $this; }
+        public function select($fields) { check($fields === 'status, error_code', 'minimal projection'); return $this; }
         public function forClinic($id) { $this->clinic = $id; return $this; }
         public function where($key, $value) { check($key === 'channel_type', 'channel'); $this->channel = $value; return $this; }
         public function orderBy($key, $dir) { check([$key,$dir] === ['id','DESC'], 'latest'); return $this; }
         public function first() {
             if ($GLOBALS['attempts'] === false) throw new \RuntimeException('private_error');
             foreach (array_reverse($GLOBALS['attempts']) as [$clinic,$channel,$status]) {
-                if ($clinic === $this->clinic && $channel === $this->channel) return ['status'=>$status];
+                if ($clinic === $this->clinic && $channel === $this->channel) return ['status'=>$status, 'error_code'=>$GLOBALS['attemptError'] ?? null];
             }
             return null;
         }
@@ -129,7 +129,9 @@ namespace App\Models {
 namespace App\Controllers {
     class BaseController {
         public $request, $response;
-        public function getPost($key) { return $GLOBALS['post'][$key] ?? null; }
+        public function getPost($key = null) { return $key === null ? $GLOBALS['post'] : ($GLOBALS['post'][$key] ?? null); }
+        public function hasPermission($module, $action) { return has_permission($module, $action); }
+        public function set($key, $value) { $GLOBALS['practiceSession'][$key] = unserialize(serialize($value)); }
         public function isAJAX() { return true; }
         public function setStatusCode($code) { $GLOBALS['status'] = $code; return $this; }
         public function setJSON($data) { return $data; }
@@ -163,12 +165,15 @@ namespace {
     }
     function session($key = null) {
         return match ($key) {
-            null => $GLOBALS['controller'], 'active_clinic_id' => 7, 'user_id' => 5, default => null,
+            null => $GLOBALS['controller'], 'active_clinic_id' => 7, 'user_id' => 5, default => $GLOBALS['practiceSession'][$key] ?? null,
         };
     }
     function redirect() { return $GLOBALS['controller']; }
-    function lang($key) {
+    function lang($key, $args = [], $language = null) {
         [$file, $name] = explode('.', $key);
+        if ($language !== null) {
+            return (require APPPATH . "Language/$language/$file.php")[$name];
+        }
         static $strings = [];
         $strings[$file] ??= require APPPATH . "Language/{$GLOBALS['locale']}/$file.php";
         return $strings[$file][$name] ?? $key;
@@ -176,6 +181,9 @@ namespace {
     function setup() { return $GLOBALS['controller']->getChannelConfig()['config']; }
     $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
     $registry = new App\Services\WhatsAppTemplateRegistryService();
+    foreach (['appointment_confirmation', 'appointment_reminder', 'follow_up', 'no_show_follow_up', 'payment_reminder'] as $purpose) {
+        check(!$registry->isGlobalTriggerEnabled($purpose), 'saved choice cannot authorize ' . $purpose);
+    }
     $templates = $registry->getGlobalTriggerTemplates();
     check($templates['version'] === 1 && $templates['future'] === ['language'=>'fr'], 'registry metadata');
     foreach ((new App\Services\WhatsAppTriggerCatalog())->all() as $key=>$_) {
@@ -213,7 +221,7 @@ namespace {
             public function getStatusCode() { return 204; }
             public function getBody() { return ''; }
         });
-    check($outcome['attempt_status'] === 'sent' && $outcome['provider_message_id'] === null, '2xx without ID');
+    check($outcome['error_code'] === 'WA_OUTCOME_UNKNOWN' && !$outcome['retryable'] && $outcome['provider_message_id'] === null, '2xx without ID');
     foreach (['sent'=>'recorded','blocked'=>'blocked','failed'=>'failed','processing'=>'pending','delivered'=>'delivered'] as $raw=>$safe) {
         $tests[] = [7,'whatsapp','external',true,$raw];
         check($reader->latestTest(7) === $safe, 'marked test ' . $raw);
@@ -232,6 +240,13 @@ namespace {
         check($reader->latestAttempt(7) === $safe, 'attempt status');
     }
     $savedAttempts = $attempts;
+    $attemptError = 'WA_OUTCOME_UNKNOWN';
+    $testFailure = 'WA_SEND_FAILED:WA_OUTCOME_UNKNOWN';
+    $attempts[] = [7, 'whatsapp', 'failed_permanent'];
+    $tests[] = [7, 'whatsapp', 'external', true, 'failed'];
+    check($reader->latestTest(7) === 'uncertain' && $reader->latestAttempt(7) === 'uncertain', 'uncertain transport');
+    array_pop($tests);
+    unset($attemptError, $testFailure);
     $attempts = false;
     check($reader->latestAttempt(0) === 'unknown' && $reader->latestAttempt(7) === 'unknown'
         && $logs === [['warning','WHATSAPP_TEST_LOOKUP_FAILED'], ['warning','WHATSAPP_ATTEMPT_LOOKUP_FAILED']], 'private lookup failure');
@@ -248,7 +263,7 @@ namespace {
         check($status === 409 && $reply === ['success'=>false, 'message'=>lang('UI.settingsClinicChanged')], 'stale check');
     }
     $post['rendered_clinic_id'] = '7';
-    check($wa['state'] === 'off' && $wa['sender'] === 'fallback', 'local state');
+    check($wa['state'] === 'off' && $wa['sender'] === 'clinic', 'local state');
     check(!str_contains(json_encode($wa), 'private_'), 'private data');
     check($wa['workflows']['appointment_reminder']['available'], 'available');
     check(!$wa['workflows']['appointment_confirmation']['available'], 'global restriction');
@@ -397,7 +412,7 @@ namespace {
     $config = ['api_version'=>'private_version'];
     check(setup()['sender'] === 'missing', 'missing sender');
     $secrets['wa_phone_number_id'] = 'private_platform';
-    check(setup()['sender'] === 'platform', 'platform');
+    check(setup()['sender'] === 'missing', 'platform cannot substitute for absent clinic sender');
     $routes = file_get_contents(APPPATH . 'Config/Routes.php');
     foreach (['getChannelConfig','testWhatsAppChannel','updateWhatsAppAutomationSettings'] as $action) {
         check(str_contains($routes, "post('$action', 'Settings::$action', ['filter' => 'permission:settings,edit']"), 'edit gate');
@@ -439,6 +454,7 @@ namespace {
     if (!isset($argv[1])) exit("WhatsApp clinic settings passed\n");
 
     $channel = $configuredChannel;
+    $config = ['phone_number_id'=>'private_clinic'];
     $policy = $initial;
     $subtab = ($argv[4] ?? '') === 'channels' ? 'channels' : 'whatsapp';
     $scenario = $subtab === 'channels' ? 'off' : ($argv[4] ?? 'off');
@@ -472,7 +488,7 @@ namespace {
     };
     check($wa['state'] === $expectedState, 'render state');
     if ($scenario === 'incomplete') {
-        check($wa['inactive'] && !$wa['configured'] && $wa['sender'] === 'platform', 'sender exists but setup is incomplete');
+        check($wa['inactive'] && !$wa['configured'] && $wa['sender'] === 'clinic', 'sender exists but setup is incomplete');
     }
     if ($scenario === 'inactivePlan') check($wa['inactive'], 'plan review with inactive channel');
     if ($scenario === 'webhook') {
@@ -482,13 +498,28 @@ namespace {
     if (($argv[2] ?? '') === 'viewer') {
         $status = match ($argv[3]) {
             'empty' => null,
-            'recorded' => $outcome['attempt_status'],
+            'recorded' => 'sent',
             'blocked', 'failed', 'pending', 'delivered' => $argv[3],
         };
         $attempts = in_array($status, ['sent','delivered'], true) ? [[7,'whatsapp',$status]] : [];
         $wa['attempt'] = $reader->latestAttempt(7);
         $tests = $status ? [[7,'whatsapp','external',true,$status]] : [];
         $wa['test'] = $reader->latestTest(7);
+    }
+    if (isset($argv[6])) {
+        define('ENVIRONMENT', 'testing');
+        foreach (['ClinicWorkflowFormatter', 'ClinicWorkflowClaimService', 'WorkflowTemplatePayload',
+            'WhatsAppWorkflowService', 'PatientWhatsAppSimulation', 'PatientWhatsAppRehearsal'] as $service) {
+            require_once APPPATH . "Services/$service.php";
+        }
+        check(str_contains($routes, "post('rehearsePatientWhatsApp', 'Settings::rehearsePatientWhatsApp', ['filter' => 'permission:settings,edit']"), 'practice edit gate');
+        foreach (json_decode($argv[6], true, flags: JSON_THROW_ON_ERROR) as $input) {
+            check($input['rendered_clinic_id'] === '7' && $input['csrf'] === 'synthetic', 'practice scope');
+            $post = $input;
+            check($controller->rehearsePatientWhatsApp() === $controller && str_ends_with($redirectPath, '#wa-practice'), 'practice redirect');
+        }
+        $wa = $contextForClinic();
+        check(isset($wa['practice']) === ($argv[2] === 'editor'), 'practice visibility');
     }
     function helper($key) {}
     function config($key) { return (object)['enabled'=>false]; }

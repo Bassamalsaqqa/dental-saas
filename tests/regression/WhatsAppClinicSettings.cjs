@@ -40,16 +40,16 @@ async function events(browser, locale, width) {
     console.log(locale, width, 'event copy and recovery passed');
 }
 
-async function openClinic(browser, locale, width, role, evidence, scenario, contact = '', workspace) {
+async function openClinic(browser, locale, width, role, evidence, scenario, contact = '', workspace, touch = false) {
     const html = workspace || execFileSync('php', ['tests/standalone/WhatsAppClinicSettings.php', locale, role, evidence, scenario, contact], {encoding:'utf8'});
     assert.doesNotMatch(html, /private_|phone_number_id|body_param_keys|Warning:|Fatal error:/);
-    const page = await browser.newPage({viewport:{width, height:800}, offline:true, serviceWorkers:'block'});
+    const page = await browser.newPage({viewport:{width, height:800}, hasTouch:touch, offline:true, serviceWorkers:'block'});
     page.setDefaultTimeout(3000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
-        const origin = workspace ? 'http://127.0.0.1:57591' : 'https://fixture.invalid';
+        const origin = workspace?.includes('http://127.0.0.1:57591') ? 'http://127.0.0.1:57591' : 'https://fixture.invalid';
         if (url.origin === origin && /^\/assets\/(css|js)\/(studio[-\w]*|search-recovery)\.(css|js)$/.test(url.pathname)) {
             return route.fulfill({path:'public' + url.pathname});
         }
@@ -181,7 +181,7 @@ async function unavailable(browser, locale, width, scenario, contact = '', role 
     const reasons = {
         setup: /No sender number|ما تحدّد رقم المرسِل/,
         incomplete: /Sending setup is incomplete|إعداد الإرسال مش مكتمل/,
-        webhook: /can’t confirm|ما بنقدر نأكّد/,
+        webhook: /Setup is incomplete|الإعداد مش مكتمل/,
         plan: /whether your plan includes|اشتراك العيادة/,
         limits: /sending limits|حدود الإرسال/,
         validation: /checked by support|يتأكّد من رقم المرسِل/,
@@ -231,7 +231,7 @@ async function unavailable(browser, locale, width, scenario, contact = '', role 
     await disclosure.press('Enter');
     assert.equal(await pane.locator('[data-wa-preferences] strong').count(), 5);
     if (scenario === 'webhook') {
-        assert.match(await pane.locator('[data-wa-saved]').innerText(), /may still|لسه/);
+        assert.match(await pane.locator('[data-wa-saved]').innerText(), /Automatic delivery is off|الإرسال التلقائي متوقّف/);
         const labels = await pane.locator('[data-wa-preferences] small,[data-wa-preferences] p').allInnerTexts();
         assert.equal(labels.length, 5);
         for (const label of labels) assert.match(label, /^Saved choice|^خيار محفوظ/);
@@ -275,7 +275,7 @@ async function pause(browser, locale, width) {
     assert.ok(await page.locator('[data-wa-attempt]').isVisible());
     await page.locator('[data-wa-pause]').press('Enter');
     assert.equal(await page.locator(':checked').count(), 0);
-    assert.match(await page.locator('[data-wa-pause-feedback]').innerText(), /Other saved choices|الخيارات الثانية/);
+    assert.match(await page.locator('[data-wa-pause-feedback]').innerText(), /Queued messages remain on hold|الرسائل المنتظرة بتظلّ متوقّفة/);
     assert.ok(await page.locator('[data-wa-saved]').isVisible());
     assert.equal(await page.evaluate(() => window.submission), undefined);
     const opener = page.locator('.settings-navigation a').first();
@@ -360,6 +360,7 @@ async function staleCheck(browser, locale, scenario) {
 async function exercise(browser, locale, width, role, evidence = 'pending') {
     const {page, errors} = await openClinic(browser, locale, width, role, evidence, 'off');
     assert.equal(await page.locator('.settings-message-status .settings-warning:visible').count(), 0);
+    assert.match(await page.locator('[data-wa-hold]').innerText(), /Automatic patient messages are off|رسائل المرضى التلقائية متوقّفة/);
     const expected = {
         recorded: {ar:'سُجّل الإرسال ولم يتأكد وصول الرسالة بعد.', en:'Send recorded. Delivery is unconfirmed.'},
         blocked: {ar:'تم إيقاف الاختبار قبل إرسال الرسالة.', en:'Test blocked before sending.'},
@@ -444,6 +445,41 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
     console.log(locale, width, role, evidence, 'passed');
 }
 
+async function rehearse(browser, locale, width, outcome) {
+    const steps = [];
+    const role = 'editor';
+    for (const action of ['connect','choose','permit',outcome,null]) {
+        const html = execFileSync('php', ['tests/standalone/WhatsAppClinicSettings.php', locale, role, 'pending', 'off', '', JSON.stringify(steps)], {encoding:'utf8'});
+        const {page, errors} = await openClinic(browser, locale, width, role, 'pending', 'off', '', html, width === 390);
+        const pane = page.locator('[aria-labelledby="wa-practice"]');
+        assert.ok(await pane.isVisible());
+        assert.ok(await pane.evaluate(el => el.scrollWidth <= el.clientWidth));
+        if (action === 'choose') await pane.locator('#wa-language').selectOption(locale);
+        if (action === 'permit') {
+            assert.equal(await pane.locator('blockquote').getAttribute('lang'), locale);
+            assert.match(await pane.locator('blockquote').innerText(), /STOP|توقف/);
+        }
+        if (action) {
+            await page.evaluate(() => document.addEventListener('submit', e => {
+                window.practice = Object.fromEntries(new FormData(e.target, e.submitter));
+            }));
+            const button = pane.locator('button[value="'+action+'"]');
+            if (width === 390) await button.tap();
+            else await button.press('Enter');
+            const data = await page.evaluate(() => window.practice);
+            assert.equal(data.action, action);
+            steps.push(data);
+        } else {
+            const expected = {send:/confirmed delivery|وصلت الرسالة/, reschedule:/appointment changed|الموعد تغيّر/,
+                pause:/Sending paused|الإرسال متوقّف/, withdraw:/Permission withdrawn|انسحبت الموافقة/};
+            assert.match(await pane.getByRole('status').innerText(), expected[outcome]);
+        }
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+    console.log(locale, width, 'rehearsal', outcome, 'passed');
+}
+
 (async () => {
     const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM});
     try {
@@ -454,6 +490,9 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
             return;
         }
         for (const locale of ['en','ar']) {
+            for (const [width, outcome] of [[320,'send'],[390,'reschedule'],[820,'withdraw'],[1280,'pause']]) {
+                await rehearse(browser, locale, width, outcome);
+            }
             for (const scenario of ['off','setup']) await staleCheck(browser, locale, scenario);
             await settingsReflow(browser, locale);
             await channelReflow(browser, locale);
