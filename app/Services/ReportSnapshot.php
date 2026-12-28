@@ -7,7 +7,7 @@ use CodeIgniter\Database\BaseConnection;
 /** Materialize related totals and rows before leaving the read-only snapshot. */
 final class ReportSnapshot
 {
-    public static function read(BaseConnection $db, callable $read): array
+    public static function read(BaseConnection $db, callable $read): ?array
     {
         if ($db->transDepth !== 0 || !$db->transStatus()
             || !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
