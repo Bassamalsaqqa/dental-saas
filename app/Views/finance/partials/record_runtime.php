@@ -14,6 +14,22 @@ document.querySelectorAll('.finance-inline-modal-form input[data-clinic-date="1"
     field.required = true;
 });
 
+document.querySelectorAll('#currency-review [data-review-reference]').forEach(button => {
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+        const section = button.closest('#currency-review');
+        const feedback = section.querySelector('[data-reference-feedback]');
+        try {
+            await navigator.clipboard.writeText(button.dataset.reviewReference);
+            feedback.textContent = button.dataset.copied;
+        } catch {
+            const selection = window.getSelection();
+            selection.selectAllChildren(section.querySelector('strong bdi'));
+            feedback.textContent = button.dataset.fallback;
+        }
+    });
+});
+
 function reversedDue(due, credit, amount) {
     // The invoice reopens only after any existing patient credit has been used.
     if (![due, credit, amount].every(value => /^\d+\.\d{2}$/.test(value))) return '';
@@ -195,13 +211,14 @@ function initSettlementForm(form) {
     }
     form.querySelector('[name="related_payment_id"]')?.addEventListener('change', () => syncSettlementForm(form));
     const receivingAccount = form.querySelector('[data-receiving-account-label]');
-    if (method && receivingAccount) {
+    if (receivingAccount) {
         const showAccount = () => {
-            const label = method.selectedOptions[0]?.dataset.receivingAccount || '';
+            const label = form.querySelector('input[name="payment_method"]:checked')?.dataset.receivingAccount || '';
             receivingAccount.textContent = label;
             receivingAccount.parentElement.hidden = !label;
         };
-        method.addEventListener('change', showAccount);
+        form.addEventListener('change', showAccount);
+        form.addEventListener('reset', () => queueMicrotask(showAccount));
         showAccount();
     }
 

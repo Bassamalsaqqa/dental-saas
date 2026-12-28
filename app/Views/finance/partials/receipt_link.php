@@ -445,6 +445,9 @@ $jsConfig = [
             </dl>
         <?php endif ?>
         <div class="rl-notice <?= $requiresClassification ? 'rl-notice--warning' : 'rl-notice--restricted' ?>" role="status">
+            <?php if (($panel['restricted_reason'] ?? '') === 'reasonCurrencyUnverified'): ?>
+                <a class="button secondary" href="#currency-review"><?= $t('reviewEvidence') ?></a>
+            <?php else: ?>
             <h2><?= $t($requiresClassification ? 'classifyTitle' : 'restrictedTitle') ?></h2>
             <?php if ($classStatus === 'classified_income'): ?>
                 <p><strong><?= $t('class_classified_income') ?></strong></p>
@@ -468,6 +471,7 @@ $jsConfig = [
                 <?php if ($tRaw($revKey) !== 'ReceiptLink.' . $revKey): ?>
                     <p class="rl-meta"><?= $t($revKey) ?></p>
                 <?php endif ?>
+            <?php endif ?>
             <?php endif ?>
             <?php if ($refundedCents > 0): ?>
                 <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>

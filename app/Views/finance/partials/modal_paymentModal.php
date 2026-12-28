@@ -18,9 +18,6 @@ if ($receiptMismatch) {
             <div class="finance-inline-modal-panel" data-finance-panel>
                 <div class="finance-inline-modal-header">
                     <div>
-                        <span class="finance-inline-modal-kicker">
-                            <span><?= esc($ui['paymentKicker']) ?></span>
-                        </span>
                         <h4 id="paymentModalTitle" ><?= esc($ui['recordPayment']) ?></h4>
                         <p id="paymentModalDescription"><?= esc(lang($isInvoice ? 'Finance.checkReceiptMethod' : 'Studio.financePaymentHelp')) ?>
                             <?php if ($isInvoice && !empty($sourceReviewRequired)): ?>
@@ -52,7 +49,7 @@ if ($receiptMismatch) {
                     <?php elseif ($receiptMismatch): ?>
                         <p class="money-warning" role="alert"><?= esc(lang('ReceiptHandoff.changed')) ?></p>
                     <?php endif ?>
-                    <div class="finance-inline-modal-grid">
+                    <div class="finance-inline-modal-grid receipt-amount-row">
                         <div class="fr-field">
                             <label for="paymentModalField1" >
                                 <span><?= esc($isInvoice ? lang('Finance.paymentReceivedAmount') : $ui['amountRequired']) ?></span>
@@ -68,7 +65,7 @@ if ($receiptMismatch) {
                                 <span><?= lang('Finance.currency') ?></span>
                             </label>
                             <div >
-                                <select id="paymentModalField2" name="currency" data-settlement-currency class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.currency')) ?>">
+                                <select id="paymentModalField2" name="currency" data-settlement-currency class="finance-show-select finance-modal-select" data-placeholder="<?= esc(lang('Finance.currency')) ?>">
                                     <?php foreach (($currency_options ?? [$baseCurrency]) as $currencyOption): ?>
                                         <option value="<?= esc($currencyOption) ?>" <?= $currencyOption === $receiptUnit ? 'selected' : '' ?>><?= esc($currencyOption) ?></option>
                                     <?php endforeach; ?>
@@ -97,39 +94,44 @@ if ($receiptMismatch) {
                             </div>
                         </div>
                     </div>
+                    <?php if ($isInvoice): ?>
+                        <fieldset class="receipt-methods">
+                            <legend><?= esc($ui['methodRequired']) ?></legend>
+                            <div>
+                            <?php
+                            $treasury = new \App\Services\FinanceTreasuryService();
+                            foreach ($receiptMethods as $method):
+                                $compatible = array_filter($treasury::ACCOUNTS, static fn(string $account): bool =>
+                                    $treasury->isCompatibleLiquidityAccount($method, 'in', $account, 'invoice'));
+                                $default = $treasury->normalizeLiquidityAccount($method, 'in', null, 'invoice');
+                                $receivingAccount = count($compatible) === 1 && in_array($default, $compatible, true)
+                                    ? ($liquidity_account_options[$default] ?? null) : null;
+                            ?>
+                                <label>
+                                    <input type="radio" name="payment_method" required value="<?= esc($method, 'attr') ?>"
+                                        <?= !$needsMethod && ($receiptFields['payment_method'] ?? 'cash') === $method ? 'checked' : '' ?>
+                                        <?php if ($receivingAccount): ?>data-receiving-account="<?= esc($receivingAccount, 'attr') ?>"<?php endif ?>>
+                                    <?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?>
+                                </label>
+                            <?php endforeach ?>
+                            </div>
+                        </fieldset>
+                    <?php endif ?>
                     <div class="finance-inline-modal-grid">
-                        <div class="fr-field">
-                            <label for="paymentModalField4" >
-                                <span><?= esc($ui['methodRequired']) ?></span>
-                            </label>
-                            <div >
-                                <select id="paymentModalField4" name="payment_method" required class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paymentMethod')) ?>"<?= $isInvoice ? ' aria-describedby="paymentReceivingAccount"' : '' ?>>
-                                    <?php if ($needsMethod): ?>
-                                        <option value="" selected><?= esc(lang('Finance.selectMethod')) ?></option>
-                                    <?php endif ?>
-                                    <?php
-                                    $treasury = $isInvoice ? new \App\Services\FinanceTreasuryService() : null;
-                                    foreach ($receiptMethods as $method):
-                                        $receivingAccount = null;
-                                        if ($treasury) {
-                                            $compatible = array_filter($treasury::ACCOUNTS, static fn(string $account): bool =>
-                                                $treasury->isCompatibleLiquidityAccount($method, 'in', $account, 'invoice'));
-                                            $default = $treasury->normalizeLiquidityAccount($method, 'in', null, 'invoice');
-                                            if (count($compatible) === 1 && in_array($default, $compatible, true)) {
-                                                $receivingAccount = $liquidity_account_options[$default] ?? null;
-                                            }
-                                        }
-                                    ?>
-                                    <option value="<?= esc($method, 'attr') ?>"<?= ($receiptFields['payment_method'] ?? '') === $method ? ' selected' : '' ?><?php if ($receivingAccount): ?> data-receiving-account="<?= esc($receivingAccount, 'attr') ?>"<?php endif ?>><?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
+                        <?php if ($isInvoice): ?>
+                            <p id="paymentReceivingAccount" aria-live="polite" aria-atomic="true" hidden>
+                                <?= esc(lang('Finance.receivingAccount')) ?> · <strong data-receiving-account-label></strong>
+                            </p>
+                        <?php else: ?>
+                            <div class="fr-field">
+                                <label for="paymentModalField4"><?= esc($ui['methodRequired']) ?></label>
+                                <select id="paymentModalField4" name="payment_method" required class="finance-show-select finance-modal-select">
+                                    <?php foreach ($receiptMethods as $method): ?>
+                                        <option value="<?= esc($method, 'attr') ?>"><?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
                                     <?php endforeach ?>
                                 </select>
-                                <?php if ($isInvoice): ?>
-                                <p id="paymentReceivingAccount" aria-live="polite" aria-atomic="true" hidden>
-                                    <?= esc(lang('Finance.receivingAccount')) ?> · <strong data-receiving-account-label></strong>
-                                </p>
-                                <?php endif ?>
                             </div>
-                        </div>
+                        <?php endif ?>
                         <?php if ($isExpense): ?>
                         <div class="hidden fr-field" id="settlementLiquidityAccountField">
                             <label for="settlementLiquidityAccount" >
@@ -150,7 +152,7 @@ if ($receiptMismatch) {
                                 <span><?= lang('Finance.dateRequired') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" required value="<?= esc($receiptFields['paid_date'] ?? $clinic_today ?? date('Y-m-d'), 'attr') ?>"
+                                <input id="paymentModalField6" type="text" dir="ltr" name="payment_date" data-clinic-date="1" required value="<?= esc($receiptFields['paid_date'] ?? $clinic_today ?? date('Y-m-d'), 'attr') ?>"
                                        class="finance-show-input">
                             </div>
                         </div>
@@ -177,9 +179,6 @@ if ($receiptMismatch) {
                                 <?= esc(lang('ReceiptHandoff.back')) ?>
                             </button>
                         <?php endif ?>
-                        <button type="button" data-finance-close="paymentModal" >
-                            <span><?= esc(lang('Finance.cancel')) ?></span>
-                        </button>
                         <button type="submit" class="button primary">
                             <?= esc($isInvoice ? lang('ReceiptLink.confirmPayment') : $ui['savePayment']) ?>
                         </button>

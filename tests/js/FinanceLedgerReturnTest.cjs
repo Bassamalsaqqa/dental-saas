@@ -36,6 +36,10 @@ for (const locale of ['en', 'ar']) {
         const label = locale === 'ar' ? 'مراجعة العملة' : 'Review currency';
         assert.equal(ledger.split('>' + label + '</a>').length, 2);
         assert.match(ledger, new RegExp('href="/finance/17#receipt-31" data-ledger-action="view"[^>]*>' + label));
+        const selectedEvidence = render(locale, 'selected-unknown');
+        assert.match(selectedEvidence, /href="[^"]*correct_receipt=31#currency-review"/);
+        assert.match(selectedEvidence, /data-review-reference="SYN-17 \/ #31"/);
+        assert.doesNotMatch(render(locale,'selected-same'), /#currency-review"/);
         const refund = plain(render(locale, 'unknown-refund').split('id="receipt-31"')[1].split('</section>')[0]);
         assert.match(refund, /10\.00 USD.*4\.00.*40\.00 (Unknown currency|عملة غير معروفة)/);
         const evidence = mode => plain(render(locale, mode).split('id="currency-review"')[1].split('</section>')[0]);

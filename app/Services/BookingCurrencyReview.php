@@ -159,7 +159,7 @@ final class BookingCurrencyReview
     }
 
     /** One complete synthetic document and all its settlements. No connection or writes. */
-    public static function group(int $clinic, array $ranges, \DateTimeZone $storedZone, \DateTimeZone $clinicZone,
+    public static function group(int $clinic, array $ranges, ?\DateTimeZone $storedZone, ?\DateTimeZone $clinicZone,
         array $parent, array $payments, array $settings, array $events): array
     {
         $id = self::id($parent['id'] ?? null);
@@ -178,7 +178,7 @@ final class BookingCurrencyReview
         $malformed = $proof === null;
         $proof ??= [];
         $setting = $settings[0] ?? [];
-        $since = self::timestamp($setting['updated_at'] ?? $setting['created_at'] ?? null, $storedZone);
+        $since = !$storedZone ? null : self::timestamp($setting['updated_at'] ?? $setting['created_at'] ?? null, $storedZone);
         $records = $details = $seen = $units = [];
         foreach (array_merge([$parent], array_values($payments)) as $index=>$entry) {
             $key = $index ? self::id($entry['id'] ?? null) : 0;
@@ -187,7 +187,7 @@ final class BookingCurrencyReview
                 throw new \InvalidArgumentException('Invalid document or receipt identity.');
             }
             $seen[$key] = true;
-            $created = self::timestamp($entry['created_at'] ?? null, $storedZone);
+            $created = !$storedZone || !$clinicZone ? null : self::timestamp($entry['created_at'] ?? null, $storedZone);
             $day = $created?->setTimezone($clinicZone)->format('Y-m-d');
             $values = $proof[$key] ?? [];
             $source = 'none';
@@ -212,6 +212,7 @@ final class BookingCurrencyReview
             $records[$index] = ['clinic_id'=>$clinic, 'id'=>$index+1, 'finance_id'=>$id, 'booking_day'=>$day,
                 'booked_currency'=>$booked, 'related_units'=>$values] + $entry;
             $details[$index] = ['kind'=>$kind, 'id'=>self::id($entry['id'] ?? null), 'receipt_id'=>$key ?: null,
+                'effective_day'=>$entry[$index ? 'payment_date' : 'transaction_date'] ?? null,
                 'booking_day'=>$day, 'recorded_unit'=>$booked, 'evidence'=>$source, 'evidence_units'=>$values,
                 'currency'=>$entry['currency'] ?? null, 'amount_original'=>$entry['amount_original'] ?? null,
                 'exchange_rate'=>$entry['exchange_rate'] ?? null];
@@ -233,8 +234,8 @@ final class BookingCurrencyReview
             $unit = $row['unit'];
             $totals[$kind][$status][$unit] = InvoiceCorrectionMoney::sum($totals[$kind][$status][$unit] ?? 0, $row['amount_cents']);
         }
-        return ['clinic_id'=>$clinic, 'finance_id'=>$id, 'stored_zone'=>$storedZone->getName(),
-            'clinic_zone'=>$clinicZone->getName(), 'ranges'=>$ranges, 'rows'=>$rows, 'counts'=>$review['counts'],
+        return ['clinic_id'=>$clinic, 'finance_id'=>$id, 'stored_zone'=>$storedZone?->getName(),
+            'clinic_zone'=>$clinicZone?->getName(), 'ranges'=>$ranges, 'rows'=>$rows, 'counts'=>$review['counts'],
             'totals_cents'=>$totals, 'decision'=>$review['blocked_groups'][$id] ?? (isset($review['counts']['inferable']) ? 'inferable' : 'verified')];
     }
 

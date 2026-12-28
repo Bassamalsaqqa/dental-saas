@@ -206,7 +206,10 @@ class ReceiptView
         $can_reverse = $canEditTeamFinance = $GLOBALS['canEdit'];
         $voidable = [31=>true];
         $reversible = [31 => true];
-        if ($mode === 'invoice') $currentInvoice = ['due'=>80.00,'eligible'=>true];
+        if ($mode === 'invoice') {
+            $patient = ['first_name'=>'Noor','last_name'=>'Test','patient_id'=>'P42'];
+            $currentInvoice = ['due'=>80.00,'eligible'=>true];
+        }
         if (in_array($mode, ['selected', 'selected-review', 'selected-blocked'], true)) {
             $selected_receipt_id = 31;
             $reversible = [31 => ['amount' => '8.00'], 32 => ['amount' => '5.00']];
@@ -295,6 +298,7 @@ class ReceiptView
             $payments[0]['exchange_rate'] = $mode === 'selected-same' ? '1.00' : '3.60';
             $reversible = [31 => ['amount'=>'30.00']];
             if ($mode === 'selected-unknown') {
+                $needsEvidence = true;
                 $payments[0]['booked_unit'] = null;
                 $reversible = [];
             }

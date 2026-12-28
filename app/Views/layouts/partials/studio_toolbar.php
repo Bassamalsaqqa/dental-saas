@@ -29,6 +29,12 @@ $renderMenuClose = static function (string $panel) use ($studioIcon): void { ?>
 ?>
 <header class="toolbar">
     <div class="brand-row">
+        <?php if ($primaryLinks || $moreLinks): ?>
+            <button type="button" class="button secondary" hidden data-sidebar-toggle aria-controls="studio-nav"
+                    data-show="<?= esc(lang('Studio.showSidebar'), 'attr') ?>" data-hide="<?= esc(lang('Studio.hideSidebar'), 'attr') ?>">
+                <?= $studioIcon('menu') ?><span></span>
+            </button>
+        <?php endif ?>
         <?php if ($linkBrand): ?>
             <a href="<?= esc(base_url($platformShell ? 'controlplane/dashboard' : 'dashboard'), 'attr') ?>" class="brand" dir="ltr"
                aria-label="<?= esc('DENTA+ · ' . lang($platformShell ? 'Studio.deskOverview' : 'Studio.today'), 'attr') ?>">
@@ -54,6 +60,8 @@ $renderMenuClose = static function (string $panel) use ($studioIcon): void { ?>
             <?php $renderLinks($primaryLinks); ?>
             <?php if ($moreLinks): ?>
                 <li><button type="button" class="nav-link<?= $moreActive ? ' section-active' : '' ?>" data-nav-open
+                    data-menu="<?= esc(lang('Studio.navMenu'), 'attr') ?>"
+                    data-current="<?= esc($moreActive ?? '', 'attr') ?>"
                     popovertarget="more-clinic-links" aria-controls="more-clinic-links"
                     <?php if ($moreActive): ?>aria-label="<?= esc(lang('Studio.deskMore') . ' · ' . $moreActive, 'attr') ?>"<?php endif ?>>
                     <?= $studioIcon('more') ?><span><?= esc(lang('Studio.deskMore')) ?></span>

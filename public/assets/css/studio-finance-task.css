@@ -59,3 +59,18 @@
     }
     .finance-inline-modal-actions button { max-width: 100%; white-space: normal; }
 }
+
+#paymentModal .receipt-amount-row { grid-template-columns: minmax(0, 1fr) minmax(6rem, 28%); }
+.receipt-methods { padding: 0; border: 0; min-inline-size: 0; margin: 0; }
+.receipt-methods legend { font-weight: 600; margin-block-end: 6px; }
+.receipt-methods > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.receipt-methods label {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 10px;
+    border: 1px solid var(--border); border-radius: var(--radius-control); cursor: pointer;
+}
+.receipt-methods label:has(:checked) { background: var(--muted); border-color: var(--primary); }
+.receipt-methods input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+#paymentReceivingAccount { align-self: center; overflow-wrap: anywhere; }
+@media (max-width: 20rem) {
+    #paymentModal .receipt-amount-row { grid-template-columns: minmax(0, 1fr); }
+}

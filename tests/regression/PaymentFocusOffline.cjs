@@ -4,6 +4,22 @@ const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 
+async function checkReviewReference(browser, locale) {
+    const html = execFileSync('php', ['tests/_support/fixtures/FinanceReceiptPresenter.php', locale, 'unverified'], {encoding:'utf8'});
+    const page = await browser.newPage({viewport:{width:360,height:740}});
+    await page.setContent(html.match(/<section id="currency-review"[\s\S]*?<\/section>/)[0]);
+    await page.addScriptTag({content:html.match(/<script>\s*(const financeBaseCurrency[\s\S]*?)<\/script>/)[1]});
+    const button = page.locator('[data-review-reference]');
+    await button.press('Enter');
+    assert.equal(await page.evaluate(()=>getSelection().toString()), 'SYN-17');
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}}));
+    await button.click();
+    assert.equal(await page.evaluate(()=>window.copied), 'SYN-17');
+    assert.equal(await page.locator('[data-reference-feedback]').textContent(), await button.getAttribute('data-copied'));
+    await page.close();
+    console.log(locale, 'cashier review reference and manual fallback passed');
+}
+
 async function check(browser, locale, width) {
     const html = execFileSync('php', ['tests/_support/fixtures/FinanceReceiptPresenter.php', locale, 'invoice'], {encoding:'utf8'});
     const payment = html.match(/<dialog id="paymentModal"[\s\S]*?<\/dialog>/)[0];
@@ -53,6 +69,8 @@ async function check(browser, locale, width) {
     for (const name of ['studio','studio-settlement','studio-finance-task']) {
         await page.addScriptTag({path:'public/assets/js/'+name+'.js'});
     }
+    await page.addScriptTag({path:'public/assets/js/finance-calc.js'});
+    await page.addScriptTag({content:html.match(/<script>\s*(const financeBaseCurrency[\s\S]*?)<\/script>/)[1]});
     await page.evaluate(() => {
         const open = document.getElementById('open');
         document.getElementById('invoicePaymentForm').dataset.url = '/finance/17/payments';
@@ -65,7 +83,7 @@ async function check(browser, locale, width) {
         })]);
         await requests[index].fulfill({json:{success:true, context:{
             finance_id:17, currency:'ILS', request_key:'synthetic-'+index, settlement_revision:'review-'+index,
-            facts:{total:'100.00', due}
+            facts:{total:'100.00', paid:(100-Number(due)).toFixed(2), due}
         }}});
     }
     const amount = page.locator('[data-receipt-amount]');
@@ -80,6 +98,19 @@ async function check(browser, locale, width) {
     await page.locator('#open').click();
     await issue(0, '80.00');
     await page.locator('[data-receipt-amount]:focus').waitFor();
+    assert.equal(await modal.locator('input[name=payment_method]').count(), 5);
+    assert.equal(await modal.locator('input[name=payment_method]:checked').inputValue(), 'cash');
+    assert.equal(await modal.locator('button[data-finance-close]').count(), 1);
+    const originalAmount = await amount.inputValue();
+    assert.equal(await modal.locator('[data-settlement-fx]').isVisible(), false);
+    await amount.fill(locale === 'ar' ? '٧٥٫٥٠' : '75.50');
+    await modal.locator('input[name=payment_method][value=card]').check();
+    assert.equal(await modal.locator('[data-receipt-preview] bdi').textContent(), '4.50 ILS');
+    if (process.env.DENTA_FOCUS_EVIDENCE) await page.screenshot({
+        path:process.env.DENTA_FOCUS_EVIDENCE+'/ready-'+locale+'-'+width+'.png'
+    });
+    await modal.locator('input[name=payment_method][value=cash]').check();
+    await amount.fill(originalAmount);
     await reopen();
     if (process.env.DENTA_FOCUS_EVIDENCE) await page.screenshot({
         path:process.env.DENTA_FOCUS_EVIDENCE+'/payment-'+locale+'-'+width+'.png'
@@ -216,7 +247,6 @@ async function checkMetadataActions(browser, locale) {
         require 'tests/_support/fixtures/FinanceReceiptPresenter.php';
         ob_end_clean();
         require APPPATH.'Services/ReceiptAllocation.php';
-        function workflow_cancel($path) { return base_url($path); }
         $studioEditing = true;
         $payment_edit_lock = 'posted';
         $finance = ['id'=>1701, 'transaction_id'=>'SYN-1701', 'transaction_type'=>'payment',
@@ -552,6 +582,7 @@ async function checkMoneyOverviewSummaryReflow(browser, locale) {
     try {
         for (const locale of ['en','ar']) {
             for (const width of [390,1366]) await check(browser, locale, width);
+            await checkReviewReference(browser, locale);
             await checkRefund(browser, locale);
             await checkMetadataActions(browser, locale);
             await checkFinanceRecordReflow(browser, locale);

@@ -1,3 +1,4 @@
+<?= view('components/studio_settlement_assets') ?>
 <?php helper('asset');include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-finance-task.css') ?>?v=<?= esc(asset_version('assets/css/studio-finance-task.css')) ?>">
 <?php $financeTaskLabels=[];foreach(['financeDiscardTitle','financeDiscardHelp','financePending','financeUnconfirmed','financeCheckHistory','financeDenied','financeRequestFailed','keepEditing','discardChanges'] as $key)$financeTaskLabels[$key]=lang('Studio.'.$key); ?>

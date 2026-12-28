@@ -16,6 +16,7 @@ $registry = [
     'patientBase' => base_url('patient/'),
     'chartBase' => base_url('odontogram/'),
     'returnTo' => $returnTo,
+    'selection' => $registry_selection ?? null,
     'can' => [
         'patient' => $canViewPatients,
         'edit' => $v4Can($module, 'edit'),
@@ -80,7 +81,7 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
                 <a class="button secondary" href="<?= base_url('examination/calendar') ?>"><?= esc(lang('Studio.calendar')) ?></a>
             <?php endif ?>
             <?php if ($canCreate && !$emptyRoster): ?>
-                <a class="button primary" href="<?= esc(workflow_context_url($kind . '/create', $returnTo)) ?>"><?= $studioIcon('plus') ?><?= esc(lang($exam ? 'Examination.new_examination' : 'Treatment.new_treatment')) ?></a>
+                <a class="button primary" data-registry-create href="<?= esc(workflow_context_url($kind . '/create', $returnTo)) ?>"><?= $studioIcon('plus') ?><?= esc(lang($exam ? 'Examination.new_examination' : 'Treatment.new_treatment')) ?></a>
             <?php endif ?>
         </div>
     </header>
@@ -207,6 +208,9 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
             <?php endif ?>
         </dl>
         <p id="clinical-stats-error" class="registry-stats-error" role="status" hidden></p>
+        <?php if (!empty($registry_expired)): ?>
+            <p class="form-notice" role="status"><?= esc(lang('Studio.registryExpired')) ?></p>
+        <?php endif ?>
         <form class="registry-controls" role="search">
             <div class="form-field">
                 <label for="clinical-search"><?= esc(lang($exam ? 'Studio.searchClinicalRecords' : 'Studio.searchTreatmentRecords')) ?></label>

@@ -351,6 +351,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('(:num)/mark-paid', 'Finance::markAsPaid/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('receipt-draft', 'Finance::receiptDraft', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/receipt-link', 'Finance::receiptLink/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('(:num)/booking-evidence', 'Finance::confirmBookingEvidence/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments', 'Finance::addInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/refund', 'Finance::refundInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/(:num)/correct', 'Finance::correctInvoicePayment/$1/$2', ['filter' => 'permission:finance,edit']);

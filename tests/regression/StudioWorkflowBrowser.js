@@ -142,7 +142,7 @@
         const toolbar = workspace.querySelector(':scope > .toolbar');
         check(toolbar, 'Studio toolbar');
         if (!toolbar) continue;
-        const controls = all('.brand-row :is(a,button),.toolbar-actions :is(a,button),.studio-nav-list .nav-link', toolbar);
+        const controls = all('.brand-row :is(a,button):not([data-sidebar-toggle][hidden]),.toolbar-actions :is(a,button),.studio-nav-list .nav-link', toolbar);
         check(direct(toolbar.querySelector('.language-switch')) && direct(toolbar.querySelector('.avatar')), 'toolbar access');
         for (const id of all('#platform-exit-target bdi[dir=ltr]', toolbar)) {
             const range = document.createRange();
@@ -161,7 +161,13 @@
             boxes.push(box);
         }
         const nav = toolbar.querySelector('#studio-nav');
-        if (nav && getComputedStyle(nav).position === 'fixed') {
+        if (nav?.classList.contains('sidebar')) {
+            const box = nav.getBoundingClientRect();
+            const canvas = workspace.querySelector('main.canvas').getBoundingClientRect();
+            const rtl = getComputedStyle(nav).direction === 'rtl';
+            check(box.width >= 216 && box.width <= 240 && (rtl ? box.left >= canvas.right - 1 : box.right <= canvas.left + 1)
+                && all('a.nav-link', nav).every(usable), 'sidebar clearance and access');
+        } else if (nav && getComputedStyle(nav).position === 'fixed') {
             const shell = toolbar.closest('.with-dock');
             const box = nav.getBoundingClientRect();
             check(shell && box.top >= 0 && Math.abs(box.bottom - innerHeight) <= 1

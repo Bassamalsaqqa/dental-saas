@@ -69,7 +69,9 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-scale.css') ?>?v=<?= esc(asset_version('assets/css/studio-scale.css')) ?>">
 <?= $this->renderSection('styles') ?>
 <?php $studioThemePlane='tenant'; include APPPATH.'Views/layouts/partials/studio_effective_theme.php'; ?>
+<?php if ($studioImpersonating): ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-security.css') ?>?v=<?= esc(asset_version('assets/css/studio-security.css')) ?>">
+<?php endif ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-controls.css') ?>?v=<?= esc(asset_version('assets/css/studio-controls.css')) ?>">
 </head>
 <body class="studio">
@@ -167,7 +169,6 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 <script src="<?= base_url('assets/js/studio.js') ?>?v=<?= esc(asset_version('assets/js/studio.js')) ?>" defer></script>
 <?= view('components/studio_action_dialog',['studioIcon'=>$studioIcon]) ?>
 <script src="<?= base_url('assets/js/studio-dialogs.js') ?>?v=<?= esc(asset_version('assets/js/studio-dialogs.js')) ?>" defer></script>
-<?php if($v4Can('finance','edit')): ?><?= view('components/studio_settlement_assets') ?><?php endif; ?>
 <script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js')) ?>"></script>
 <?= $this->renderSection('scripts') ?>
 <template id="studio-action-icons">
@@ -175,7 +176,7 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
         <?= $studioIcon($iconName, 'si-' . $iconName) ?>
     <?php endforeach ?>
 </template>
-<div id="studio-control-labels" hidden data-retry="<?= esc(lang('Studio.retry'),'attr') ?>" data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>" data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
+<div id="studio-control-labels" hidden data-retry="<?= esc(lang('Studio.retry'),'attr') ?>" data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>" data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-time="<?= esc(lang('Studio.chooseTime'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
 <script src="<?= base_url('assets/js/studio-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-controls.js')) ?>" defer></script>
 <script src="<?= base_url('assets/js/studio-grid.js') ?>?v=<?= esc(asset_version('assets/js/studio-grid.js')) ?>" defer></script>
 <?= view('components/studio_password_controls') ?>

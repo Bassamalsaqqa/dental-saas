@@ -80,7 +80,7 @@
 .studio-password>input[id]{flex:1;min-width:0!important;width:0!important;border-radius:0;outline-offset:-3px}
 .studio-password>.studio-password-toggle{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;min-width:44px;min-height:44px;padding:8px 12px;border:0;border-radius:9px;background:transparent;color:var(--color-frame);font:inherit;font-size:14px;font-weight:750;cursor:pointer}
 .studio-password-toggle svg{width:21px;height:21px;flex:none}.studio-password-toggle:hover{background:var(--color-surface-strong)}
-.studio-password:focus-within{outline:2px solid var(--color-focus);outline-offset:2px}.studio-password-toggle:focus-visible{outline:3px solid var(--color-focus);outline-offset:-3px}
+.studio-password-toggle:focus-visible{outline:3px solid var(--color-focus);outline-offset:-3px}
 /* Original static architectural contours, confined to non-data headings. No additional asset request. */
 .studio-contour{position:relative;isolation:isolate;overflow:hidden;border-radius:16px;padding:22px;background:var(--color-surface-strong)}
 .studio-contour::before{content:"";position:absolute;z-index:-1;pointer-events:none;inset-block:-100px;inset-inline-end:-155px;width:480px;opacity:.08;background:var(--color-frame);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 440' fill='none' stroke='black' stroke-width='1.2'%3E%3Cpath d='M450 430C50 430 50 10 450 10M450 390C105 390 105 50 450 50M450 350C160 350 160 90 450 90M450 310C215 310 215 130 450 130M450 270C270 270 270 170 450 170'/%3E%3C/svg%3E") center/contain no-repeat}

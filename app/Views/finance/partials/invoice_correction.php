@@ -57,7 +57,7 @@ $label = static fn(string $key) => esc(lang('ReceiptLink.'.$key));
                 <button type="submit" class="button primary" data-review><?= $label('review') ?></button>
                 <button type="button" class="button primary" data-confirm data-transfer-label="<?= $label('confirm_transfer') ?>" hidden><?= $label('confirm_replace') ?></button>
                 <button type="button" class="button secondary" data-back><?= $label('cancel') ?></button>
-                <a hidden class="button secondary" href="<?= esc(workflow_context_url('finance/'.(int)$finance['id'].'?review=payments', $return_to).'#payment-history', 'attr') ?>"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
+                <a hidden data-correction-history class="button secondary" href="<?= esc(workflow_context_url('finance/'.(int)$finance['id'].'?review=payments', $return_to).'#payment-history', 'attr') ?>"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
             </div>
         </form>
     </div>

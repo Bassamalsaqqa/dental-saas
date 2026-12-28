@@ -107,6 +107,7 @@ class Treatment extends BaseController
         }
         // Keep the registry preview short. The dashboard and full queue use the standard page size.
         if (has_permission('treatments', 'view')) {
+            $data += \App\Libraries\PatientHistoryReturn::clinicalSelection($this->request, 'treatment');
             $requested = $this->request->getGet('accepted_page');
             $page = $requested === null ? null : (ClinicSchedulingSettings::positiveInt($requested) ?? 1);
             try {
@@ -173,6 +174,9 @@ class Treatment extends BaseController
             // Get total records count (scoped)
             $totalRecords = $this->treatmentModel->countTreatmentsByClinic($clinicId, null, $statusFilter, $typeFilter);
             
+            $selection = \App\Libraries\PatientHistoryReturn::clinicalPage(
+                $request, 'treatment', $searchValue, $start, $length, $orderColumn . ':' . $orderDir, $statusFilter
+            );
             // If no treatments exist, return empty result
             if ($totalRecords == 0) {
                 return $this->response->setJSON([
@@ -180,7 +184,7 @@ class Treatment extends BaseController
                     'recordsTotal' => 0,
                     'recordsFiltered' => 0,
                     'data' => []
-                ]);
+                ] + $selection);
             }
             
             // Get filtered count
@@ -219,7 +223,7 @@ class Treatment extends BaseController
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
                 'data' => $data
-            ]);
+            ] + $selection);
             
         } catch (\Exception $e) {
             log_message('error', 'TREATMENT_TABLE_FAILED');
@@ -1355,7 +1359,7 @@ class Treatment extends BaseController
         'DoctorScheduleSettings.invalidDoctor', 'DoctorScheduleSettings.changedDoctor',
         'DoctorScheduleSettings.billedDoctor', 'Treatment.historyUnknown', 'Treatment.patientLinked',
         'ClinicalReview.linked', 'ClinicalReview.enteredError', 'ClinicalReview.updateFailed',
-        'Treatment.chargeInvoiced', 'Finance.guestProviderPlaceholder', 'Finance.checkoutInvalid',
+        'Treatment.chargeInvoiced', 'Treatment.chargeLinked', 'Finance.guestProviderPlaceholder', 'Finance.checkoutInvalid',
     ];
 
     private function canViewMaterialCost(): bool

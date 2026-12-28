@@ -588,6 +588,37 @@
 
     // Apply any restored filter before the inspector chooses its first visible visit.
     let inspector = null;
+    // Browser history owns this entry. Carry only the tab and allowed stage names
+    // through a language switch, never a visit identity, patient label or query.
+    const marker = document.querySelector('meta[name="studio-context"]')?.content;
+    const stages = document.getElementById('visit-filter');
+    if (marker && stages && todayPanel && upcomingPanel) {
+      const key = 'studio.today.language';
+      const state = () => ({
+        marker, expires: Date.now() + 300000, upcoming: !upcomingPanel.hidden,
+        todayStage: filters.get(todayPanel), upcomingStage: filters.get(upcomingPanel)
+      });
+      let pending;
+      try {
+        pending = JSON.parse(sessionStorage.getItem(key));
+        sessionStorage.removeItem(key);
+      } catch {}
+      const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+      const saved = back ? history.state?.todayView : pending?.locale === document.documentElement.lang ? pending : null;
+      if (!location.hash && saved?.marker === marker && saved.expires > Date.now()) {
+        for (const [panel, stage] of [[todayPanel, saved.todayStage], [upcomingPanel, saved.upcomingStage]]) {
+          if ([...stages.options].some(option => option.value === stage)) filters.set(panel, stage);
+        }
+        document.getElementById(saved.upcoming ? 'tab-upcoming' : 'tab-today')?.click();
+      }
+      window.addEventListener('pagehide', () => {
+        history.replaceState({...history.state, todayView:state()}, '');
+      });
+      document.querySelector('a.language-switch')?.addEventListener('click', event => {
+        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        try { sessionStorage.setItem(key, JSON.stringify({...state(), locale:event.currentTarget.lang})); } catch {}
+      });
+    }
     initFilterButtons();
     inspector = visitInspector(configEl, clearHandoff, moveFocusWhenRowDisappears);
     const actionsFor = row => inspector?.actions(row) || row.querySelector('.visit-action');

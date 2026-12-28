@@ -164,7 +164,7 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         ], 654);
 
         $this->assertFalse($blocked['success']);
-        $this->assertStringContainsString('already invoiced', $blocked['message']);
+        $this->assertStringContainsString(lang('Treatment.chargeInvoiced'), $blocked['message']);
         $unchanged = $this->db->table('clinical_charge_lines')->where('id', $secondLine['id'])->get()->getRowArray();
         $this->assertSame('175.00', $unchanged['net_production_amount']);
         $this->assertSame($financeId, (int) $unchanged['finance_id']);

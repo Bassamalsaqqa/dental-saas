@@ -640,7 +640,9 @@ for (const locale of ['en', 'ar']) test(locale + ' scoped credit links and finan
 for (const locale of ['en', 'ar']) test(locale + ' existing payment form receives only the compatible draft', () => {
     const html = execFileSync('php', [join(root, 'tests/_support/fixtures/FinanceReceiptPresenter.php'), locale, 'receipt-draft'],
         {encoding:'utf8'}).split('<form id="invoicePaymentForm"')[1].split('</form>')[0];
-    for (const value of ['value="25.35"', 'value="USD" selected', 'value="3.77"', 'value="card" selected',
+    assert.match(html, /type="radio" name="payment_method" required value="card"\s+checked/);
+    assert.equal(html.match(/name="payment_method"[^>]*checked/g).length, 1);
+    for (const value of ['value="25.35"', 'value="USD" selected', 'value="3.77"',
         'value="2026-12-11"', '&lt;safe&gt; &amp; نور', 'data-receipt-back="/finance/create?retry=synthetic"']) {
         assert.ok(html.includes(value), value);
     }
@@ -754,6 +756,6 @@ for (const locale of ['en', 'ar']) test(locale + ' an unset method stays require
         include APPPATH . 'Views/finance/partials/modal_paymentModal.php';
     `, locale, join(root, 'tests/_support/fixtures/FinanceReceiptPresenter.php')], {encoding:'utf8'});
     assert.match(html, /data-receipt-version="original"/);
-    assert.match(html, /name="payment_method" required[^>]*>\s*<option value="" selected>[^<]+<\/option>/);
-    assert.doesNotMatch(html, /value="cash" selected/);
+    assert.equal(html.match(/type="radio" name="payment_method" required/g).length, 5);
+    assert.doesNotMatch(html, /name="payment_method"[^>]*checked/);
 });

@@ -179,6 +179,7 @@ function mobileRecord(row) {
  const contact=document.createElement('div'),status=document.createElement('p'),nav=document.createElement('nav');
  card.className='directory-mobile-record';
  card.dataset.patient = idOf(row);
+ title.dir='auto';
  title.textContent=nameOf(row);
  code.textContent=String(row.patient_id||'');
  code.dir='ltr';
@@ -237,6 +238,7 @@ function renderRows() {
   }
   const name=part('strong',row.name), code=part('small',row.patient_id);
   tr.dataset.patient = idOf(row);
+  name.dir = 'auto';
   code.dir = 'ltr';
   if(safeId(row)&&c.can.view) {
    const a=document.createElement('a');a.href=context(recordUrl(row), row);a.className='directory-record-link';
@@ -264,9 +266,27 @@ function renderRows() {
  $('#directory-table tbody').replaceChildren(fragment);
  cards.replaceChildren(records);
 }
+// A breakpoint can hide the focused row before its media-query event runs.
+let narrowLayout = mobile.matches, lostAction;
+panel.addEventListener('focusout', event => {
+    if (mobile.matches !== narrowLayout && !event.relatedTarget) lostAction = event.target;
+});
 mobile.addEventListener('change', () => {
-    toggleOptions(false);
-    if (lastPage) renderRows();
+    narrowLayout = mobile.matches;
+    const active = document.activeElement === document.body && lostAction ? lostAction : document.activeElement;
+    lostAction = null;
+    const patient = active.closest('[data-patient]')?.dataset.patient;
+    toggleOptions(display.contains(active));
+    if (active === options && options.hidden) size.focus();
+    if (!lastPage) return;
+    renderRows();
+    // Only recover an action on the same result. A dialog owns its own opener.
+    if (!patient || !/^[1-9]\d*$/.test(patient) || table.inert || actions.open || remove.open) return;
+    const group = mobile.matches ? cards : table;
+    const row = group.querySelector('[data-patient="' + patient + '"]');
+    const target = active.matches('a') ? [...(row?.querySelectorAll('a') || [])].find(a => a.href === active.href)
+        : row?.querySelector(mobile.matches ? 'nav button' : '.directory-action');
+    (target || resultLink(patient) || search).focus();
 });
 function render(data) {
  const total=Number(data.recordsFiltered??data.recordsTotal), length=Number(size.value);

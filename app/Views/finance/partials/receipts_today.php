@@ -82,7 +82,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             };
                         }
                         $correctTargetUrl = '';
-                        $correctLabel = lang('ReceiptLink.correct');
+                        $correctLabel = lang('ReceiptLink.editCorrect');
                         $reason = null;
                         if ($row['group'] === 'gross' && !empty($row['finance_id'])) {
                             if ($row['event_source'] === 'invoice_settlement' && !empty($row['id'])) {
@@ -117,6 +117,9 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                                 <?php endif ?>
                             </span>
                             <div class="finance-day-ref">
+                                <?php if ($row['event_source'] === 'invoice_settlement' && !empty($row['id'])): ?>
+                                    <bdi dir="ltr">#<?= (int)$row['id'] ?></bdi>
+                                <?php endif ?>
                                 <a href="<?= esc($recordTargetUrl, 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
                                 <?php if ($correctTargetUrl !== ''): ?>
                                     <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc($correctLabel . ' · ' . $row['reference'], 'attr') ?>"><?= esc($correctLabel) ?></a>

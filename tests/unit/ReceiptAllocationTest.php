@@ -672,6 +672,177 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testSecondIdenticalReceiptLostResponseReplaysOnce(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(500);
+        [$post,$pay,$requests] = $this->linkedPaymentRequests($invoice);
+        $first = $pay('120.00');
+        $second = $pay('120.00');
+        $rows = fn() => $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$invoice])
+            ->orderBy('id')->get()->getResultArray();
+        $originals = $rows();
+        $path = "/$second/correct";
+        $terms = ['operation'=>'replace','new_date'=>$this->day(),'new_amount'=>'80.00','new_method'=>'cash','notes'=>'Wrong amount'];
+        $review = $post($path, ['stage'=>'review'] + $terms);
+        self::assertSame('260.00', $review['preview']['due_before']);
+        self::assertSame('300.00', $review['preview']['due_after']);
+        $wire = ['stage'=>'confirm'] + $review['wire'] + $terms;
+        $post($path, $wire); // Client lost the response.
+        $retry = $post($path, $wire);
+        self::assertTrue($retry['request_replayed']);
+        self::assertFalse($post("/$first/correct", $wire)['success']);
+        $saved = $rows();
+        self::assertSame($originals, array_slice($saved, 0, 2));
+        self::assertSame(['payment','payment','void','payment'], array_column($saved, 'type'));
+        self::assertSame($second, (int)$saved[2]['related_payment_id']);
+        self::assertSame('80.00', $saved[3]['amount']);
+        self::assertCount(4, $requests->completedReceipts($this->clinic, $invoice, $saved));
+        self::assertSame('300.00', (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding']);
+    }
+
+    public function testHistoricalReviewBindsInvoiceAndReceiptAtomically(): void
+    {
+        $db = $this->db;
+        $clinic = $this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login('ar');
+        $id = $this->record(800, false, '2025-02-01', ['amount_paid'=>200,'balance_due'=>600,'payment_status'=>'partial']);
+        $db->table('finance_payments')->insert(['clinic_id'=>$clinic,'finance_id'=>$id,'created_by'=>$this->actor,
+            'amount'=>200,'currency'=>'ILS','amount_original'=>200,'exchange_rate'=>1,'payment_method'=>'cash',
+            'type'=>'payment','payment_date'=>'2025-02-01','created_at'=>'2025-02-01 23:30:00']);
+        $receipt = (int)$db->insertID();
+        $original = fn()=>[$db->table('finances')->where('id',$id)->get()->getRowArray(),
+            $db->table('finance_payments')->where('id',$receipt)->get()->getRowArray()];
+        $before = $original();
+        $events = fn()=>$db->table('activity_logs')->where(['clinic_id'=>$clinic,'entity_type'=>'finance',
+            'entity_id'=>$id,'action'=>'currency_evidence'])->countAllResults();
+        $config = config('FinanceCheckout');
+        $prior = $config->bookingHistory;
+        $review = new \App\Services\BookingEvidence($db);
+        $account = function () use ($db,$clinic) {
+            $trail = new \App\Services\MoneyTrailService($db, false);
+            return $trail->patientLedgerAccount($clinic,$this->patient,'ILS',$this->day(),
+                $trail->forPatient($clinic,$this->patient,true))['patientAccount'];
+        };
+        $statement = fn() => (new \App\Services\FinanceStatementReadService($db))
+            ->selectedStatement($clinic,'patient',$this->patient,null,'','9999-12-31',true,1,1,'ILS',null)['statement'];
+        self::assertNull($account()['net_cents']);
+        self::assertArrayNotHasKey('net',$statement()['patient_balance']);
+        $config->bookingHistory = [$clinic=>['stored_zone'=>'UTC','clinic_zone'=>'Asia/Hebron','ranges'=>[
+            ['clinic_id'=>$clinic,'from'=>'2025-02-01','through'=>'2025-02-02','unit'=>'ILS','source'=>'Synthetic archive'],
+        ]]];
+        try {
+            $preview = $review->preview($clinic,$this->actor,$id);
+            self::assertSame(['2025-02-01','2025-02-02'], array_column($preview['rows'],'booking_day'));
+            self::assertSame('inferable',$preview['decision']);
+            $page = $this->withSession()->withHeaders([])->get("finance/$id?correct_receipt=$receipt");
+            $page->assertOK();
+            $page->assertSee('Synthetic archive');
+            $page->assertSee(lang('ReceiptLink.evidenceAfter'));
+            $page->assertSee('800.00 ILS');
+            $page->assertSee('200.00 ILS');
+            $wire = ['revision'=>$preview['revision'],'reason'=>'Historical source checked','correct_receipt'=>(string)$receipt];
+            $route = "finance/$id/booking-evidence";
+            $inserts = 0;
+            $fail = static function ($query) use (&$inserts) {
+                $sql = str_replace('`','',(string)$query);
+                if (stripos($sql,'INSERT INTO activity_logs') !== false && str_contains($sql,'currency_evidence')
+                    && ++$inserts === 2) throw new \RuntimeException('Synthetic failure on second proof');
+            };
+            \CodeIgniter\Events\Events::on('DBQuery',$fail);
+            try {
+                $this->postFinance($route,$wire)->assertRedirect();
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery',$fail);
+            }
+            self::assertSame(2,$inserts);
+            self::assertSame(0,$events());
+            $db->table('finance_payments')->where('id',$receipt)->update(['payment_date'=>'2025-02-02']);
+            $this->postFinance($route,$wire)->assertRedirect();
+            self::assertSame(0,$events());
+            $db->table('finance_payments')->where('id',$receipt)->update(['payment_date'=>'2025-02-01','updated_at'=>$before[1]['updated_at']]);
+            $wire['revision'] = $review->preview($clinic,$this->actor,$id)['revision'];
+            $result = $this->postFinance($route,$wire);
+            self::assertStringEndsWith("#receipt-$receipt",$result->getRedirectUrl());
+            self::assertSame(2,$events());
+            $this->postFinance($route,$wire)->assertRedirect();
+            self::assertSame(2,$events());
+            self::assertSame('verified',$review->preview($clinic,$this->actor,$id)['decision']);
+            self::assertSame($before,$original());
+            self::assertSame('600.00',(new \App\Services\InvoiceCorrectionService($db))->position($clinic,$id)['outstanding']);
+            self::assertSame(60000,$account()['net_cents']);
+            $resolved = $statement();
+            self::assertSame('600.00',$resolved['patient_balance']['net']);
+            self::assertSame(600.0,(float)$resolved['totals']['ILS']['closing']);
+            $daily = (new \App\Services\FinanceCashReadService($db))->dailyOwnerReceipts($clinic,'2025-02-01');
+            self::assertSame(20000,$daily['day']['totals']['gross']);
+            $return = $this->withSession()->withHeaders([])->get("finance/$id?correct_receipt=$receipt");
+            $return->assertOK();
+            self::assertStringContainsString('data-selected-receipt="1"', $return->getBody());
+        } finally {
+            $config->bookingHistory = $prior;
+        }
+    }
+
+    public function testHistoricalReviewBindsActorVisitAndAllEntries(): void
+    {
+        $clinic = $this->clinic;
+        $id = $this->record(800, true, '2025-02-01');
+        $original = fn() => $this->db->table('finances')->where(['clinic_id'=>$clinic,'id'=>$id])->get()->getRowArray();
+        $before = $original();
+        $review = new \App\Services\BookingEvidence($this->db);
+        $events = fn() => $this->db->table('activity_logs')->where(['clinic_id'=>$clinic,'entity_type'=>'finance',
+            'entity_id'=>$id,'action'=>'currency_evidence'])->get()->getResultArray();
+        $route = "finance/$id/booking-evidence";
+        $config = config('FinanceCheckout');
+        $prior = $config->bookingHistory;
+        try {
+            $config->bookingHistory = [$clinic=>['stored_zone'=>'UTC','clinic_zone'=>'Asia/Hebron','ranges'=>[]]];
+            self::assertFalse($review->authorized($clinic, $this->actor));
+            $this->db->table('roles')->where('id', $this->role)->update(['slug'=>'clinic_admin']);
+            $this->login();
+            $read = fn() => $review->preview($clinic, $this->actor, $id);
+            $history = $config->bookingHistory;
+            $config->bookingHistory = [];
+            $breakdown = $read();
+            self::assertSame('readOnly', $breakdown['decision']);
+            self::assertSame('document.payment', $breakdown['rows'][0]['kind']);
+            self::assertSame('2025-02-01', $breakdown['rows'][0]['effective_day']);
+            self::assertNull($breakdown['rows'][0]['booking_day']);
+            self::assertArrayNotHasKey('revision', $breakdown);
+            $config->bookingHistory = $history;
+            self::assertSame('unresolved', $read()['decision']);
+            $range = ['clinic_id'=>$clinic,'from'=>'2025-02-01','through'=>'2025-02-02','unit'=>'ILS','source'=>'Synthetic archive'];
+            $config->bookingHistory[$clinic]['ranges'] = [$range];
+            $proposal = $read();
+            self::assertSame('inferable', $proposal['decision']);
+            $wire = ['revision'=>$proposal['revision'],'reason'=>'Checked the dated archive'];
+            try {
+                $this->postFinance($route, ['rendered_context'=>'stale'] + $wire);
+                self::fail('Stale visit accepted.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+                self::assertSame([], $events());
+            }
+            self::assertSame([], $events());
+            $config->bookingHistory[$clinic]['ranges'][] = ['unit'=>'USD'] + $range;
+            self::assertSame('contradictory', $read()['decision']);
+            $this->postFinance($route, $wire);
+            self::assertSame([], $events());
+            $config->bookingHistory[$clinic]['ranges'] = [$range];
+            $this->postFinance($route, $wire);
+            self::assertCount(1, $events());
+            $this->postFinance($route, $wire);
+            self::assertCount(1, $events());
+            self::assertSame($this->actor, (int)$events()[0]['user_id']);
+            self::assertSame('verified', $read()['decision']);
+            self::assertSame('ILS', (new \App\Services\FinanceBookedCurrency($this->db))->documentUnit($clinic, $id));
+            self::assertSame($before, $original());
+        } finally {
+            $config->bookingHistory = $prior;
+        }
+    }
+
     public function testLinkedCorrectionReviewsReplaysRollsBackAndTransfersOnlyTheSelectedPayment(): void
     {
         $this->ensureLinkSchema();
@@ -3781,6 +3952,8 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
 
     protected function tearDown(): void
     {
+        // The disposable target guard can skip before the parent fixture exists.
+        if (!isset($this->db)) return;
         \App\Libraries\ApiRuntimeContext::clear();
         if ($this->originalReceiptLinksEnabled !== null) {
             config('FinanceCheckout')->receiptLinksEnabled = $this->originalReceiptLinksEnabled;
@@ -4228,9 +4401,13 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $options->assertDontSee('INV-UNPROVEN');
                 $options->assertSee(lang('InvoiceCorrections.incompleteTargets'));
                 $options->assertSee(lang('InvoiceCorrections.creditLimit'));
-                $this->postFinance("$path/link-replacement", ['target_finance_id'=>(string)$paid,
-                    'resume_credit'=>(string)$correction, 'confirm'=>'1'])->assertRedirectTo(site_url(ltrim($detail, '/')));
-                $retry = $this->withSession()->get($detail);
+                $rejected = $this->postFinance("$path/link-replacement", ['target_finance_id'=>(string)$paid,
+                    'resume_credit'=>(string)$correction, 'confirm'=>'1']);
+                $rejected->assertRedirect();
+                $location = $rejected->getRedirectUrl();
+                self::assertSame(site_url(ltrim($detail, '/')), explode('?', $location)[0]);
+                self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', parse_url($location, PHP_URL_QUERY));
+                $retry = $this->withSession()->get($detail.'?'.parse_url($location, PHP_URL_QUERY));
                 $retry->assertSee(lang('InvoiceCorrections.creditRetry'));
                 self::assertSame(0, $this->db->table('invoice_replacement_links')
                     ->where(['clinic_id'=>$this->clinic, 'target_finance_id'=>$paid])->countAllResults());

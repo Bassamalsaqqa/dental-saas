@@ -4,6 +4,7 @@ return [
     'materialShortage' => 'This will take stock below zero. You can still finish treatment.',
     'materialDateRequired' => 'Usage date is required when recording inventory usage.',
     'materialItemRequired' => 'Please select at least one inventory item to record usage.',
+    'chargeLinked' => 'The procedure is already linked to another charge line. Review the existing charge before adding a new one.',
     'chargeInvoiced' => 'This treatment charge is already invoiced. Use the finance workflow for adjustments.',
     'checkMaterials' => 'Check each material and quantity. Nothing was saved.',
     'recordMaterials' => 'Record materials used',

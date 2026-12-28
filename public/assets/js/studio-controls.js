@@ -75,17 +75,19 @@
   const wrap = document.createElement('div'), button = document.createElement('button');
   wrap.className = 'studio-date-field'; button.className = 'studio-date-trigger'; button.type = 'button';
   button.setAttribute('aria-label', (document.getElementById('studio-control-labels')?.dataset.date || 'Choose date') + (label ? ': ' + label : ''));
-  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), rect = document.createElementNS(ns, 'rect'), path = document.createElementNS(ns, 'path');
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.7'); svg.setAttribute('aria-hidden', 'true');
-  rect.setAttribute('x', '3'); rect.setAttribute('y', '5'); rect.setAttribute('width', '18'); rect.setAttribute('height', '16'); rect.setAttribute('rx', '3');
-  path.setAttribute('d', 'M7 3v4m10-4v4M3 11h18'); svg.append(rect, path); button.append(svg);
+  const calendar = icons?.querySelector('.si-calendar');
+  if (calendar) button.append(calendar.cloneNode(true));
+  else button.textContent = button.getAttribute('aria-label');
   input.before(wrap); wrap.append(input, button); button.disabled = input.disabled || input.readOnly;
   button.addEventListener('click', () => { if (input.disabled || input.readOnly) return; try { input.showPicker(); } catch { input.focus(); } });
  }
  function bindTime(input) {
   if (dates.has(input) || typeof input.showPicker !== 'function' || input.closest('.studio-time-field')) return;
   dates.add(input);const wrap=document.createElement('div'),button=document.createElement('button');wrap.className='studio-time-field';button.type='button';button.className='studio-time-trigger';
-  const label=Array.from(input.labels||[]).map(e=>e.textContent.trim()).join(' ');button.setAttribute('aria-label',label);button.title=label;
+  const field = input.getAttribute('aria-label') || Array.from(input.labels || [], e => e.textContent.trim()).join(' ');
+  const label = document.getElementById('studio-control-labels')?.dataset.time || 'Choose time';
+  button.title = field ? label + ': ' + field : label;
+  button.setAttribute('aria-label',button.title);
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),circle=document.createElementNS(ns,'circle'),path=document.createElementNS(ns,'path');for(const[k,v]of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','aria-hidden':'true'}))svg.setAttribute(k,v);circle.setAttribute('cx','12');circle.setAttribute('cy','12');circle.setAttribute('r','9');path.setAttribute('d','M12 7v5l3 2');svg.append(circle,path);button.append(svg);input.before(wrap);wrap.append(input,button);button.disabled=input.disabled||input.readOnly;button.addEventListener('click',()=>{if(input.disabled||input.readOnly)return;try{input.showPicker();}catch{input.focus();}});
  }
  function bindErrorSummary(summary) {
@@ -176,6 +178,86 @@
  window.addEventListener('resize', positionOpenPanels);
  window.addEventListener('scroll', event => { if (!event.target.matches?.('[data-studio-menu-panel]')) positionOpenPanels(); }, true);
  enhance(document);
+
+ // Move the permitted links themselves so only one presentation can receive focus.
+ const nav = document.getElementById('studio-nav');
+ const toggle = document.querySelector('[data-sidebar-toggle]');
+ if (nav && toggle && canPopover) {
+  const wide = matchMedia('(min-width:1280px)');
+  const phone = matchMedia('(max-width:800px)');
+  const list = nav.querySelector('.studio-nav-list');
+  const more = nav.querySelector('[data-nav-open]');
+  const panel = nav.querySelector('.more-menu');
+  const item = more?.parentElement;
+  const shortcuts = [...list.children].filter(li => li !== item);
+  const groups = panel ? [...panel.querySelectorAll('section')] : [];
+  const first = document.createElement('ul');
+  const label = more?.querySelector('span');
+  const original = label?.textContent;
+  const key = 'studio.compactNavigation';
+  let compact = false;
+  try { compact = localStorage.getItem(key) === '1'; } catch {}
+  function layout() {
+   const sidebar = wide.matches && !compact;
+   const active = document.activeElement;
+   const restore = nav.contains(active) || active === toggle;
+   if (panel && open(panel)) panel.hidePopover();
+   nav.classList.toggle('sidebar', sidebar);
+   toggle.hidden = !wide.matches;
+   toggle.setAttribute('aria-expanded', String(sidebar));
+   toggle.querySelector('span').textContent = sidebar ? toggle.dataset.hide : toggle.dataset.show;
+   if (panel) {
+    if (sidebar) {
+     item.remove();
+     list.append(...shortcuts);
+     nav.append(...groups);
+    } else {
+     list.append(item);
+     panel.append(...groups);
+     if (phone.matches) {
+      list.prepend(...shortcuts);
+      first.remove();
+     } else {
+      panel.querySelector('header').after(first);
+      first.append(...shortcuts);
+     }
+     const text = phone.matches ? original : more.dataset.menu;
+     label.textContent = text;
+     if (more.dataset.current) {
+      label.textContent += ' · ' + more.dataset.current;
+      more.setAttribute('aria-label', label.textContent);
+     }
+    }
+   }
+   if (restore) {
+    const fallback = sidebar ? toggle : more || list.querySelector('a');
+    (active.getClientRects().length ? active : fallback)?.focus();
+   }
+   if (sidebar) {
+    const current = nav.querySelector('[aria-current]');
+    if (current && current.offsetTop + current.offsetHeight > nav.clientHeight) {
+     nav.scrollTop = current.offsetTop - nav.clientHeight / 2;
+    }
+   }
+  }
+  toggle.addEventListener('click', () => {
+   compact = !compact;
+   try { localStorage.setItem(key, compact ? '1' : '0'); } catch {}
+   layout();
+  });
+  nav.addEventListener('click', event => {
+   const link = event.target.closest('a[aria-current=page]');
+   if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+       || link.origin !== location.origin || link.pathname !== location.pathname || link.search || link.hash) return;
+   // A current list shortcut must not clear an existing query reference or draft.
+   event.preventDefault();
+   if (panel && open(panel)) { panel.hidePopover(); more.focus(); }
+  });
+  wide.addEventListener('change', layout);
+  phone.addEventListener('change', layout);
+  layout();
+ }
+
  const pending = new Set(); let scheduled = false;
  new MutationObserver(records => {
   // Removing an open row can skip the native toggle event.

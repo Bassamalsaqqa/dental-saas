@@ -69,7 +69,7 @@ function guardPatientContext() {
 document.addEventListener('DOMContentLoaded', () => {
     guardPatientContext();
     if (!location.hash && document.activeElement === document.body
-        && window.matchMedia?.('(pointer:fine)').matches) {
+        && window.matchMedia?.('(pointer:fine) and (min-width:801px)').matches) {
         document.getElementById('directory-search')?.focus({preventScroll:true});
     }
 });

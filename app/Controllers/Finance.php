@@ -2286,6 +2286,38 @@ class Finance extends BaseController
         return $this->handleReceiptLink($id);
     }
 
+    public function confirmBookingEvidence($id)
+    {
+        $clinic = (int)session('active_clinic_id');
+        $actor = $this->resolveActorUserId();
+        $input = $this->request->getPost();
+        $review = new \App\Services\BookingEvidence($this->db);
+        if (($input['rendered_clinic_id'] ?? null) !== (string)$clinic || !StudioContext::matchesSubmission($this->request)
+            || !$review->authorized($clinic, $actor)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $document = $this->visibleDocument($clinic, $id);
+        $scope = $this->receiptReviewScope($clinic, $actor, (int)$id).'evidence';
+        $success = false;
+        try {
+            $review->confirm($clinic, $actor, (int)$id,
+                is_string($input['revision'] ?? null) ? $input['revision'] : '',
+                is_string($input['reason'] ?? null) ? $input['reason'] : '');
+            $success = true;
+        } catch (\DomainException $e) {
+            // A refresh must re-evaluate the evidence and current authority.
+        } catch (\Throwable $e) {
+            log_message('error', 'Booking evidence confirmation unavailable for document {id}', ['id'=>(int)$id]);
+        }
+        $receipt = \App\Services\ClinicSchedulingSettings::positiveInt($input['correct_receipt'] ?? null, PHP_INT_MAX);
+        $params = ['return_to'=>$this->transactionReturnOrNull($clinic, (int)($document['patient_id'] ?? 0), (int)$id),
+            'correct_receipt'=>$receipt];
+        $url = site_url('finance/'.(int)$id);
+        if ($query = http_build_query(array_filter($params))) $url .= '?'.$query;
+        return redirect()->to($url.($success && $receipt ? '#receipt-'.$receipt : '#currency-review'))
+            ->with($scope, $success ? 'evidenceSaved' : 'evidenceChanged');
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -2456,7 +2488,32 @@ class Finance extends BaseController
         }
         $canEditTeamFinance = ($providerPayouts || strtolower(trim((string)($finance['expense_category'] ?? ''))) === 'salaries')
             && $this->canEditTeamFinance();
+        $evidence = [];
+        $actor = $this->resolveActorUserId();
+        $evidenceNotice = session()->getFlashdata($this->receiptReviewScope((int)$clinicId, $actor, (int)$id).'evidence');
+        $needsEvidence = !in_array($bookedUnit, \App\Services\FinanceBookedCurrency::UNITS, true)
+            || ($receiptPanel['restricted_reason'] ?? '') === 'reasonCurrencyUnverified'
+            || array_filter($payments, static fn($row) => !in_array($row['booked_unit'] ?? null, \App\Services\FinanceBookedCurrency::UNITS, true));
+        if ($needsEvidence && in_array($finance['transaction_type'], ['invoice','payment'], true)) {
+            $review = new \App\Services\BookingEvidence($this->db);
+            if ($review->authorized((int)$clinicId, $actor)) {
+                $evidence = ['manager'=>true];
+                try {
+                    $proposal = $review->preview((int)$clinicId, $actor, (int)$id);
+                    if (($proposal['decision'] ?? '') === 'inferable') {
+                        $first = min([...$proposal['days'], $this->dbClinicToday((int)$clinicId)]);
+                        if ((new \App\Services\FinancePeriod($this->db))->isClosed((int)$clinicId, $first)) {
+                            $proposal['decision'] = 'closed';
+                        }
+                    }
+                    $evidence += $proposal;
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Booking evidence review unavailable for document {id}', ['id'=>(int)$id]);
+                }
+            }
+        }
         $data = [
+            'bookingEvidence'=>$evidence, 'evidenceNotice'=>$evidenceNotice, 'needsEvidence'=>(bool)$needsEvidence,
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
             'receipt_panel' => $receiptPanel,
             'edit_mode' => $editMode,

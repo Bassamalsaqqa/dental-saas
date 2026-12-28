@@ -304,6 +304,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             <div><bdi><?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?></bdi>
                 <?php if (!empty($patient['patient_id'])): ?> · <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi><?php endif ?>
                 · <bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></div>
+            <div><?= esc(lang('Finance.paymentRecordReference')) ?> <bdi dir="ltr">#<?= (int)$entry['id'] ?></bdi></div>
             <div><?= esc(lang('Finance.receiptAmountReceived')) ?> <b><bdi dir="ltr"><?= esc($received) ?></bdi></b>
                 · <?= esc(FinanceDocumentSummary::method($entry['payment_method'] ?? null)) ?></div>
             <?php if ($showBooked): ?>
@@ -438,13 +439,17 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         </section>
     <?php endforeach ?>
 <?php endif ?>
-<?php if ($reviewCurrency): ?>
+<?php if ($reviewCurrency || !empty($needsEvidence) || !empty($evidenceNotice)): ?>
     <section id="currency-review" tabindex="-1" class="form-notice">
-        <strong><?= esc(lang('Finance.reviewCurrency')) ?></strong>
-        <p><?= esc(lang('Finance.currencyEvidenceHelp')) ?></p>
+        <?php if (!empty($evidenceNotice) && !($selectedReceipt && $evidenceNotice === 'evidenceSaved')): ?><p role="status"><?= esc(lang('ReceiptLink.'.$evidenceNotice)) ?></p><?php endif ?>
+        <?php if ($reviewCurrency || !empty($needsEvidence)): ?>
+        <?php include APPPATH.'Views/finance/partials/booking_evidence.php'; ?>
+        <?php if ($reviewCurrency): ?>
         <?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($amountOriginal !== null
             ? ProviderCurrencySummary::native($amountOriginal, $originalCurrency) : lang('Finance.unknown')) ?></bdi>
         · <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($amountOriginal === null ? null : $exchangeRate)) ?></bdi>
+        <?php endif ?>
+        <?php endif ?>
     </section>
 <?php endif ?>
 <?php if ($isExpense && !empty($sourceReviewRequired)): ?>
@@ -1099,11 +1104,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         id="selected-receipt-actions" aria-labelledby="selected-receipt-title" tabindex="-1">
                         <strong id="selected-receipt-title"><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></strong>
                         <?php if ($selectedReceipt): ?>
+                            <?php if (($evidenceNotice ?? null) === 'evidenceSaved'): ?>
+                                <p role="status"><?= esc(lang('ReceiptLink.evidenceSaved')) ?></p>
+                            <?php endif ?>
                             <?php
                             [$received, $booked, $showBooked] = $receiptAmounts($selectedReceipt);
                             $remaining = $reversible[$selectedReceiptId]['amount'] ?? null;
                             ?>
                             <div class="fr-selected-facts">
+                                <span><?= esc(lang('Finance.paymentRecordReference')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></span>
                                 <bdi dir="ltr"><?= esc(!empty($selectedReceipt['payment_date']) ? formatDate($selectedReceipt['payment_date']) : lang('Finance.unknown')) ?></bdi>
                                 <span><?= esc(FinanceDocumentSummary::method($selectedReceipt['payment_method'] ?? null)) ?></span>
                                 <span><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($received) ?></bdi></span>
@@ -1187,6 +1196,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     <?php if (($selectedReceiptId ?? 0) === (int) $payment['id']): ?>
                                         <small class="rl-history-badge"><?= esc(lang('ReceiptLink.selectedReceipt')) ?></small>
                                     <?php endif ?>
+                                    <bdi dir="ltr">#<?= (int)$payment['id'] ?></bdi>
                                     <?php $receiptAction((int)$payment['id']); ?>
                                 </td>
                                 <td >
@@ -1209,6 +1219,12 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         <bdi dir="ltr"><?= esc($prefix . $receiptAmounts($payment)[0]) ?></bdi>
                                         <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($payment['exchange_rate'] ?? null)) ?></bdi>
                                         <p><?= esc(lang('Finance.currencyEvidenceHelp')) ?></p>
+                                        <?php if ($isInvoice && !empty($needsEvidence)): ?>
+                                            <a class="button secondary" href="<?= esc(workflow_context_url(
+                                                'finance/'.(int)$finance['id'].'?correct_receipt='.(int)$payment['id'],
+                                                $return_to ?? null
+                                            ).'#currency-review', 'attr') ?>"><?= esc(lang('ReceiptLink.reviewEvidence')) ?></a>
+                                        <?php endif ?>
                                     <?php elseif (isset($payment['amount_original'])): ?>
                                     <bdi dir="ltr"><?= esc($prefix . \App\Services\ProviderCurrencySummary::native($payment['amount_original'], $payment['currency'] ?? null)) ?></bdi>
                                     <?php if (isset($payment['exchange_rate']) && (($payment['currency'] ?? null) !== ($payment['booked_unit'] ?? null) || (float) $payment['exchange_rate'] !== 1.0)): ?>

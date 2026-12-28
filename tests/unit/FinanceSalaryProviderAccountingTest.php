@@ -764,7 +764,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
     public function testStudioMoneyConfigProvidesPaymentHistoryAndProviderLabels(): void
     {
         $fixture = dirname(__DIR__) . '/_support/fixtures/MoneyConfigPresenter.php';
-        $html = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixture));
+        $html = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixture) . ' ' . escapeshellarg(service('language')->getLocale()));
         $this->assertIsString($html);
         $doc = new \DOMDocument();
         @$doc->loadHTML($html);
@@ -799,10 +799,6 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
         $requestMock = $this->createMock(IncomingRequest::class);
         $requestMock->method('getGet')->willReturn(null);
-        $oldInput = [];
-        $requestMock->method('getOldInput')->willReturnCallback(static function ($key) use (&$oldInput) {
-            return $oldInput[$key] ?? null;
-        });
         $siteUri = new \CodeIgniter\HTTP\SiteURI(config('App'), 'finance/expenses/create');
         $requestMock->method('getUri')->willReturn($siteUri);
         Services::injectMock('request', $requestMock);
@@ -823,26 +819,26 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('value="pending" selected', $htmlDefault);
         $this->assertStringContainsString('data-help-pending="' . esc(lang('Finance.expensePendingMethodHelp'), 'attr') . '"', $htmlDefault);
         $labelsDoc = new \DOMDocument();
-        @$labelsDoc->loadHTML($htmlDefault);
+        @$labelsDoc->loadHTML('<meta charset="utf-8">'.$htmlDefault);
         $labels = json_decode($labelsDoc->getElementById('finance-entry-labels')->textContent, true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame(lang('Finance.expensePendingMethodHelp'), $labels['pendingMethodHelp'] ?? null);
         $this->assertSame(lang('Finance.expensePaidMethodHelp'), $labels['paidMethodHelp'] ?? null);
         $this->assertSame(lang('Finance.expensePartialMethodHelp'), $labels['partialMethodHelp'] ?? null);
 
         // 2. Pending state (unpaid)
-        $oldInput = ['payment_status' => 'pending'];
+        $baseData['financeRetry']['draft'] = ['payment_status' => 'pending'];
         $htmlPending = view('finance/partials/studio_transaction_form', $baseData);
         $doc = new \DOMDocument();
-        @$doc->loadHTML($htmlPending);
+        @$doc->loadHTML('<meta charset="utf-8">'.$htmlPending);
         $helpNode = (new \DOMXPath($doc))->query('//*[@id="expensePaymentMethodHelp"]')->item(0);
         $this->assertNotNull($helpNode);
         $this->assertSame(lang('Finance.expensePendingMethodHelp'), trim($helpNode->textContent));
 
         // 3. Partial state
-        $oldInput = ['payment_status' => 'partial'];
+        $baseData['financeRetry']['draft'] = ['payment_status' => 'partial'];
         $htmlPartial = view('finance/partials/studio_transaction_form', $baseData);
         $docPartial = new \DOMDocument();
-        @$docPartial->loadHTML($htmlPartial);
+        @$docPartial->loadHTML('<meta charset="utf-8">'.$htmlPartial);
         $helpNodePartial = (new \DOMXPath($docPartial))->query('//*[@id="expensePaymentMethodHelp"]')->item(0);
         $this->assertNotNull($helpNodePartial);
         $this->assertSame(lang('Finance.expensePartialMethodHelp'), trim($helpNodePartial->textContent));
