@@ -74,3 +74,29 @@
 @media (max-width: 20rem) {
     #paymentModal .receipt-amount-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Invoice receipts keep the identity, balance and confirmation in view. */
+#paymentModal:has(.receipt-methods) {
+    .finance-task-identity span { color: var(--muted-foreground); }
+    [data-receipt-amount] { font-size: 1.25rem; font-weight: 700; }
+    .receipt-methods label { flex: 1 0 26%; justify-content: center; margin: 0; }
+    .receipt-methods input[type=radio] { flex: none; min-height: 0; padding: 0; }
+    @media (max-width: 40rem) {
+        .finance-task-body { gap: 12px; padding-block: 12px; }
+        .finance-task-context { gap: 6px; padding: 10px; }
+        .finance-task-context dl { gap: 6px; }
+        .finance-task-context[data-current-settlement-facts] > p,
+        #paymentModalDescription:not(:has(.money-warning)) {
+            position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+        }
+        .receipt-methods label { padding: 6px; }
+        .finance-inline-modal-header { padding-block: 8px; }
+        textarea { min-height: 44px; }
+    }
+    @media (min-width: 23rem) and (max-width: 40rem) {
+        .finance-task-context dl { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    }
+    @media (min-width: 40rem) {
+        .receipt-methods label { flex-basis: auto; }
+    }
+}
