@@ -7,6 +7,20 @@ namespace App\Services;
 /** Local grammar. Only structured, server-selected continuations may reuse context. */
 final class ClinicAssistantLanguage
 {
+    /** Classify an unclear message for guidance only. */
+    public static function isPaymentRequest(string $text): bool
+    {
+        if (strlen($text) > 1200) return false;
+        $command = strtolower(trim(preg_replace('/\s+/u', ' ', $text) ?? ''));
+        if (preg_match('/^(?:قبضت من |received from )/u', $command)) return true;
+        if (!preg_match('/^(?:لا|actually|no)[،, ]+(.+) (?:كاش|نقدي|بالبطاقة|cash|card)[.?!؟ ]*$/u', $command, $match)) {
+            return false;
+        }
+        // A correction needs an amount cue. “Appointment card” is not a payment.
+        $first = explode(' ', $match[1], 2)[0];
+        return preg_match('/^[0-9٠-٩۰-۹]/u', $first) === 1 || self::containsAmountWord($first);
+    }
+
     public static function parse(string $text, array $previous = []): array
     {
         $unknown = ['intent'=>'clarify'];

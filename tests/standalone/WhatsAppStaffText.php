@@ -45,6 +45,10 @@ foreach (['قبضت من نور مية و شيكل كاش' => 'مبلغ', 'recei
     $reply = $ask($text);
     check($reply['status'] === 'clarify' && str_contains($reply['text'], $hint) && !isset($reply['path']), 'payment-only clarification');
 }
+$current = ['paymentDraft'=>true] + $full;
+foreach (['لا، كم قبضنا اليوم كاش', 'No, print the appointment card'] as $text) {
+    check($ask($text)['status'] === 'unsupported', 'unrelated correction is not a payment');
+}
 $current = $full;
 foreach (['help', 'مساعدة'] as $text) {
     $help = $ask($text);

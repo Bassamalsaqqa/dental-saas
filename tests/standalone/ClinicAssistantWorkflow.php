@@ -180,6 +180,24 @@ namespace {
             $token = $out['token'] ?? '';
             return $out;
         };
+        $unrelated = $ar ? 'مواعيد' : 'schedule';
+        $ambiguous = $ar ? 'قبضت من نور مية و شيكل كاش' : 'Received from Noor 1,200 ILS cash';
+        $hint = $ar ? 'مبلغ' : 'amount';
+        check(!str_contains($turn($unrelated)['text'], $hint), 'unrelated clarification must omit payment help');
+        $otherCorrection = $ar ? 'لا، كم قبضنا اليوم كاش' : 'No, print the appointment card';
+        check($turn($otherCorrection) === ['text'=>$strings['clarify']], 'unrelated correction must omit payment help');
+        foreach ([$ambiguous, $ar ? 'لا، مية و كاش' : 'No, 1,200 card'] as $message) {
+            $reply = $turn($message);
+            check($reply === ['text'=>$strings['clarifyPayment']] && str_contains($reply['text'], $hint), 'authorized payment help only');
+        }
+        foreach ([['finance','edit'], ['finance','view'], ['patients','view']] as [$area,$grant]) {
+            unset($context['grants'][$area][$grant]);
+            check($turn($otherCorrection) === ['text'=>$strings['clarify']], 'unrelated correction must not deny');
+            check($turn($ambiguous) === ['text'=>$strings['denied']], 'payment clarification requires all payment grants');
+            check($turn($unrelated) === ['text'=>$strings['clarify']], 'generic help remains available');
+            $context['grants'] = $fake->grants;
+        }
+        check(!$fake->payments, 'clarification must not settle');
         $report = $ar ? 'قديش قبضنا من المرضى اليوم، وشو ضل إلنا عليهم؟' : 'Patient collections today and what is outstanding?';
         $fake->entitled=false;
         check($turn($report)['text'] === $strings['denied'],'denied report');

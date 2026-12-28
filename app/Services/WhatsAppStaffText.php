@@ -77,7 +77,7 @@ final class WhatsAppStaffText
                 'book' => 'book',
                 'payment' => 'payment',
                 'report' => 'report',
-                'clarify' => preg_match('/^(?:قبضت من |received from |(?:لا[، ]|actually |no[ ,]).* (?:كاش|نقدي|بالبطاقة|cash|card)[.?!؟ ]*$)/u', $command)
+                'clarify' => ClinicAssistantLanguage::isPaymentRequest($command)
                     ? 'clarifyPayment' : 'unsupported',
                 default => 'unsupported',
             },

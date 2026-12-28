@@ -178,6 +178,10 @@ final class ClinicAssistant extends BaseController
                 $result['patient'] = $patient['label'];
                 break;
             default:
+                if ($intent === 'clarify' && is_string($text) && Language::isPaymentRequest($text)) {
+                    return ['text'=>lang(Conversation::allows($context['grants'], 'payment')
+                        ? 'Assistant.clarifyPayment' : 'Assistant.denied')];
+                }
                 return ['text'=>lang('Assistant.clarify')];
         }
         if (isset($state['choices'])) $result['choices'] = array_column($state['choices'], 'button') ?: array_column($state['choices'], 'label');
