@@ -155,7 +155,11 @@
         for (const control of controls) {
             check(usable(control) && control.scrollWidth <= control.clientWidth + 1
                 && control.scrollHeight <= control.clientHeight + 1, 'toolbar control');
-            const box = control.getBoundingClientRect();
+            const rect = control.getBoundingClientRect();
+            // Scrolled links are clipped by the sidebar, even when their DOM rect crosses the toolbar.
+            const clip = control.closest('.navigation.sidebar')?.getBoundingClientRect();
+            const box = clip ? {left:rect.left,right:rect.right,top:Math.max(rect.top,clip.top),
+                bottom:Math.min(rect.bottom,clip.bottom)} : rect;
             check(!boxes.some(other => Math.min(other.right, box.right) - Math.max(other.left, box.left) > 1
                 && Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > 1), 'toolbar overlap');
             boxes.push(box);
@@ -165,6 +169,9 @@
             const box = nav.getBoundingClientRect();
             const canvas = workspace.querySelector('main.canvas').getBoundingClientRect();
             const rtl = getComputedStyle(nav).direction === 'rtl';
+            const bar = toolbar.getBoundingClientRect();
+            check(Math.abs(box.top - Math.max(0,bar.bottom,workspace.querySelector('[data-studio-impersonation]')?.getBoundingClientRect().bottom || 0)) <= 1 && Math.abs(box.bottom - innerHeight) <= 1
+                && bar.width >= workspace.clientWidth - 1, 'sidebar below full toolbar');
             check(box.width >= 216 && box.width <= 240 && (rtl ? box.left >= canvas.right - 1 : box.right <= canvas.left + 1)
                 && all('a.nav-link', nav).every(usable), 'sidebar clearance and access');
         } else if (nav && getComputedStyle(nav).position === 'fixed') {

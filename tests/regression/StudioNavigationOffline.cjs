@@ -37,12 +37,26 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
             assert.equal(await nav.locator('a:visible').count(),initial.length);
             assert.equal(await toggle.getAttribute('aria-expanded'),'true');
             async function geometry() {
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
                 const result = await page.evaluate(workflow);
                 // The fixture renders the toolbar only. Module-specific controls are absent.
                 assert.deepEqual(result.failures.filter(f=>/toolbar|sidebar|dock|shell/.test(f)),[], JSON.stringify(result));
                 assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1));
             }
             await geometry();
+            const palette = await nav.evaluate(el => [getComputedStyle(el).backgroundColor,
+                getComputedStyle(el.querySelector('a:not([aria-current])')).color,
+                getComputedStyle(el.querySelector('[aria-current]')).backgroundColor]);
+            assert.deepEqual(palette, ['rgb(16, 62, 54)','rgb(255, 255, 255)','rgb(201, 237, 165)']);
+            await page.evaluate(() => {
+                document.getElementById('main').style.minHeight = '200vh';
+                document.querySelector('.toolbar').style.minHeight = '120px';
+            });
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 120);
+            await page.evaluate(() => scrollTo(0, 200));
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 0);
+            await page.evaluate(() => scrollTo(0, 0));
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 120);
             await current.click();
             assert.equal(page.url(),origin + path + '?page=2');
             await toggle.press('Enter');
