@@ -15,6 +15,7 @@ function view($name, $data = []) {
     if ($name === 'components/studio_password_controls') include APPPATH.'Views/components/studio_password_controls.php';
 }
 function session($key = null) {
+    if ($key === 'platformSwitchChanged') return ($GLOBALS['argv'][3] ?? '') === 'changed';
     if ($key === null) return new class { function getFlashdata() {} };
 }
 function form_open() { return '<form class="access-form">'; }

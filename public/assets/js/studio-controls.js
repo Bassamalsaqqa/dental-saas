@@ -197,6 +197,17 @@
   const key = 'studio.compactNavigation';
   let compact = false;
   try { compact = localStorage.getItem(key) === '1'; } catch {}
+  const toolbar = nav.closest('.toolbar');
+  const banner = document.querySelector('[data-studio-impersonation]');
+  function alignSidebar() {
+   if (!nav.classList.contains('sidebar')) return;
+   const top = Math.max(0, toolbar.getBoundingClientRect().bottom, banner?.getBoundingClientRect().bottom || 0);
+   nav.style.setProperty('--sidebar-top', top + 'px');
+  }
+  const sizes = new ResizeObserver(alignSidebar);
+  sizes.observe(toolbar);
+  if (banner) sizes.observe(banner);
+  window.addEventListener('scroll', alignSidebar, {passive:true});
   function layout() {
    const sidebar = wide.matches && !compact;
    const active = document.activeElement;
@@ -234,6 +245,7 @@
     (active.getClientRects().length ? active : fallback)?.focus();
    }
    if (sidebar) {
+    alignSidebar();
     const current = nav.querySelector('[aria-current]');
     if (current && current.offsetTop + current.offsetHeight > nav.clientHeight) {
      nav.scrollTop = current.offsetTop - nav.clientHeight / 2;

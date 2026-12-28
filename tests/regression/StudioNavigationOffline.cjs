@@ -11,7 +11,7 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
         args:['--host-resolver-rules=MAP * ~NOTFOUND']});
     try {
         for (const locale of ['ar','en']) for (const shell of ['secondary','platform','studio']) {
-            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell],{encoding:'utf8'});
+            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell,'changed'],{encoding:'utf8'});
             const page = await browser.newPage({offline:true,hasTouch:true,serviceWorkers:'block',viewport:{width:1536,height:740}});
             const errors = [];
             page.on('pageerror', error => errors.push(error.message));
@@ -37,12 +37,32 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
             assert.equal(await nav.locator('a:visible').count(),initial.length);
             assert.equal(await toggle.getAttribute('aria-expanded'),'true');
             async function geometry() {
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
                 const result = await page.evaluate(workflow);
                 // The fixture renders the toolbar only. Module-specific controls are absent.
                 assert.deepEqual(result.failures.filter(f=>/toolbar|sidebar|dock|shell/.test(f)),[], JSON.stringify(result));
                 assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1));
             }
             await geometry();
+            if (shell === 'platform') {
+                const alert = page.locator('#studio-workspace > [role=alert]');
+                assert(await alert.isVisible());
+                const a = await alert.boundingBox(), n = await nav.boundingBox();
+                assert(locale === 'ar' ? a.x+a.width <= n.x : a.x >= n.x+n.width);
+            }
+            const palette = await nav.evaluate(el => [getComputedStyle(el).backgroundColor,
+                getComputedStyle(el.querySelector('a:not([aria-current])')).color,
+                getComputedStyle(el.querySelector('[aria-current]')).backgroundColor]);
+            assert.deepEqual(palette, ['rgb(16, 62, 54)','rgb(255, 255, 255)','rgb(201, 237, 165)']);
+            await page.evaluate(() => {
+                document.getElementById('main').style.minHeight = '200vh';
+                document.querySelector('.toolbar').style.minHeight = '120px';
+            });
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 120);
+            await page.evaluate(() => scrollTo(0, 200));
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 0);
+            await page.evaluate(() => scrollTo(0, 0));
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 120);
             await current.click();
             assert.equal(page.url(),origin + path + '?page=2');
             await toggle.press('Enter');
