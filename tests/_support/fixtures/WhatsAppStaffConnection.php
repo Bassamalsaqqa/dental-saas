@@ -56,6 +56,14 @@ final class BaseConnection
         }
         \check($this->transDepth === 1 && substr_count($sql, '?') === count($args), 'transaction and bind count');
         if (str_starts_with($sql, 'SELECT')) {
+            if (str_contains($sql, "WHERE event_id = ? AND status = 'completed' AND delivered = 1")) {
+                $job = $this->jobs[$args[0]] ?? null;
+                $row = !empty($job['delivered']) && $job['status'] === 'completed' ? $job : null;
+                return new class($row) {
+                    public function __construct(private ?array $row) {}
+                    public function getRowArray(): ?array { return $this->row; }
+                };
+            }
             \check(str_ends_with($sql, ' FOR UPDATE'), 'locked read');
             if (str_contains($sql, 'notification_attempts')) {
                 return new class($this->attempts[$args[1]] ?? []) {
@@ -68,6 +76,8 @@ final class BaseConnection
                 str_contains($sql, 'notifications') => $this->notifications[$args[0]] ?? null,
                 str_contains($sql, 'whatsapp_delivery_events') => $this->journal[$args[0]] ?? null,
                 str_contains($sql, 'whatsapp_staff_links') => $this->links[$args[0]][$args[1]] ?? null,
+                str_contains($sql, 'continuation_digest') => array_values(array_filter($this->jobs,
+                    fn ($job) => bin2hex($job['continuation_digest'] ?? '') === $args[0]))[0] ?? null,
                 str_contains($sql, 'message_digest') => array_values(array_filter($this->jobs,
                     fn ($job) => bin2hex($job['message_digest']) === $args[0]))[0] ?? null,
                 str_contains($sql, 'event_id') => $this->jobs[$args[0]] ?? null,

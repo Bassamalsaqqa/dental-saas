@@ -39,23 +39,35 @@ final class WhatsAppStaffAssistant
         }
     }
 
-    // Transient follow-ups are confined to this offline process and one verified link.
-    private array $recent = [];
-
-    /** One delivered turn can supply context. Never rebase delayed edits onto another task. */
-    private function takePrevious(int $clinic, string $sender, int $revision, string $day): array
+    /** Reconstruct only from admitted journal entries. No copied message, patient name or amount. */
+    private function turn(array $job, int $depth = 0): ?array
     {
-        $turn = $this->recent[$sender] ?? null;
-        unset($this->recent[$sender]);
-        $now = self::stamp($this->now());
-        foreach ($this->recent as $key => $pending) {
-            if ($pending['until'] <= $now) unset($this->recent[$key]);
+        if ($depth >= 12 || empty($job['journal_digest']) || $job['expires_at'] <= self::stamp($this->now())) return null;
+        $row = $this->store->journal((int)$job['event_id']);
+        if (!$row || !hash_equals($job['journal_digest'], hash('sha256', $row['payload_json'], true))) return null;
+        $body = json_decode($row['payload_json'], true)['message']['text']['body'] ?? null;
+        if (!is_string($body)) return null;
+        $previous = [];
+        if (!empty($job['prior_event'])) {
+            $parent = $this->store->deliveredTurn((int)$job['prior_event']);
+            if (!$parent) return null;
+            foreach (['clinic_id','sender_digest','user_id','link_revision','turn_date'] as $field) {
+                if ($parent[$field] !== $job[$field]) return null;
+            }
+            $previous = $this->turn($parent, $depth + 1)['query'] ?? null;
+            if (!$previous) return null;
         }
-        foreach ($this->continuations as $key => $pending) {
-            if ($pending['sender'] === $sender || $pending['until'] <= $now) unset($this->continuations[$key]);
-        }
-        return $turn && $turn['delivered'] && $turn['clinic'] === $clinic && $turn['revision'] === $revision
-            && $turn['day'] === $day && $turn['until'] > $now ? $turn['query'] : [];
+        $query = ClinicAssistantLanguage::parse($body, $previous);
+        return $query['intent'] === 'clarify' ? null : compact('query', 'previous');
+    }
+
+    private function currentTurn(array $job): ?array
+    {
+        $link = $this->store->link((int)$job['clinic_id'], $job['sender_digest']);
+        if ((int)($link['current_event'] ?? 0) !== (int)$job['event_id']
+            || (int)$link['revision'] !== (int)$job['link_revision'] || $link['state'] !== 'linked'
+            || (int)$link['user_id'] !== (int)$job['user_id']) return null;
+        return $this->turn($job);
     }
 
     private function now(): DateTimeImmutable
@@ -123,7 +135,7 @@ final class WhatsAppStaffAssistant
         $now = $this->now();
         $revision = (int) ($old['revision'] ?? 0);
         $this->store->saveLink($clinic, $sender, $revision, [
-            'revision' => $revision + 1, 'user_id' => $actor, 'state' => $state,
+            'current_event'=>null, 'revision' => $revision + 1, 'user_id' => $actor, 'state' => $state,
             'changed_at' => self::stamp($now),
             'challenge_digest' => $code === null ? null : hash_hmac('sha256', 'proof:' . $code, $this->key, true),
             'challenge_expires_at' => $code === null ? null : self::stamp($now, $this->proofLifetime),
@@ -269,7 +281,11 @@ final class WhatsAppStaffAssistant
             }
             $day = $access['clinicNow']->format('Y-m-d');
             $revision = (int)$link['revision'];
-            $previous = $this->takePrevious($clinic, $sender, $revision, $day);
+            $prior = empty($link['current_event']) ? null : $this->store->deliveredTurn((int)$link['current_event']);
+            $previous = $prior && $prior['turn_date'] === $day ? ($this->currentTurn($prior)['query'] ?? []) : [];
+            if (!empty($link['current_event'])) {
+                $this->store->saveLink($clinic, $sender, $revision, ['current_event'=>null]);
+            }
             $parsed = WhatsAppStaffText::parse($body, $previous);
             if (!$parsed || str_starts_with(trim($body), 'LINK-') || !self::reply($parsed, $access)) {
                 return 'silent';
@@ -283,11 +299,11 @@ final class WhatsAppStaffAssistant
             ]);
             if (in_array($parsed['intent'], ['tomorrow','report','payment','book'], true)) {
                 $query = ClinicAssistantLanguage::parse($body, $previous);
-                $this->recent[$sender] = compact('event', 'clinic', 'revision', 'day', 'query') + [
-                    'until'=>self::stamp($now, $this->jobLifetime), 'delivered'=>false,
-                    'digest'=>hash('sha256', $row['payload_json']),
-                    'previous'=>ClinicAssistantLanguage::parse($body) === $query ? [] : $previous,
-                ];
+                $this->store->update($event, [
+                    'journal_digest'=>hash('sha256', $row['payload_json'], true), 'turn_date'=>$day,
+                    'prior_event'=>ClinicAssistantLanguage::parse($body) === $query ? null : $link['current_event'],
+                ]);
+                $this->store->saveLink($clinic, $sender, $revision, ['current_event'=>$event]);
             }
             return 'queued';
         });
@@ -326,10 +342,9 @@ final class WhatsAppStaffAssistant
         $actor = (int) $job['user_id'];
         // Only a previously admitted command may use its original journal for
         // revalidation. Never copy the address or provider identities into a job.
-        $turn = $this->recent[$job['sender_digest']] ?? null;
-        if (($turn['event'] ?? null) !== (int)$job['event_id']) $turn = null;
+        $turn = empty($job['journal_digest']) ? null : $this->currentTurn($job);
+        if (!empty($job['journal_digest']) && !$turn) return null;
         $row = $this->store->journal((int) $job['event_id']);
-        if ($turn && !hash_equals($turn['digest'], hash('sha256', $row['payload_json'] ?? ''))) return null;
         $payload = json_decode($row['payload_json'] ?? '', true);
         $message = $payload['message'] ?? null;
         $number = $message['from'] ?? null;
@@ -396,7 +411,7 @@ final class WhatsAppStaffAssistant
             }
             $handle = null;
             if (($reply['path'] ?? null) === '/assistant') {
-                if (!empty($this->recent[$job['sender_digest']]['delivered'])) return false;
+                if (!empty($job['delivered'])) return false;
                 $handle = bin2hex(random_bytes(24));
             }
             $accepted = $record([
@@ -405,39 +420,35 @@ final class WhatsAppStaffAssistant
                 'open_event' => $handle === null && isset($reply['path']) ? $event : null,
             ] + ($handle === null ? [] : ['continuation'=>$handle])) === true;
             if (!$accepted) return false;
-            $sender = $job['sender_digest'];
-            if (($this->recent[$sender]['event'] ?? null) === $event) {
-                $this->recent[$sender]['delivered'] = true;
-            }
-            if ($handle !== null) {
-                $this->continuations[$handle] = compact('event', 'sender') + ['until'=>$job['expires_at']];
+            if (!empty($job['journal_digest'])) {
+                $this->store->update($event, ['delivered'=>1,
+                    'continuation_digest'=>$handle === null ? null : hash('sha256', $handle, true)]);
             }
             return $accepted;
         });
     }
 
-    /**
-     * Single-process simulator. Only the isolated recorder can issue a continuation.
-     * Its random handle carries neither identifiers nor authority across channels.
-     */
-    private array $continuations = [];
-
+    /** Consume the opaque handle under the command lock, even when authority has expired. */
     public function resume(string $handle): ?array
     {
-        if (PHP_SAPI !== 'cli' || !isset($this->continuations[$handle])) return null;
-        ['event'=>$event, 'sender'=>$sender] = $this->continuations[$handle];
-        unset($this->continuations[$handle]);
-        return $this->store->atomic(function () use ($event, $sender) {
-            $job = $this->store->job($event);
+        if (PHP_SAPI !== 'cli' || !preg_match('/^[a-f0-9]{48}$/D', $handle)) return null;
+        return $this->store->atomic(function () use ($handle) {
+            $job = $this->store->continuation($handle);
+            if (!$job) return null;
+            $this->store->update((int)$job['event_id'], ['continuation_digest'=>null]);
+            $clinic = (int)$job['clinic_id'];
+            $sender = $job['sender_digest'];
+            $link = $this->store->link($clinic, $sender);
+            if ((int)($link['current_event'] ?? 0) !== (int)$job['event_id']) return null;
             $app = $this->selected();
-            if (!$app || ($job['status'] ?? null) !== 'completed' || (int)$job['user_id'] !== $app['actor']
-                || (int)$job['clinic_id'] !== $app['clinic'] || $job['expires_at'] <= self::stamp($this->now())
-                || ($this->refresh($job)['path'] ?? null) !== '/assistant') {
-                unset($this->recent[$sender]);
-                return null;
+            $query = null;
+            if ($app && $job['status'] === 'completed' && (int)$job['user_id'] === $app['actor']
+                && $clinic === $app['clinic'] && ($this->refresh($job)['path'] ?? null) === '/assistant') {
+                $query = $this->turn($job)['query'] ?? null;
             }
-            $query = $this->recent[$job['sender_digest']]['query'];
-            if ($query['intent'] !== 'report') unset($this->recent[$job['sender_digest']]);
+            if (($query['intent'] ?? null) !== 'report') {
+                $this->store->saveLink($clinic, $sender, (int)$link['revision'], ['current_event'=>null]);
+            }
             return $query;
         });
     }

@@ -513,12 +513,12 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $before = $snapshot();
         }
         session()->set('active_clinic_id', 1);
-        self::checkStaffDelivery($db, $worker, $store, $queued, $menu, $record, $number, $staff, $role, $permission);
+        self::checkStaffDelivery($db, $worker, $store, $queued, $menu, $record, $number, $staff, $role, $permission, $restart);
         self::assertNull($restart()->begin($number), 'Suppression survives a new worker');
     }
 
     private static function checkStaffDelivery($db, WhatsAppStaffAssistant $worker, WhatsAppStaffStore $store,
-        array $queued, int $menu, Closure $record, string $number, int $staff, int $role, int $permission): void
+        array $queued, int $menu, Closure $record, string $number, int $staff, int $role, int $permission, Closure $restart): void
     {
         self::assertCount(2, $queued);
         $patientCalls = RecordingTransport::$calls;
@@ -635,10 +635,10 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $dispatch($pending, false);
         self::assertTrue($grant(1));
 
-        self::checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, $role, $staff);
+        self::checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, $role, $staff, $restart);
         // Claim the measured command directly. Earlier fault scenarios have their own retry queue.
         $samples = [];
-        self::assertCount(12, $driver->recordings);
+        self::assertCount(15, $driver->recordings);
         for ($i = 0; $i < 30; $i++) {
             $start = hrtime(true);
             $event = $record($i % 2 ? 'جدول اليوم' : 'schedule today');
@@ -691,11 +691,11 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $link = $store->atomic(fn() => $store->link(1, $worker->senderDigest($number)));
         self::assertSame('suppressed', $link['state']);
         self::assertNull($link['user_id']);
-        self::assertCount(42, $driver->recordings);
+        self::assertCount(45, $driver->recordings);
         self::assertSame($patientCalls, RecordingTransport::$calls);
     }
 
-    private static function checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, int $role, int $staff): void
+    private static function checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, int $role, int $staff, Closure $restart): void
     {
         $plan = (new App\Models\ClinicSubscriptionModel($db))->withoutTenantScope()->getCurrentSubscription(1)['plan_id'];
         $features = json_decode($db->table('plans')->where('id', $plan)->get()->getRow('features_json'), true);
@@ -713,6 +713,18 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $record('received today', 'silent');
         $grant = ['role_id'=>$role, 'permission_id'=>$permission];
         self::assertTrue($db->table('role_permissions')->insert($grant + ['granted'=>1]));
+        foreach (['Patient collections this week', 'Just cash', 'Compare with last week'] as $index => $phrase) {
+            $dispatch($prepare($phrase), true);
+            [, $reply] = end($driver->recordings);
+            self::assertNull($reply['open_event']);
+            $handle = $reply['continuation'];
+            $query = $restart()->resume($handle);
+            self::assertSame('report', $query['intent']);
+            self::assertTrue($query['week']);
+            self::assertSame($index > 0, $query['cash']);
+            self::assertSame($index === 2, $query['compare']);
+            self::assertNull($restart()->resume($handle));
+        }
         $pending = $prepare('cash today');
         self::assertTrue($access('false'));
         $record('كاش اليوم', 'silent');

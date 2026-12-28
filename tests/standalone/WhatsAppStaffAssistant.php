@@ -334,7 +334,18 @@ check(!$assistant->resume($stale) && !$assistant->recordReply(7,$lateId,$delayed
     && $assistant->resume($replacement)['week'], 'late daily filter cannot move to weekly report');
 $interrupted = ++$event;
 $interruptedId = $prepare($interrupted,'Just cash');
-check(!$restart()->recordReply(7,$interruptedId,$interrupted,'recorder',$never), 'restart cannot infer a follow-up from the cash enum');
+$recovered = null;
+check($restart()->recordReply(7,$interruptedId,$interrupted,'recorder',static function ($reply) use (&$recovered) {
+    $recovered = $reply['continuation'];
+    return true;
+}), 'new worker recovers journal-bound context');
+check(!str_contains(serialize($db->jobs), $recovered), 'handle omitted from command storage');
+$restored = $restart()->resume($recovered);
+check($restored['cash'] && $restored['week'] && !$restart()->resume($recovered), 'exact filters recovered once after restart');
+check(!$restart()->recordReply(7,$interruptedId,$interrupted,'recorder',$never), 'restart refuses repeated delivery');
+$lost = $continue(++$event, 'Patient collections today');
+unset($db->journal[$event]);
+check(!$restart()->resume($lost), 'retired journal cannot be inferred from cash enum');
 foreach (['yes','لا تسجل','compare with yesterday','احجز لنور اليوم بكرا بعد العصر عند د. ليلى نص ساعة'] as $refusal) {
     check($continue(++$event,$refusal) === null, 'no continuation on refusal or orphan follow-up');
 }

@@ -22,6 +22,7 @@ final class WhatsAppStaffLinks extends Migration
             state ENUM('pending','linked','revoked','suppressed') NOT NULL,
             challenge_digest BINARY(32) NULL,
             challenge_expires_at DATETIME(6) NULL,
+            current_event INT UNSIGNED NULL,
             changed_at DATETIME(6) NOT NULL,
             PRIMARY KEY (clinic_id, sender_digest),
             KEY staff_user (clinic_id, user_id),
