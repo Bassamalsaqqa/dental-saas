@@ -257,7 +257,7 @@ kbd{font:var(--studio-font-14,14px) var(--font);background:var(--color-surface);
 /* Reserve space only beside the canvas. The toolbar spans both columns. */
 @media screen and (min-width:1280px) {
     .workspace:has(.navigation.sidebar) { --sidebar-width:232px }
-    .toolbar:has(.navigation.sidebar) + .canvas { margin-inline-start:var(--sidebar-width) }
+    .workspace:has(> .toolbar .navigation.sidebar) > :is(.canvas,.form-notice) { margin-inline-start:var(--sidebar-width) }
     .navigation.sidebar {
         position:fixed; inset-block:var(--sidebar-top,var(--bar-height)) 0; inset-inline-start:0;
         width:var(--sidebar-width); padding:16px 12px; flex-direction:column; gap:16px;

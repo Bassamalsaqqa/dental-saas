@@ -11,7 +11,7 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
         args:['--host-resolver-rules=MAP * ~NOTFOUND']});
     try {
         for (const locale of ['ar','en']) for (const shell of ['secondary','platform','studio']) {
-            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell],{encoding:'utf8'});
+            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell,'changed'],{encoding:'utf8'});
             const page = await browser.newPage({offline:true,hasTouch:true,serviceWorkers:'block',viewport:{width:1536,height:740}});
             const errors = [];
             page.on('pageerror', error => errors.push(error.message));
@@ -44,6 +44,12 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
                 assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1));
             }
             await geometry();
+            if (shell === 'platform') {
+                const alert = page.locator('#studio-workspace > [role=alert]');
+                assert(await alert.isVisible());
+                const a = await alert.boundingBox(), n = await nav.boundingBox();
+                assert(locale === 'ar' ? a.x+a.width <= n.x : a.x >= n.x+n.width);
+            }
             const palette = await nav.evaluate(el => [getComputedStyle(el).backgroundColor,
                 getComputedStyle(el.querySelector('a:not([aria-current])')).color,
                 getComputedStyle(el.querySelector('[aria-current]')).backgroundColor]);
