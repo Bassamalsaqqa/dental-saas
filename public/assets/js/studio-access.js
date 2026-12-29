@@ -5,7 +5,7 @@
     fonts.addEventListener('load', () => {
         requestAnimationFrame(() => document.fonts?.ready.then(() => window.StudioGrid?.refresh()));
     }, {once:true});
-    fonts.href = fonts.dataset.src;
+    requestAnimationFrame(() => requestAnimationFrame(() => fonts.href = fonts.dataset.src));
 })();
 
 // Only deliberate submissions renew the key. Browser POST replay retains the body.

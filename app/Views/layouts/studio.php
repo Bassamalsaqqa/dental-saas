@@ -151,7 +151,7 @@ unset($studioContent);
     </header>
     <div class="command-field">
         <?= $studioIcon('search') ?>
-        <input type="search" id="patient-search" dir="auto" autocomplete="off"
+        <input type="search" id="patient-search" autofocus dir="auto" autocomplete="off"
                data-no-phone="<?= esc(lang('UI.patientNoPhone'), 'attr') ?>"
                placeholder="<?= esc(lang('Studio.patientSearchHint'), 'attr') ?>"
                aria-label="<?= esc(lang('Studio.searchStart'), 'attr') ?>"

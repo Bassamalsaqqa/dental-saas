@@ -84,7 +84,7 @@ unset($studioContent);
 </header>
 <div class="command-field">
 <?= $studioIcon('search') ?>
-<input id="platform-search" type="search" autocomplete="off" aria-label="<?= esc(lang('UI.cpSearchPlaceholder')) ?>" data-recent-label="<?= esc(lang('UI.cpRecentSection'),'attr') ?>"
+<input id="platform-search" autofocus type="search" autocomplete="off" aria-label="<?= esc(lang('UI.cpSearchPlaceholder')) ?>" data-recent-label="<?= esc(lang('UI.cpRecentSection'),'attr') ?>"
        data-clinics="<?= esc(lang('UI.cpClinicsSection'), 'attr') ?>"
        data-users="<?= esc(lang('UI.cpUsersSection'), 'attr') ?>"
        data-pages="<?= esc(lang('UI.cpNavigationSection'), 'attr') ?>" data-url="<?= base_url('controlplane/search/global') ?>" data-base="<?= base_url() ?>" data-empty="<?= esc(lang('UI.cpNoResults'),'attr') ?>" data-error="<?= esc(lang('UI.cpSearchFailed'),'attr') ?>" data-start="<?= esc(lang('UI.cpTypeToSearch'),'attr') ?>">

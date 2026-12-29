@@ -68,7 +68,7 @@ $renderMenuClose = static function (string $panel) use ($studioIcon): void { ?>
             <?php endif ?>
         </ul>
         <?php if ($moreLinks): ?>
-        <div popover id="more-clinic-links" class="more-menu popover" data-studio-menu-panel>
+        <div popover tabindex="-1" id="more-clinic-links" class="more-menu popover" data-studio-menu-panel>
             <header class="popover-heading">
                 <strong><?= esc(lang('UI.mainMenu')) ?></strong>
                 <?php $renderMenuClose('more-clinic-links'); ?>

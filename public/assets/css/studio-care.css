@@ -93,7 +93,7 @@ form:has(.booking-resource-grid) .form-actions .button{white-space:normal;overfl
 @container visits (max-width:40rem) {
     .visit-heading,.visit-views { align-items:stretch; }
     .visit-heading h1 { flex-basis:100%; font-size:var(--studio-font-27,27px); }
-    .visit-heading .button,.visit-views .button { flex:1 1 7.5rem; overflow-wrap:break-word; }
+    .visit-heading .button,.visit-views .button { flex:1 1 7.5rem; overflow-wrap:anywhere; }
     .visit-current,.visit-views,.visit-options { flex-basis:100%; }
     .visit-filters .form-field { flex-grow:1; }
     .visit-filter-row .button { flex-grow:1; }
