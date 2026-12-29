@@ -38,6 +38,13 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
             assert.equal(await toggle.getAttribute('aria-expanded'),'true');
             async function geometry() {
                 await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+                if (await toggle.getAttribute('aria-expanded') === 'true' && await toggle.isVisible()) {
+                    const cap = await toggle.boundingBox(), rail = await nav.boundingBox();
+                    assert.equal(cap.x,rail.x);
+                    assert.equal(cap.width,rail.width);
+                    assert.equal(cap.y + cap.height,rail.y);
+                    assert(await toggle.evaluate(el => el.scrollHeight <= el.clientHeight));
+                }
                 const result = await page.evaluate(workflow);
                 // The fixture renders the toolbar only. Module-specific controls are absent.
                 assert.deepEqual(result.failures.filter(f=>/toolbar|sidebar|dock|shell/.test(f)),[], JSON.stringify(result));
@@ -54,6 +61,9 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
                 getComputedStyle(el.querySelector('a:not([aria-current])')).color,
                 getComputedStyle(el.querySelector('[aria-current]')).backgroundColor]);
             assert.deepEqual(palette, ['rgb(16, 62, 54)','rgb(255, 255, 255)','rgb(201, 237, 165)']);
+            await page.mouse.move(700,300);
+            await page.waitForFunction(bg => getComputedStyle(document.querySelector("[data-sidebar-toggle]")).backgroundColor === bg, palette[0]);
+            assert.equal(await toggle.evaluate(el=>getComputedStyle(el).backgroundColor),palette[0]);
             await page.evaluate(() => {
                 document.getElementById('main').style.minHeight = '200vh';
                 document.querySelector('.toolbar').style.minHeight = '120px';
