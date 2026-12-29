@@ -35,15 +35,7 @@ class FinanceTreasuryService
         }
 
         if ($paymentMethod === 'check') {
-            if ($direction === 'in') {
-                return 'undeposited_checks';
-            }
-
-            if (in_array($transactionType, ['refund', 'provider_payout'], true)) {
-                return 'bank';
-            }
-
-            return 'bank';
+            return $direction === 'in' ? 'undeposited_checks' : 'bank';
         }
 
         if (in_array($paymentMethod, ['insurance', 'other'], true)) {
@@ -51,6 +43,12 @@ class FinanceTreasuryService
         }
 
         return null;
+    }
+
+    public static function unusualExpense(string $method, string $account): bool
+    {
+        return !($method==='check' && $account==='undeposited_checks')
+            && (new self())->defaultLiquidityAccount($method,'out','expense') !== $account;
     }
 
     public function isCompatibleLiquidityAccount(string $paymentMethod, string $direction, string $account, ?string $transactionType = null): bool

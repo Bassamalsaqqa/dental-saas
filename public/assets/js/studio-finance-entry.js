@@ -2,6 +2,31 @@
 (()=>{'use strict';
 let outdated='';
 window.initStudioFinanceEntry=(root=document)=>{
+  for (const hints of root.querySelectorAll('[data-expense-funding]')) {
+    if (hints.dataset.bound) continue;
+    hints.dataset.bound='true';
+    const form=hints.closest('form'), method=form.elements.payment_method, account=form.elements.liquidity_account;
+    const field=account.closest('#expenseLiquidityAccountField, #settlementLiquidityAccountField');
+    const status=form.querySelector('select[name=payment_status]');
+    const defaults=JSON.parse(hints.dataset.expenseFunding);
+    let manual=Boolean(account.value && account.id!=='settlementLiquidityAccount');
+    function syncFunding(){
+      const pending=status?.value==='pending';
+      field.classList.remove('hidden');
+      field.hidden=account.disabled=pending;
+      if(pending) manual=false;
+      if(!manual) account.value=pending ? '' : defaults[method.value] || '';
+      const check=method.value==='check';
+      hints.querySelector('[data-check-source]').hidden=!check;
+      hints.querySelector('[data-source-warning]').hidden=!account.value || defaults[method.value]===account.value ||
+        (check && account.value==='undeposited_checks');
+    }
+    account.addEventListener('change',()=>{manual=Boolean(account.value);syncFunding();});
+    status?.addEventListener('change',syncFunding);
+    method.addEventListener('change',syncFunding);
+    form.addEventListener('reset',()=>{manual=false;queueMicrotask(syncFunding);});
+    syncFunding();
+  }
   const form=root.querySelector('[data-studio-finance-entry]');
   if(!form||form.dataset.entryBound)return;
   form.dataset.entryBound='true';
@@ -9,8 +34,6 @@ window.initStudioFinanceEntry=(root=document)=>{
     method=form.elements.payment_method,
     status=form.querySelector('select[name=payment_status]'),
     paid=form.elements.amount_paid,
-    account=form.querySelector('#expenseLiquidityAccount'),
-    accountField=form.querySelector('#expenseLiquidityAccountField'),
     supplier=form.elements.supplier_id,
     payee=form.elements.counterparty_name,
     category=form.elements.expense_category,
@@ -111,20 +134,6 @@ window.initStudioFinanceEntry=(root=document)=>{
   });
 
   // Restored and explicitly selected accounts belong to the operator.
-  let manualAccount = Boolean(account?.value);
-  account?.addEventListener('change', () => { manualAccount = Boolean(account.value); liquidity(); });
-  function liquidity(){
-    if(!status||!account||!method)return;
-    const visible=status.value!=='pending';
-    accountField.hidden=!visible;
-    account.disabled=!visible;
-    if (!visible) {
-      account.value = '';
-      manualAccount = false;
-    } else if (!manualAccount || !account.value) {
-      account.value = !method.value ? '' : method.value === 'cash' ? 'safe_cash' : 'bank';
-    }
-  }
   function syncStatusHelp(){
     if(!methodHelp||!status)return;
     const s=status.value;
@@ -136,10 +145,7 @@ window.initStudioFinanceEntry=(root=document)=>{
       methodHelp.textContent=L.paidMethodHelp||methodHelp.dataset.helpPaid||'';
     }
   }
-  method?.addEventListener('change',liquidity);
-  status?.addEventListener('change',()=>{liquidity();syncPaid();syncStatusHelp();syncBillPayment();});
-  paid?.addEventListener('input',liquidity);
-  liquidity();
+  status?.addEventListener('change',()=>{syncPaid();syncStatusHelp();syncBillPayment();});
   syncStatusHelp();
   syncBillPayment();
 

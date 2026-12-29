@@ -42,6 +42,16 @@ $details = !empty($financeRetry) || !empty($selected_supplier_id);
                     <?php endforeach ?>
                 </select>
             </div>
+            <div class="form-field" id="expenseLiquidityAccountField">
+                <label for="expenseLiquidityAccount"><?= esc(lang('Finance.paidFromAccount')) ?></label>
+                <select name="liquidity_account" id="expenseLiquidityAccount">
+                    <option value=""><?= esc(lang('Finance.selectAccount')) ?></option>
+                    <?php foreach (\App\Services\FinanceTreasuryService::ACCOUNTS as $key): ?>
+                        <option value="<?= esc($key) ?>" <?= $value('liquidity_account')===$key?'selected':'' ?>><?= esc(lang('Finance.liquidityAccount.'.$key)) ?></option>
+                    <?php endforeach ?>
+                </select>
+                <?php include APPPATH.'Views/finance/partials/expense_funding.php'; ?>
+            </div>
             <div class="form-field">
                 <label for="entry-transaction_date"><?= esc(lang('Finance.paymentDate')) ?></label>
                 <input type="date" dir="ltr" id="entry-transaction_date" name="transaction_date" required value="<?= esc($value('transaction_date', $clinic_today), 'attr') ?>">

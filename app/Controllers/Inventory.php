@@ -909,6 +909,7 @@ class Inventory extends BaseController
             ->where('f.transaction_type', 'expense')
             ->where($team ? '1=1' : \App\Services\FinanceObligationReadService::NON_SALARY, null, false)
             ->where('f.supplier_id', (int) $id)
+            ->where(\App\Services\ExpenseCorrection::effectiveSql($this->db), null, false)
             ->where('fp.type', 'payment')
             ->orderBy('fp.payment_date', 'DESC')
             ->orderBy('fp.id', 'DESC')

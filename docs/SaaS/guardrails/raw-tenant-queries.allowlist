@@ -5,8 +5,8 @@
 # Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
-app/Controllers/Api/Finance.php:293:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:305:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:294:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:306:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
@@ -16,10 +16,10 @@ app/Controllers/FileController.php:365:            $setting = $db->table('settin
 app/Controllers/FileController.php:439:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:2385:                $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2438:                $this->db->table('inventory_usage iu')
 
 
-app/Controllers/Finance.php:4974:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:5044:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:672:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {

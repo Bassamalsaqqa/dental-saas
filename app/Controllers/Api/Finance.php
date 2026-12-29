@@ -67,9 +67,10 @@ class Finance extends ResourceController
     private function correctionBalances(array $rows, int $clinicId): array
     {
         $rows = $this->model->withInvoiceCorrectionBalances($rows, $clinicId);
+        $rows = (new \App\Services\ExpenseCorrection($this->model->db))->withSettlementSources($clinicId, $rows);
         foreach ($rows as &$row) {
             // These inputs distinguish a corroborated legacy zero. Keep the public field set stable.
-            unset($row['amount_original'], $row['discount_amount'], $row['tax_amount']);
+            unset($row['settlement_account'], $row['amount_original'], $row['discount_amount'], $row['tax_amount']);
             if (isset($row['correction_position'])) {
                 $position=$row['correction_position'];
                 $row['invoice_correction'] = array_intersect_key($position,array_flip(['credited_base','increases','corrected_charge','remaining_base','patient_credit_base','incoming_base','outgoing_base','net_cash_base']));

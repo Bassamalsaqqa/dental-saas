@@ -329,10 +329,11 @@ final class PatientWorkspaceTimelinePresenter
                 'icon' => 'fas fa-dollar-sign',
                 'text' => ProviderCurrencySummary::native($financeAmount, $finance['booked_currency'] ?? null),
             ];
-            if (!empty($finance['payment_method'])) {
+            $method = $finance['settlement_method'] ?? $finance['payment_method'] ?? null;
+            if ($method) {
                 $financeMeta[] = [
                     'icon' => 'fas fa-wallet',
-                    'text' => FinanceDocumentSummary::method($finance['payment_method']),
+                    'text' => FinanceDocumentSummary::method($method),
                 ];
             }
             foreach (($clinicalSourcesByFinanceId[(int) ($finance['id'] ?? 0)] ?? []) as $clinicalSource) {

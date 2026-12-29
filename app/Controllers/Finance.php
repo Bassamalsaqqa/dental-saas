@@ -2259,6 +2259,7 @@ class Finance extends BaseController
         $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
             ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
             : null;
+        $finance = (new \App\Services\ExpenseCorrection($this->db))->withSettlementSources($clinicId, [$finance])[0];
         return [$finance, $patient, $examination];
     }
 
@@ -2288,6 +2289,58 @@ class Finance extends BaseController
     public function receiptLink($id)
     {
         return $this->handleReceiptLink($id);
+    }
+
+    private function expensePreview(string $scope, mixed $token): ?array
+    {
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/D', $token)) return null;
+        $plan = session()->getTempdata($scope.$token);
+        return ($plan['expires'] ?? 0) > time() ? $plan : null;
+    }
+
+    public function expenseCorrection($id)
+    {
+        $clinic = (int)session('active_clinic_id');
+        $actor = $this->resolveActorUserId();
+        $post = $this->request->getPost();
+        $service = new \App\Services\ExpenseCorrection($this->db);
+        if (($post['rendered_clinic_id'] ?? null)!==(string)$clinic || !StudioContext::matchesSubmission($this->request)
+            || !$service->allowed($clinic,$actor,$this->visibleDocument($clinic,$id))) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $scope = $this->receiptReviewScope($clinic,$actor,(int)$id).'expense';
+        $target = site_url('finance/'.(int)$id).'?expense_review=';
+        try {
+            if (isset($post['confirm']) || isset($post['cancel'])) {
+                $token = $post['preview'] ?? null;
+                $plan = $this->expensePreview($scope, $token);
+                if (!$plan) return redirect()->to($target.'expired#expense-correction');
+                if (!is_string($post['confirm'] ?? null) || !hash_equals($plan['revision'],$post['confirm'])) {
+                    throw new \DomainException();
+                }
+                if (!isset($plan['outcome'])) {
+                    $cancel = isset($post['cancel']);
+                    if (!$cancel) $service->review($clinic,$actor,(int)$id,$plan['input'],$plan['revision']);
+                    // Retain only this tab's outcome. A retry can never execute the discarded plan.
+                    session()->setTempdata($scope.$token, [
+                        'outcome'=>$cancel ? 'cancelled' : ($plan['after'] ? 'saved' : 'reversed'),
+                        'revision'=>$plan['revision'], 'expires'=>$plan['expires'],
+                    ], max(1, $plan['expires'] - time()));
+                }
+                return redirect()->to($target.$token.'#expense-correction');
+            }
+            $input = [];
+            foreach (['operation','receipt','method','account','amount','day','reason'] as $field) {
+                $input[$field] = is_string($post[$field] ?? null) ? $post[$field] : '';
+            }
+            $plan = $service->review($clinic,$actor,(int)$id,$input);
+            $token = bin2hex(random_bytes(16));
+            session()->setTempdata($scope.$token, $plan + ['expires'=>time()+900], 900);
+            return redirect()->to($target.$token.'#expense-correction');
+        } catch (\Throwable $e) {
+            if (!$e instanceof \DomainException) log_message('error','Expense review failed for {id}', ['id'=>(int)$id]);
+            return redirect()->to($target.'changed#expense-correction');
+        }
     }
 
     public function confirmBookingEvidence($id)
@@ -2516,7 +2569,23 @@ class Finance extends BaseController
                 }
             }
         }
+        $expenseReview = [];
+        $correction = new \App\Services\ExpenseCorrection($this->db);
+        if ($payments && !$sourceReviewRequired && !$needsEvidence
+            && $correction->allowed((int)$clinicId,$actor,$finance)) {
+            $scope = $this->receiptReviewScope((int)$clinicId,$actor,(int)$id).'expense';
+            $this->response->noCache();
+            $token = $this->request->getGet('expense_review');
+            $plan = $this->expensePreview($scope, $token);
+            $expenseNotice = $plan['outcome'] ?? ($token !== null && !$plan ? ($token === 'changed' ? 'changed' : 'expired') : null);
+            if ($expenseNotice) $plan = null;
+            $history = $correction->history((int)$clinicId,(int)$id);
+            $expenseReview = ['items'=>\App\Services\ExpenseCorrection::candidates($payments),
+                'operators'=>ReceiptReplacement::collectors($this->db,(int)$clinicId,[(int)$id])[(int)$id] ?? [],
+                'notice'=>$expenseNotice,'plan'=>$plan,'token'=>$token,'history'=>$history];
+        }
         $data = [
+            'expenseReview'=>$expenseReview,
             'bookingEvidence'=>$evidence, 'evidenceNotice'=>$evidenceNotice, 'needsEvidence'=>(bool)$needsEvidence,
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
             'receipt_panel' => $receiptPanel,
@@ -2977,6 +3046,7 @@ class Finance extends BaseController
                 }
                 return $retry;
             });
+        $finance = (new \App\Services\ExpenseCorrection($this->db))->withSettlementSources((int)$finance['clinic_id'], [$finance])[0];
         $data = $this->buildExpenseViewData($finance, $patient);
         if (!empty($retry['reviewRequired'])) {
             $retry['error'] = lang('Studio.recordNeedsReview');
@@ -5508,8 +5578,8 @@ class Finance extends BaseController
                 $row['currency'] ?? 'UNKNOWN',
                 FinanceWebMoney::rate($row['exchange_rate'] ?? null),
                 FinanceWebMoney::amount($amount),
-                $row['payment_method'],
-                $row['liquidity_account'] ?? '',
+                $row['settlement_method'] ?? $row['payment_method'],
+                $row['settlement_account'] ?? $row['liquidity_account'] ?? '',
                 $row['payment_status'],
                 $row['transaction_date'] ?? '',
                 $row['due_date'] ?? '',

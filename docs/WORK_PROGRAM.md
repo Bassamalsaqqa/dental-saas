@@ -2,6 +2,10 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
+## December 29 · Settled expense corrections ready for review
+
+The [expense correction evidence](ui-evidence/expense-correction/README.md) covers bilingual manager and platform-visit review, dated cash and supplier statements, unchanged stock, drawer custody, reversal and replay. [PR #48](https://github.com/Bassamalsaqqa/dental-saas/pull/48) now isolates cancellation and outcomes by preview, derives payment methods from effective postings and verifies two simultaneous confirmations. Installed definitions passed 9 cases / 448 assertions. Expanded fixtures passed 17 cases / 684 assertions. The suites overlap. Chromium completed the English and Arabic manager journeys including Back and reopening. Independent review findings were addressed and rechecked. Six standalone finance checks and SaaS guardrails passed. No deployment or migration. Separate future decisions cover vendor refunds, unsupported legacy or foreign amount changes, and release authorization.
+
 ## December 29 · Desktop header alignment released
 
 [PR 46](https://github.com/Bassamalsaqqa/dental-saas/pull/46) aligned the navigation control and the page brand with their respective columns. Six offline navigation cases and ten search and menu cases passed, including RTL and 200% text. The shell used 135,945 of 136,000 budgeted bytes. See the [release verification](PROJECT_STATE.md#december-29-header-release-87a5c862). The authenticated historical review below remains separate.

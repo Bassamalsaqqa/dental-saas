@@ -92,7 +92,7 @@ final class ReceiptAllocationRace extends PhaseBFixture
             self::assertSame(0, $db->transDepth);
             self::assertTrue($db->transBegin());
             $blocker = (int) $db->query('SELECT CONNECTION_ID() id')->getRow('id');
-            $lock = $requests[0][0]['operation'] === 'account_apply'
+            $lock = in_array($requests[0][0]['operation'], ['account_apply','replace'], true)
                 ? 'SELECT id, status FROM clinics WHERE id = ? FOR UPDATE'
                 : 'SELECT id FROM clinics WHERE id=? FOR UPDATE';
             self::assertSame($clinic, (int) $db->query($lock, [$clinic])->getRow('id'));
@@ -191,14 +191,14 @@ final class ReceiptAllocationRace extends PhaseBFixture
         $financeIds = array_values(array_unique($financeIds));
         if (!preg_match('/^(phaseb_[a-f0-9]{12})_0@example\.test$/D', $this->email, $match)
             || $db->table('clinics')->where(['id' => $this->clinic, 'slug' => $match[1] . 'a'])->countAllResults() !== 1
-            || !in_array($operation, ['apply', 'move', 'release', 'refund', 'void', 'account_apply'], true)
+            || !in_array($operation, ['apply', 'move', 'release', 'refund', 'void', 'account_apply', 'replace'], true)
             || $db->table('finances')->where(['clinic_id' => $this->clinic, 'created_by' => $this->actor])
                 ->whereIn('id', $financeIds)->countAllResults() !== count($financeIds)) {
             exit(2);
         }
         $checkoutConfig = config('FinanceCheckout');
         $originalFlag = property_exists($checkoutConfig, 'receiptLinksEnabled') ? $checkoutConfig->receiptLinksEnabled : null;
-        if ($originalFlag !== null) {
+        if ($operation !== 'replace' && $originalFlag !== null) {
             $checkoutConfig->receiptLinksEnabled = true;
         }
         $this->login();
@@ -207,11 +207,20 @@ final class ReceiptAllocationRace extends PhaseBFixture
         fflush(STDOUT);
         try {
             try {
-                $service = new ReceiptAllocation($db);
-                $result = $operation === 'account_apply'
-                    ? $service->applyCredit($this->clinic, $this->actor, (int)$db->table('finances')
-                        ->where(['clinic_id'=>$this->clinic, 'id'=>$receipt])->get()->getRow('patient_id'), $input, $revision)
-                    : $service->execute($this->clinic, $this->actor, $receipt, $input, $revision);
+                if ($operation === 'replace') {
+                    $expense = new \App\Services\ExpenseCorrection($db);
+                    try {
+                        $result = $expense->review($this->clinic,$this->actor,$receipt,$input,$revision);
+                    } catch (\DomainException) {
+                        $result = ['rejected'=>true];
+                    }
+                } else {
+                    $service = new ReceiptAllocation($db);
+                    $result = $operation === 'account_apply'
+                        ? $service->applyCredit($this->clinic, $this->actor, (int)$db->table('finances')
+                            ->where(['clinic_id'=>$this->clinic, 'id'=>$receipt])->get()->getRow('patient_id'), $input, $revision)
+                        : $service->execute($this->clinic, $this->actor, $receipt, $input, $revision);
+                }
             } catch (\App\Services\FinanceSettlementConflict $e) {
                 $result = ['rejected' => true, 'reason'=>$e->reason];
             }

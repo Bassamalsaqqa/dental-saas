@@ -6,7 +6,7 @@ require_once APPPATH.'Libraries/StudioContext.php';
 require_once APPPATH.'Libraries/ImpersonationVisit.php';
 require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
-foreach (['StandaloneReceiptProjection', 'ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
+foreach (['ExpenseCorrection', 'FinanceTreasuryService', 'StandaloneReceiptProjection', 'ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
     'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary',
     'InvoiceCorrectionMoney', 'FinanceTransferService', 'ClinicSchedulingSettings'] as $class) {
     require APPPATH . "Services/$class.php";

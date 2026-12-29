@@ -300,6 +300,7 @@ final class FinanceCashReadService
             ReceiptAllocation::includeVoids($this->db, $invoicePaymentRowsBuilder);
         }
         $invoicePaymentRows = $kind === 'provider' ? null : $invoicePaymentRowsBuilder->groupEnd()
+            ->where(ExpenseCorrection::effectiveSql($this->db), null, false)
             ->where('fp.payment_date <=', $endDate)
             ->whereIn('fp.type', ['payment', 'refund', 'void', 'adjustment']);
 
@@ -545,6 +546,10 @@ final class FinanceCashReadService
                 if ($drawer > 0) {
                     $collectors = ReceiptReplacement::collectors($this->db, $clinic, array_column($ledger['rows'], 'finance_id'));
                     foreach ($ledger['rows'] as &$event) {
+                        if ($event['event_source']==='expense_settlement' && $event['event_type']==='expense') {
+                            $event['operator'] = $collectors[$event['finance_id']][$event['id']] ?? $event['operator'];
+                            continue;
+                        }
                         if (!in_array($event['event_source'], ['direct_transaction','invoice_settlement'], true)
                             || !in_array($event['event_type'], ['payment','void'], true)) continue;
                         $key = $event['event_source'] === 'direct_transaction' ? 0
