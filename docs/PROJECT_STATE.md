@@ -7,7 +7,7 @@ Verified December 29, 2026. Owns the installed baseline. Product decisions: [PRO
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 46](https://github.com/Bassamalsaqqa/dental-saas/pull/46) at [`87a5c862cec39d00d16527e02fba28bdaa5a7f33`](https://github.com/Bassamalsaqqa/dental-saas/commit/87a5c862cec39d00d16527e02fba28bdaa5a7f33), tree `1c719a689ae84deb9481f37c482461506ba8bb43` (identical to reviewed head `7f9933ff`). |
+| Installed source | [PR 48](https://github.com/Bassamalsaqqa/dental-saas/pull/48) at [`1fe66fe6bdf63bcc3c43b6adace7c3c6804904a0`](https://github.com/Bassamalsaqqa/dental-saas/commit/1fe66fe6bdf63bcc3c43b6adace7c3c6804904a0), tree `2e63babef6274ed88f901ff25e33e6847d3a5081` (identical to reviewed head `e4d43819`). |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git tracks historical `origin/main` with only the expected root `.htaccess` overlay modified; never pull, reset, rename or reconfigure it. |
 | Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; all unapplied migrations deferred). |
 | Feature flags | ON: `linkedScheduleAmendments`, `employeeSalaryPayees`, `financecheckout.receiptLinksEnabled`. OFF: `manualAppointmentContacts`, `financecheckout.enabled`, `invoicecorrections.enabled`, theme persistence, outbound WhatsApp. All clinics use clinic hours, qualified doctors and named rooms. |
@@ -25,6 +25,14 @@ Compare future releases against the **installed commit**. Preserve archive/produ
 - [Messaging](WHATSAPP_CURRENT_STATE.md): settings separate from delivery; live staff WhatsApp stays disabled.
 
 ## Recovery and evidence
+
+### December 29 expense release 1fe66fe6
+
+Source-only upgrade from `87a5c862` after a fresh encrypted off-host backup and isolated restore. Maintenance ran 10:11:41–10:14:33 UTC (172 seconds). All 23 runtime PHP files passed PHP 8.3.38 lint. Under maintenance, 75 table fingerprints matched. All 16 financial digests, closing balances, historical currency evidence, protected files, uploads and runtime settings were preserved. No migrations or activations. Temporary currency review policy remained absent.
+
+All 20 authenticated English and Arabic demo checks passed. Production checks covered forms and reports without submitting corrections. [Synthetic journeys](ui-evidence/expense-correction/README.md) cover confirmation, cancellation, reversal and history. Login and session effects were accounted for. A subsequent read-only administration visit added one audit row with prior history intact.
+
+**Recovery boundary.** Before any source reversal recheck for posted corrections. After the first correction, suspend submissions and fix forward. Older readers can count correction voids as refunds. Match production MariaDB UTC on restores before comparing historical currency evidence. Mixed TIMESTAMP and DATETIME comparisons can change eligibility under other session time zones. Clinic-local audit timestamps need separate validation before cross-zone use.
 
 ### December 29 header release 87a5c862
 
