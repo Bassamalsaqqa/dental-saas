@@ -1,0 +1,199 @@
+Case,Sequence,Role,Locale,Width,Height,Text percent,Forced colors,Reduced motion,Overflow px,Layout issues
+Standard,1,manager,en,1440,900,100,False,True,0,0
+Standard,2,manager,en,1366,680,100,False,True,0,0
+Standard,3,manager,en,1528,732,100,False,True,0,0
+Standard,4,manager,en,1051,654,100,False,True,0,0
+Standard,5,manager,en,1050,680,100,False,True,0,0
+Standard,6,manager,en,768,850,100,False,True,0,0
+Standard,7,manager,en,390,844,100,False,True,0,0
+Standard,8,manager,en,320,710,100,False,True,0,0
+Standard,9,manager,en,710,320,100,False,True,0,0
+Standard,10,manager,en,320,356,100,False,True,0,0
+Standard,11,manager,en,320,710,200,False,True,0,0
+Standard,12,manager,en,1536,740,200,False,True,0,0
+Standard,13,manager,en,390,844,100,True,True,0,0
+Standard,14,manager,en,720,450,100,False,True,0,0
+Standard,15,manager,en,1440,900,100,False,True,0,0
+Standard,16,manager,ar,1440,900,100,False,True,0,0
+Standard,17,manager,ar,1366,680,100,False,True,0,0
+Standard,18,manager,ar,1528,732,100,False,True,0,0
+Standard,19,manager,ar,1051,654,100,False,True,0,0
+Standard,20,manager,ar,1050,680,100,False,True,0,0
+Standard,21,manager,ar,768,850,100,False,True,0,0
+Standard,22,manager,ar,390,844,100,False,True,0,0
+Standard,23,manager,ar,320,710,100,False,True,0,0
+Standard,24,manager,ar,710,320,100,False,True,0,0
+Standard,25,manager,ar,320,356,100,False,True,0,0
+Standard,26,manager,ar,320,710,200,False,True,0,0
+Standard,27,manager,ar,1536,740,200,False,True,0,0
+Standard,28,manager,ar,390,844,100,True,True,0,0
+Standard,29,manager,ar,720,450,100,False,True,0,0
+Standard,30,manager,ar,1440,900,100,False,True,0,0
+Standard,31,platform,en,1440,900,100,False,True,0,0
+Standard,32,platform,en,1366,680,100,False,True,0,0
+Standard,33,platform,en,1528,732,100,False,True,0,0
+Standard,34,platform,en,1051,654,100,False,True,0,0
+Standard,35,platform,en,1050,680,100,False,True,0,0
+Standard,36,platform,en,768,850,100,False,True,0,0
+Standard,37,platform,en,390,844,100,False,True,0,0
+Standard,38,platform,en,320,710,100,False,True,0,0
+Standard,39,platform,en,710,320,100,False,True,0,0
+Standard,40,platform,en,320,356,100,False,True,0,0
+Standard,41,platform,en,320,710,200,False,True,0,0
+Standard,42,platform,en,1536,740,200,False,True,0,0
+Standard,43,platform,en,390,844,100,True,True,0,0
+Standard,44,platform,en,720,450,100,False,True,0,0
+Standard,45,platform,en,1440,900,100,False,True,0,0
+Standard,46,platform,ar,1440,900,100,False,True,0,0
+Standard,47,platform,ar,1366,680,100,False,True,0,0
+Standard,48,platform,ar,1528,732,100,False,True,0,0
+Standard,49,platform,ar,1051,654,100,False,True,0,0
+Standard,50,platform,ar,1050,680,100,False,True,0,0
+Standard,51,platform,ar,768,850,100,False,True,0,0
+Standard,52,platform,ar,390,844,100,False,True,0,0
+Standard,53,platform,ar,320,710,100,False,True,0,0
+Standard,54,platform,ar,710,320,100,False,True,0,0
+Standard,55,platform,ar,320,356,100,False,True,0,0
+Standard,56,platform,ar,320,710,200,False,True,0,0
+Standard,57,platform,ar,1536,740,200,False,True,0,0
+Standard,58,platform,ar,390,844,100,True,True,0,0
+Standard,59,platform,ar,720,450,100,False,True,0,0
+Standard,60,platform,ar,1440,900,100,False,True,0,0
+Mixed name,1,manager,en,1440,900,100,False,True,0,0
+Mixed name,2,manager,en,1051,654,100,False,True,0,0
+Mixed name,3,manager,en,1050,680,100,False,True,0,0
+Mixed name,4,manager,en,390,844,100,False,True,0,0
+Mixed name,5,manager,en,320,710,100,False,True,0,0
+Mixed name,6,manager,en,710,320,100,False,True,0,0
+Mixed name,7,manager,en,320,710,200,False,True,0,0
+Mixed name,8,manager,en,1536,740,200,False,True,0,0
+Mixed name,9,manager,en,1440,900,100,False,True,0,0
+Mixed name,10,manager,ar,1440,900,100,False,True,0,0
+Mixed name,11,manager,ar,1051,654,100,False,True,0,0
+Mixed name,12,manager,ar,1050,680,100,False,True,0,0
+Mixed name,13,manager,ar,390,844,100,False,True,0,0
+Mixed name,14,manager,ar,320,710,100,False,True,0,0
+Mixed name,15,manager,ar,710,320,100,False,True,0,0
+Mixed name,16,manager,ar,320,710,200,False,True,0,0
+Mixed name,17,manager,ar,1536,740,200,False,True,0,0
+Mixed name,18,manager,ar,1440,900,100,False,True,0,0
+Loader recheck,1,manager,en,1440,900,100,False,True,0,0
+Loader recheck,2,manager,en,1366,680,100,False,True,0,0
+Loader recheck,3,manager,en,1528,732,100,False,True,0,0
+Loader recheck,4,manager,en,1051,654,100,False,True,0,0
+Loader recheck,5,manager,en,1050,680,100,False,True,0,0
+Loader recheck,6,manager,en,768,850,100,False,True,0,0
+Loader recheck,7,manager,en,390,844,100,False,True,0,0
+Loader recheck,8,manager,en,320,710,100,False,True,0,0
+Loader recheck,9,manager,en,710,320,100,False,True,0,0
+Loader recheck,10,manager,en,320,356,100,False,True,0,0
+Loader recheck,11,manager,en,320,710,200,False,True,0,0
+Loader recheck,12,manager,en,1536,740,200,False,True,0,0
+Loader recheck,13,manager,en,390,844,100,True,True,0,0
+Loader recheck,14,manager,en,720,450,100,False,True,0,0
+Loader recheck,15,manager,en,1440,900,100,False,True,0,0
+Loader recheck,16,manager,ar,1440,900,100,False,True,0,0
+Loader recheck,17,manager,ar,1366,680,100,False,True,0,0
+Loader recheck,18,manager,ar,1528,732,100,False,True,0,0
+Loader recheck,19,manager,ar,1051,654,100,False,True,0,0
+Loader recheck,20,manager,ar,1050,680,100,False,True,0,0
+Loader recheck,21,manager,ar,768,850,100,False,True,0,0
+Loader recheck,22,manager,ar,390,844,100,False,True,0,0
+Loader recheck,23,manager,ar,320,710,100,False,True,0,0
+Loader recheck,24,manager,ar,710,320,100,False,True,0,0
+Loader recheck,25,manager,ar,320,356,100,False,True,0,0
+Loader recheck,26,manager,ar,320,710,200,False,True,0,0
+Loader recheck,27,manager,ar,1536,740,200,False,True,0,0
+Loader recheck,28,manager,ar,390,844,100,True,True,0,0
+Loader recheck,29,manager,ar,720,450,100,False,True,0,0
+Loader recheck,30,manager,ar,1440,900,100,False,True,0,0
+Loader recheck,31,platform,en,1440,900,100,False,True,0,0
+Loader recheck,32,platform,en,1366,680,100,False,True,0,0
+Loader recheck,33,platform,en,1528,732,100,False,True,0,0
+Loader recheck,34,platform,en,1051,654,100,False,True,0,0
+Loader recheck,35,platform,en,1050,680,100,False,True,0,0
+Loader recheck,36,platform,en,768,850,100,False,True,0,0
+Loader recheck,37,platform,en,390,844,100,False,True,0,0
+Loader recheck,38,platform,en,320,710,100,False,True,0,0
+Loader recheck,39,platform,en,710,320,100,False,True,0,0
+Loader recheck,40,platform,en,320,356,100,False,True,0,0
+Loader recheck,41,platform,en,320,710,200,False,True,0,0
+Loader recheck,42,platform,en,1536,740,200,False,True,0,0
+Loader recheck,43,platform,en,390,844,100,True,True,0,0
+Loader recheck,44,platform,en,720,450,100,False,True,0,0
+Loader recheck,45,platform,en,1440,900,100,False,True,0,0
+Loader recheck,46,platform,ar,1440,900,100,False,True,0,0
+Loader recheck,47,platform,ar,1366,680,100,False,True,0,0
+Loader recheck,48,platform,ar,1528,732,100,False,True,0,0
+Loader recheck,49,platform,ar,1051,654,100,False,True,0,0
+Loader recheck,50,platform,ar,1050,680,100,False,True,0,0
+Loader recheck,51,platform,ar,768,850,100,False,True,0,0
+Loader recheck,52,platform,ar,390,844,100,False,True,0,0
+Loader recheck,53,platform,ar,320,710,100,False,True,0,0
+Loader recheck,54,platform,ar,710,320,100,False,True,0,0
+Loader recheck,55,platform,ar,320,356,100,False,True,0,0
+Loader recheck,56,platform,ar,320,710,200,False,True,0,0
+Loader recheck,57,platform,ar,1536,740,200,False,True,0,0
+Loader recheck,58,platform,ar,390,844,100,True,True,0,0
+Loader recheck,59,platform,ar,720,450,100,False,True,0,0
+Loader recheck,60,platform,ar,1440,900,100,False,True,0,0
+Release candidate,1,manager,en,1440,900,100,False,True,0,0
+Release candidate,2,manager,en,1366,680,100,False,True,0,0
+Release candidate,3,manager,en,1528,732,100,False,True,0,0
+Release candidate,4,manager,en,1051,654,100,False,True,0,0
+Release candidate,5,manager,en,1050,680,100,False,True,0,0
+Release candidate,6,manager,en,768,850,100,False,True,0,0
+Release candidate,7,manager,en,390,844,100,False,True,0,0
+Release candidate,8,manager,en,320,710,100,False,True,0,0
+Release candidate,9,manager,en,710,320,100,False,True,0,0
+Release candidate,10,manager,en,320,356,100,False,True,0,0
+Release candidate,11,manager,en,320,710,200,False,True,0,0
+Release candidate,12,manager,en,1536,740,200,False,True,0,0
+Release candidate,13,manager,en,390,844,100,True,True,0,0
+Release candidate,14,manager,en,720,450,100,False,True,0,0
+Release candidate,15,manager,en,1440,900,100,False,True,0,0
+Release candidate,16,manager,ar,1440,900,100,False,True,0,0
+Release candidate,17,manager,ar,1366,680,100,False,True,0,0
+Release candidate,18,manager,ar,1528,732,100,False,True,0,0
+Release candidate,19,manager,ar,1051,654,100,False,True,0,0
+Release candidate,20,manager,ar,1050,680,100,False,True,0,0
+Release candidate,21,manager,ar,768,850,100,False,True,0,0
+Release candidate,22,manager,ar,390,844,100,False,True,0,0
+Release candidate,23,manager,ar,320,710,100,False,True,0,0
+Release candidate,24,manager,ar,710,320,100,False,True,0,0
+Release candidate,25,manager,ar,320,356,100,False,True,0,0
+Release candidate,26,manager,ar,320,710,200,False,True,0,0
+Release candidate,27,manager,ar,1536,740,200,False,True,0,0
+Release candidate,28,manager,ar,390,844,100,True,True,0,0
+Release candidate,29,manager,ar,720,450,100,False,True,0,0
+Release candidate,30,manager,ar,1440,900,100,False,True,0,0
+Release candidate,31,platform,en,1440,900,100,False,True,0,0
+Release candidate,32,platform,en,1366,680,100,False,True,0,0
+Release candidate,33,platform,en,1528,732,100,False,True,0,0
+Release candidate,34,platform,en,1051,654,100,False,True,0,0
+Release candidate,35,platform,en,1050,680,100,False,True,0,0
+Release candidate,36,platform,en,768,850,100,False,True,0,0
+Release candidate,37,platform,en,390,844,100,False,True,0,0
+Release candidate,38,platform,en,320,710,100,False,True,0,0
+Release candidate,39,platform,en,710,320,100,False,True,0,0
+Release candidate,40,platform,en,320,356,100,False,True,0,0
+Release candidate,41,platform,en,320,710,200,False,True,0,0
+Release candidate,42,platform,en,1536,740,200,False,True,0,0
+Release candidate,43,platform,en,390,844,100,True,True,0,0
+Release candidate,44,platform,en,720,450,100,False,True,0,0
+Release candidate,45,platform,en,1440,900,100,False,True,0,0
+Release candidate,46,platform,ar,1440,900,100,False,True,0,0
+Release candidate,47,platform,ar,1366,680,100,False,True,0,0
+Release candidate,48,platform,ar,1528,732,100,False,True,0,0
+Release candidate,49,platform,ar,1051,654,100,False,True,0,0
+Release candidate,50,platform,ar,1050,680,100,False,True,0,0
+Release candidate,51,platform,ar,768,850,100,False,True,0,0
+Release candidate,52,platform,ar,390,844,100,False,True,0,0
+Release candidate,53,platform,ar,320,710,100,False,True,0,0
+Release candidate,54,platform,ar,710,320,100,False,True,0,0
+Release candidate,55,platform,ar,320,356,100,False,True,0,0
+Release candidate,56,platform,ar,320,710,200,False,True,0,0
+Release candidate,57,platform,ar,1536,740,200,False,True,0,0
+Release candidate,58,platform,ar,390,844,100,True,True,0,0
+Release candidate,59,platform,ar,720,450,100,False,True,0,0
+Release candidate,60,platform,ar,1440,900,100,False,True,0,0

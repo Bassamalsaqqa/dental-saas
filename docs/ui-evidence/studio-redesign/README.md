@@ -1,6 +1,6 @@
 # DENTA+ Studio review
 
-The [December 29 completion record](completion/README.md) and [journey register](journeys.csv) supersede aggregate counts in the earlier reports. The [gallery](completion/gallery.md) identifies paired captures, including matched weekly calendar, empty-search and lost-payment states.
+The [December 29 completion record](completion/README.md) and [journey register](journeys.csv) supersede aggregate counts in the earlier reports. The [gallery](completion/gallery.md) contains 46 synthetic images with 17 pairs. Each note describes whether the data, action or viewport changed. The [browser ledger](completion/browser-runs.csv) records failures and repeats by engine.
 
 
 **[Open the follow-up gallery, findings and retest results](follow-up/README.md)** · [Current acceptance register](journeys.csv)
