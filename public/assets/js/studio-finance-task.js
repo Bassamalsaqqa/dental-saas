@@ -290,7 +290,7 @@
         const area = body.contains(field) ? body.getBoundingClientRect() : panel;
         const control = field.getBoundingClientRect();
         if (control.top < Math.max(panel.top, area.top) || control.bottom > Math.min(panel.bottom, area.bottom)) {
-          field.scrollIntoView({block:'nearest'});
+          field.scrollIntoView({block:'center', behavior:'instant'});
         }
       };
       const observer = new ResizeObserver(keepFieldVisible);

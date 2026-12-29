@@ -307,9 +307,11 @@ foreach (['en', 'ar'] as $locale) {
         [['finance:view'], 'Provider.filterProviders', false, true],
     ] as [$grants, $heading, $inventory, $finance]) {
         $partners = view('providers/index', ['teamFinance'=>$finance] + $data);
+        preg_match_all('~<h2\b[^>]*>(.*?)</h2>~s', $partners, $directoryHeadings);
         check(str_contains($partners, '<h1>' . esc(lang($heading)) . '</h1>')
-            && str_contains($partners, '<h2>' . esc(lang('Provider.directoryList')) . '</h2>')
-            && !str_contains($partners, '<h2>' . esc(lang($heading)) . '</h2>'), 'directory headings');
+            && str_contains($partners, '<h2 id="money-list-title">' . esc(lang('Provider.directoryList')) . '</h2>')
+            && str_contains($partners, 'aria-labelledby="money-list-title"')
+            && !in_array(esc(lang($heading)), $directoryHeadings[1], true), 'directory headings');
         check(str_contains($partners, 'data-money-stat="active_suppliers"') === $inventory
             && str_contains($partners, 'data-money-stat="total_providers"') === $finance
             && str_contains($partners, 'data-money-type=') === ($inventory && $finance), 'directory filter and totals');

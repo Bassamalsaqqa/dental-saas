@@ -1,0 +1,87 @@
+Script,Direct source edit,References in PHP views,Literal dynamic controls,Search selector,Dialog references,Table references
+public/assets/js/app-drawer.js,No,patient/show,0,False,2,0
+public/assets/js/app-modal.js,No,,0,False,0,0
+public/assets/js/contextual-workspace.js,Yes,patient/show,1,True,0,0
+public/assets/js/doctor-workspace.js,No,users/show,0,True,18,0
+public/assets/js/finance-calc.js,No,finance/create | finance/edit | finance/expense_create | finance/expense_edit | finance/partials/studio_create_dialog | finance/show | patient/partials/context_quick_drawers,2,True,2,0
+public/assets/js/navigation-context.js,No,,0,True,0,0
+public/assets/js/search-recovery.js,No,layouts/studio,0,True,0,0
+public/assets/js/select2-init.js,No,,0,True,4,0
+public/assets/js/studio.js,Yes,layouts/studio | layouts/studio_control_plane,1,True,48,0
+public/assets/js/studio-access.js,Yes,components/print_preview | components/studio_password_controls | examination/confirm_print | odontogram/confirm,1,False,2,0
+public/assets/js/studio-activity.js,Yes,activity_log/index | control_plane/activity_log,0,True,10,6
+public/assets/js/studio-admin-review.js,No,control_plane/admin_review,0,False,6,0
+public/assets/js/studio-analysis.js,No,finance/reports,0,False,0,1
+public/assets/js/studio-appearance.js,No,settings/appearance,1,True,1,0
+public/assets/js/studio-appointment-edit.js,No,appointment/studio_form_page,0,True,0,0
+public/assets/js/studio-appointment-filters.js,No,appointment/index,0,False,0,1
+public/assets/js/studio-assistant.js,No,dashboard/assistant,2,True,0,0
+public/assets/js/studio-booking.js,Yes,appointment/partials/studio_create_dialog | appointment/studio_form_page | patient/show,1,True,2,0
+public/assets/js/studio-chart.js,Yes,odontogram/index,4,True,11,0
+public/assets/js/studio-chart-directory.js,No,odontogram/list,0,True,0,5
+public/assets/js/studio-clinic-dates.js,No,components/clinic_dates,0,False,0,0
+public/assets/js/studio-clinical-alerts.js,No,components/clinical_alerts,0,True,6,0
+public/assets/js/studio-clinical-form.js,Yes,components/studio_clinical_registry | examination/studio_form_page,0,True,0,0
+public/assets/js/studio-clinical-registry.js,No,components/studio_clinical_registry,0,True,3,12
+public/assets/js/studio-contract-builder.js,No,,0,False,8,0
+public/assets/js/studio-controls.js,Yes,layouts/studio | layouts/studio_control_plane,2,True,4,2
+public/assets/js/studio-corrections.js,No,finance/corrections/document | finance/corrections/index | finance/corrections/preview,0,True,0,0
+public/assets/js/studio-create-dialog.js,Yes,appointment/partials/studio_create_dialog | patient/partials/studio_intake_dialog,1,True,59,0
+public/assets/js/studio-dayboard.js,Yes,appointment/calendar,0,False,5,0
+public/assets/js/studio-dialogs.js,No,layouts/studio | layouts/studio_control_plane,1,False,31,0
+public/assets/js/studio-directory.js,Yes,patient/index,5,True,3,15
+public/assets/js/studio-email-check.js,No,components/email_check_script,0,True,0,0
+public/assets/js/studio-exam-calendar.js,No,examination/calendar,0,True,9,0
+public/assets/js/studio-finance-controls.js,No,finance/show,3,True,1,0
+public/assets/js/studio-finance-day.js,No,finance/index,0,True,0,0
+public/assets/js/studio-finance-entry.js,Yes,finance/create | finance/edit | finance/expense_create | finance/expense_edit | finance/partials/studio_create_dialog | finance/show,0,True,0,0
+public/assets/js/studio-finance-task.js,Yes,components/studio_finance_task_assets,0,True,11,0
+public/assets/js/studio-forms.js,Yes,appointment/studio_form_page | control_plane/plan_form | control_plane/whatsapp/send | examination/show | examination/studio_form_page | finance/create | finance/edit | finance/expense_create | +7,0,True,10,0
+public/assets/js/studio-grid.js,Yes,components/money_trail_panel | layouts/studio | layouts/studio_control_plane,2,False,2,47
+public/assets/js/studio-inventory-usage.js,No,,0,False,0,0
+public/assets/js/studio-invoice-correction.js,No,finance/show,0,True,0,0
+public/assets/js/studio-item-detail.js,No,inventory/show,0,True,9,0
+public/assets/js/studio-items.js,No,inventory/index | inventory/studio_form_page,0,True,10,0
+public/assets/js/studio-kiosk-access.js,No,kiosk/check_in,0,False,3,0
+public/assets/js/studio-loading.js,No,layouts/studio | layouts/studio_control_plane,0,False,0,3
+public/assets/js/studio-management.js,No,control_plane/plans | profile/index | roles/index | roles/studio_form_page | users/change_password | users/create | users/edit | users/index | +1,0,False,32,0
+public/assets/js/studio-money.js,Yes,finance/index | finance/payables | finance/payouts | providers/index,1,True,11,8
+public/assets/js/studio-native-create.js,No,components/studio_native_create_dialog | finance/partials/studio_create_dialog,1,True,70,0
+public/assets/js/studio-notifications.js,No,notifications/ledger,0,True,20,0
+public/assets/js/studio-patient-context.js,No,patient/partials/create_form_script,1,True,3,0
+public/assets/js/studio-patient-intake.js,Yes,patient/partials/create_form_script,0,True,21,0
+public/assets/js/studio-patient-picker.js,Yes,appointment/partials/studio_create_dialog | appointment/studio_form_page | components/studio_clinical_registry | control_plane/users/show | examination/studio_form_page | finance/corrections/index | finance/create | finance/edit | +14,6,True,2,0
+public/assets/js/studio-patient-sections.js,Yes,patient/show,1,True,1,3
+public/assets/js/studio-patient-workspace.js,No,patient/show,0,False,8,5
+public/assets/js/studio-plan-recovery.js,No,control_plane/plan_form | control_plane/plans,0,True,11,0
+public/assets/js/studio-platform.js,No,layouts/studio_control_plane,0,True,8,0
+public/assets/js/studio-platform-account.js,No,control_plane/users/show,0,False,2,0
+public/assets/js/studio-platform-billing.js,No,control_plane/invoices/view,1,True,18,3
+public/assets/js/studio-platform-clinic.js,Yes,control_plane/clinic_detail,1,False,4,0
+public/assets/js/studio-platform-confirm.js,Yes,control_plane/admin_review,0,False,8,0
+public/assets/js/studio-platform-directory.js,No,control_plane/clinics | control_plane/users/index,0,True,2,5
+public/assets/js/studio-platform-invoice.js,No,,0,False,0,0
+public/assets/js/studio-platform-maintenance.js,No,rbac/setup,0,False,8,0
+public/assets/js/studio-platform-onboarding.js,No,,0,False,0,0
+public/assets/js/studio-platform-requests.js,No,,0,False,5,1
+public/assets/js/studio-platform-settings.js,No,control_plane/settings,1,True,14,0
+public/assets/js/studio-prescriptions.js,No,prescription/index | prescription/studio_form_page,0,False,0,0
+public/assets/js/studio-provider-allocations.js,No,finance/partials/studio_create_dialog | finance/partials/studio_provider_allocations | patient/partials/context_quick_drawers,0,True,0,0
+public/assets/js/studio-providers.js,No,providers/index,1,True,2,4
+public/assets/js/studio-receipt-handoff.js,No,finance/partials/receipt_handoff,3,True,7,0
+public/assets/js/studio-record-actions.js,No,appointment/show | prescription/show | treatment/show,0,False,5,0
+public/assets/js/studio-records.js,Yes,appointment/index | inventory/expired | inventory/low_stock | inventory/movements | inventory/supplier_show | inventory/templates | inventory/usage_history | prescription/index,5,True,19,22
+public/assets/js/studio-reorder.js,No,inventory/reorder_list,0,False,11,0
+public/assets/js/studio-reports.js,Yes,reports/index,2,True,3,9
+public/assets/js/studio-role-permissions.js,No,roles/partials/studio_form_fields,0,False,1,0
+public/assets/js/studio-schedule-impact.js,No,settings/schedule_impact_preview | settings/schedule_impact_report,1,False,0,1
+public/assets/js/studio-settings.js,No,settings/index,1,True,7,0
+public/assets/js/studio-settings-nav.js,No,control_plane/settings | settings/index,0,False,0,0
+public/assets/js/studio-settings-review.js,No,settings/partials/change_review,0,False,13,0
+public/assets/js/studio-settlement.js,No,components/studio_settlement_assets,1,True,1,0
+public/assets/js/studio-staff.js,No,users/show,0,False,14,0
+public/assets/js/studio-stock-pilot.js,No,inventory/index,1,True,12,5
+public/assets/js/studio-stock-workflows.js,No,inventory/supplier_show,0,True,3,0
+public/assets/js/studio-today-transitions.js,Yes,dashboard/index,4,False,3,2
+public/assets/js/studio-treatment-form.js,No,components/studio_clinical_registry | patient/show | treatment/studio_form_page,1,True,0,0
+public/assets/js/studio-whatsapp-ops.js,No,control_plane/whatsapp,0,False,1,0

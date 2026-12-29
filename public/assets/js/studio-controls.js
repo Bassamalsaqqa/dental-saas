@@ -146,8 +146,13 @@
   return ()=>restore.forEach(reset=>reset());
  }
  window.StudioControls={...window.StudioControls,bindFieldError};
+ const grid = document.getElementById('studio-grid-module');
  function enhance(root) {
   if (root.nodeType !== 1 && root !== document) return;
+  if (grid?.isConnected && (root.matches?.('table') || root.querySelector('table'))) {
+   if (document.querySelector('script[src*="/studio-grid.js"]')) grid.remove();
+   else grid.replaceWith(document.importNode(grid.content, true));
+  }
   if(root.matches?.('[data-native-errors],.form-notice--error'))bindErrorSummary(root);root.querySelectorAll?.('[data-native-errors],.form-notice--error').forEach(bindErrorSummary);
   if(root.matches?.('input[type=time]'))bindTime(root);root.querySelectorAll?.('input[type=time]').forEach(bindTime);
   if(root.matches?.(iconSelector))bindIcon(root);root.querySelectorAll?.(iconSelector).forEach(bindIcon);
@@ -183,7 +188,8 @@
  }
  window.addEventListener('resize', positionOpenPanels);
  window.addEventListener('scroll', event => { if (!event.target.matches?.('[data-studio-menu-panel]')) positionOpenPanels(); }, true);
- enhance(document);
+ const theme = document.querySelector('meta[name=theme-color]');
+ if (theme) theme.content = getComputedStyle(document.documentElement).getPropertyValue('--color-frame').trim();
 
  // Move the permitted links themselves so only one presentation can receive focus.
  const nav = document.getElementById('studio-nav');
@@ -210,10 +216,10 @@
    toggle.setAttribute('aria-expanded', String(sidebar && !compact));
    toggle.ariaLabel = toggle.nextElementSibling.textContent = compact ? toggle.dataset.show : toggle.dataset.hide;
    if (panel) {
-    if (sidebar) {
+    if (sidebar && item.isConnected) {
      item.remove();
      nav.append(...groups);
-    } else {
+    } else if (!sidebar && !item.isConnected) {
      list.append(item);
      panel.append(...groups);
     }
@@ -222,12 +228,13 @@
     const fallback = sidebar ? toggle : more || list.querySelector('a');
     (active.getClientRects().length ? active : fallback)?.focus();
    }
-   if (sidebar) {
+   if (sidebar) requestAnimationFrame(() => {
+    if (!nav.classList.contains('sidebar')) return;
     const current = nav.querySelector('[aria-current]');
     if (current && current.offsetTop + current.offsetHeight > nav.clientHeight) {
      nav.scrollTop = current.offsetTop - nav.clientHeight / 2;
     }
-   }
+   });
   }
   toggle.addEventListener('click', () => {
    compact = !compact;
@@ -254,6 +261,7 @@
   layout();
  }
 
+ enhance(document);
  const pending = new Set(); let scheduled = false;
  new MutationObserver(records => {
   // Removing an open row can skip the native toggle event.

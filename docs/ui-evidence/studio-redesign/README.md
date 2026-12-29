@@ -1,5 +1,8 @@
 # DENTA+ Studio review
 
+The [December 29 completion record](completion/README.md) and [journey register](journeys.csv) supersede aggregate counts in the earlier reports. The [gallery](completion/gallery.md) identifies paired captures, including matched weekly calendar, empty-search and lost-payment states.
+
+
 **[Open the follow-up gallery, findings and retest results](follow-up/README.md)** · [Current acceptance register](journeys.csv)
 
 ## Original comparison through 6b382afd

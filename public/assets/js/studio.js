@@ -268,7 +268,11 @@ async function patientRead(url, signal) {
     const response = await fetch(url, {
         cache:'no-store', credentials: 'same-origin', headers: {...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest'}, signal
     });
-    if (response.redirected || [401,403].includes(response.status)) throw new Error('denied');
+    if (response.redirected || [401,403].includes(response.status)) {
+        visits?.postMessage({revoked:context});
+        retireVisit();
+        throw new Error('denied');
+    }
     if (!response.ok) throw new Error('Search failed');
     return response;
 }
@@ -281,14 +285,13 @@ async function confirmPatientAccess(endpoint, signal) {
 async function findPatients(endpoint, query, signal, page = 1, limit = 5, browse = false) {
     const url = new URL(endpoint, location.origin);
     if (context) url.searchParams.set('studio', browse ? 'browse' : 'picker');
-    url.searchParams.set('q', window.StudioDigits(query.trim()));
+    url.searchParams.set('q', context && browse ? query : window.StudioDigits(query.trim()));
     url.searchParams.set('limit', String(limit));
     url.searchParams.set('page', String(page));
     const response = await patientRead(url, signal);
     const data = await response.json();
     if (!Array.isArray(data.results)) throw new Error('Search failed');
-    // The initial request could have been authorized before a clinic or role
-    // change. Recheck the same route without querying the patient list twice.
+    // Recheck access after an in-flight clinic or role change.
     if (data.results.length && response.headers?.get('X-Studio-Search') === 'current') {
         await confirmPatientAccess(endpoint, signal);
     }
@@ -346,9 +349,8 @@ function searchPatients(page = 1, paging = false, resume = null) {
     if (!paging) showPages(1, false);
     if (paging) input.focus({preventScroll:true});
     const version = searchVersion;
-    // A patient choice would change the booking, so retire it on the first
-    // keystroke. Read-only results may remain with the previous-results warning.
-    if (results.querySelector('button')) results.replaceChildren();
+    // Only read-only links can remain during a new search.
+    if (!results.querySelector('a')) results.replaceChildren();
     const previous = () => results.querySelector('a') ? ' ' + searchStatus.dataset.previous : '';
     searchStatus.textContent = searchStatus.dataset.loading + previous();
     results.setAttribute('aria-busy', 'true');
@@ -363,8 +365,7 @@ function searchPatients(page = 1, paging = false, resume = null) {
             if (version !== searchVersion) return;
             searchStop();
             const followPage = paging && document.activeElement === input;
-            // A retained result can receive focus while the next page loads. Never transfer
-            // that focus (or a pending Enter) directly to a different patient's file.
+            // A pending Enter must never transfer to another patient.
             if (results.contains(document.activeElement)) input.focus({preventScroll:true});
             showPages(page, more);
             searchStatus.textContent = searchStatus.dataset.ready;
@@ -451,6 +452,20 @@ $('#search-dialog')?.addEventListener('close', event => {
     results.removeAttribute('aria-busy');
     results.replaceChildren();
 });
+// Leave unsaved forms and their unload guards intact. Dismissing a stale
+// search must not reveal records or actions from the previous visit.
+function retireVisit() {
+    const curtain = $('#visit-changed');
+    if (curtain?.open) return;
+    retirePatientChoices();
+    if (!curtain) return;
+    for (const type of ['cancel', 'studio:request-close']) {
+        curtain.addEventListener(type, event => event.preventDefault());
+    }
+    const directory = searchDialog?.querySelector('[data-directory-link]');
+    if (directory) directory.hidden = true;
+    curtain.showModal();
+}
 function retirePatientChoices() {
     stopSearch();
     document.dispatchEvent(new Event('studio:retire-patient-choices'));
@@ -462,19 +477,23 @@ function retirePatientChoices() {
     showPages(1, false);
     if (searchDialog.open) searchStatus.textContent = searchStatus.dataset.denied;
 }
+let visits;
 if (context) {
     // A new page after a switch also retires open pickers in other tabs.
     // This channel only invalidates. It cannot select a clinic or grant access.
     if ('BroadcastChannel' in window) {
-        const visits = new BroadcastChannel('studio-visit');
+        visits = new BroadcastChannel('studio-visit');
         visits.addEventListener('message', event => {
-            if (event.data !== context) retirePatientChoices();
+            const change = event.data;
+            if (typeof change === 'string' ? change !== context : change?.revoked === context) retireVisit();
         });
         visits.postMessage(context);
     }
     window.addEventListener('pagehide', retirePatientChoices);
     window.addEventListener('focus', async () => {
-        if (!input || !results.childElementCount || !searchDialog.open) return;
+        if (!input || $('#visit-changed')?.open) return;
+        const choices = $('.phone-candidates:not(:empty)');
+        if (!choices && (!results.childElementCount || !searchDialog.open)) return;
         const version = searchVersion;
         try {
             await confirmPatientAccess(input.dataset.url, AbortSignal.timeout(8000));

@@ -1399,7 +1399,13 @@
         const surface = parent && getComputedStyle(parent).backgroundColor;
         if (button.matches('.secondary,.search-trigger,.command-result,.studio-icon-action,.studio-row-menu-trigger')) {
             check(style.borderTopWidth === '0px' && !style.boxShadow.includes('inset'), 'permanent stroke');
-            check(fill.startsWith('rgb(') && (!surface || contrast(fill,surface) >= 1.15), 'blended fill');
+            if (matchMedia('(forced-colors: active)').matches) {
+                // OS palettes collapse fills to Canvas. Require a visible system edge instead.
+                check(style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 1
+                    && surface && contrast(style.outlineColor, surface) >= 3, 'system contrast edge');
+            } else {
+                check(fill.startsWith('rgb(') && (!surface || contrast(fill,surface) >= 1.15), 'blended fill');
+            }
         }
         const background = fill.startsWith('rgb(') ? fill : surface;
         if (!background) continue;

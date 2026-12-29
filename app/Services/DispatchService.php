@@ -228,14 +228,24 @@ class DispatchService
         // receipt before workflow validation or another transport invocation.
         if ($candidate['status'] === 'processing') {
             $scope = ['clinic_id' => $clinicId, 'channel_type' => $channelType];
-            $receipt = (new NotificationAttemptModel())->where($scope + ['notification_id' => $notificationId])
-                ->whereIn('status', ['sent', 'delivered', 'read'])->orderBy('id', 'DESC')->first();
-            if ($receipt) {
+            $history = (new NotificationAttemptModel())->deliveryHistory($clinicId, [$notificationId])[$notificationId][$channelType] ?? [];
+            $receipt = null;
+            foreach ($history as $attempt) {
+                if (in_array($attempt['status'], ['sent', 'delivered', 'read'], true)) {
+                    $receipt = $attempt;
+                    break;
+                }
+            }
+            // A worker can disappear between handing off a message and saving its receipt.
+            // Retire a stale claim for review before another transport invocation.
+            if ($receipt || NotificationService::requiresDeliveryCheck($candidate, $history)) {
                 $updated = (new NotificationModel())->where($scope + [
                     'status' => 'processing', 'locked_at' => $candidate['locked_at'], 'locked_by' => $candidate['locked_by'],
                 ])->where('locked_at < DATE_SUB(NOW(), INTERVAL ' . $this->staleLockMinutes . ' MINUTE)', null, false)
                     ->update($notificationId, [
-                        'status' => $receipt['status'], 'failure_reason' => null, 'locked_at' => null, 'locked_by' => null,
+                        'status' => $receipt['status'] ?? 'failed',
+                        'failure_reason' => $receipt ? null : 'DISPATCH_OUTCOME_UNKNOWN',
+                        'locked_at' => null, 'locked_by' => null,
                     ]);
                 if (!$updated) {
                     log_message('critical', 'NOTIFICATION_RECEIPT_WRITE_UNCONFIRMED');

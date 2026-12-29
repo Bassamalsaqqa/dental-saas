@@ -48,6 +48,7 @@ h2{font-size:var(--studio-font-23,22px);line-height:1.45;font-weight:750;letter-
 .brand-row{min-width:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-block:8px}
 .brand{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--color-on-frame);background:var(--forest);font:700 2.1rem/1 Manrope,sans-serif;letter-spacing:-.06em;border-radius:12px;min-height:44px;padding:6px}
 .brand svg{width:2.7rem;height:2.7rem}
+@media(forced-colors:active){.brand svg{forced-color-adjust:none;background:var(--forest)}}
 .brand-plus{color:var(--lime)}
 .brand:focus-visible{outline-color:var(--caret);outline-offset:-4px}
 .brand-row{position:relative}
@@ -119,14 +120,19 @@ dialog>header{display:flex;align-items:flex-start;justify-content:space-between;
 dialog>header h2{font-size:var(--studio-font-20,20px)}
 dialog>header p{font-size:var(--studio-font-16,16px);color:var(--muted-foreground);margin-top:5px}
 dialog>header .icon-button{margin-top:-3px;margin-inline-end:-5px}
-.command-dialog{margin-top:min(16vh,150px)}
+#visit-changed{padding:24px;line-height:1.6;max-width:min(30rem,calc(100vw - 24px))}
+#visit-changed::backdrop{background:var(--color-canvas)}
+#visit-changed p{margin-block-end:16px}
+.command-dialog{margin-block:auto;max-height:calc(100dvh - 24px)}
+.command-dialog[open]{display:flex;flex-direction:column}
+.command-dialog>:not(.command-results){flex:none}
 .command-dialog>header h2{font-size:var(--studio-font-18,18px);padding-top:4px}
 .command-dialog>header{padding-bottom:14px}
 .command-field{display:flex;align-items:center;gap:12px;margin:0 25px;background:var(--color-canvas);padding:12px 14px;border-radius:var(--radius-control)}
 .command-field .si{color:var(--color-ink-muted)}
 .command-field input{border:0;outline:none;flex:1;width:0;font-size:var(--studio-font-18,18px);background:none;min-height:30px}
 .command-field input::placeholder{color:var(--color-ink-muted);opacity:1}
-.command-results{padding:18px 25px;min-height:140px;max-height:360px;overflow:auto}
+.command-results{padding:18px 25px;min-height:6rem;max-height:360px;overflow:auto}
 .command-results>p{font-size:var(--studio-font-16,16px);color:var(--muted-foreground);padding:10px 0}
 .command-result{display:flex;width:100%;text-align:start;padding:12px;gap:10px;align-items:center;border-radius:8px;font-size:var(--studio-font-17,17px);overflow-wrap:anywhere}
 .command-result>strong{margin-inline-start:auto;font-size:var(--text-caption)}
@@ -170,12 +176,13 @@ kbd{font:var(--studio-font-14,14px) var(--font);background:var(--color-surface);
  .canvas{padding-block:18px 25px;overflow-wrap:anywhere}
  .page-title-row{gap:10px;margin-bottom:14px}
  .canvas :is(.record-heading,.records-actions,.form-actions){flex-wrap:wrap}
- .command-dialog{margin-top:12px;max-height:calc(100dvh - 24px)}
+ .command-dialog{margin-top:12px}
  .command-dialog>header{padding:15px}
  .command-field{margin:0 14px;padding:9px 10px}
  .command-results{padding:10px 14px}
  .command-field input{min-width:0}
  dialog>header{padding:14px 16px}}
+@property --dock-height{syntax:"*";inherits:false}
 @supports selector(:popover-open){@media (max-width:1050px) and (min-width:18rem) and (min-height:34rem){.with-dock .navigation{position:fixed;inset:auto 0 0;padding:4px 6px calc(4px + env(safe-area-inset-bottom));z-index:var(--layer-toolbar);box-shadow:0 -2px 12px color-mix(in srgb,var(--color-frame) 7%,transparent)}
  :root:has(.with-dock .navigation){--dock-clearance:var(--dock-height,calc(76px + env(safe-area-inset-bottom)))}}}
 @media (scripting:none){
@@ -192,8 +199,8 @@ kbd{font:var(--studio-font-14,14px) var(--font);background:var(--color-surface);
  .canvas{padding:0}}
 
 @media screen and (min-width:1051px){
- .workspace:has(.sidebar){--rail:var(--ui-nav-width,244px)}
- @media(max-width:1240px){.workspace:has(.sidebar){--rail:var(--ui-nav-narrow,202px)}}
+ .workspace{--rail:var(--ui-nav-width,244px)}
+ @media(max-width:1240px){.workspace{--rail:var(--ui-nav-narrow,202px)}}
  .workspace:has(.sidebar.compact){--rail:84px}
  .workspace:has(.sidebar)>:is(.canvas,.form-notice){margin-inline-start:var(--rail)}
  .toolbar:has(.sidebar){padding-inline-start:calc(var(--rail) + var(--page-pad))}

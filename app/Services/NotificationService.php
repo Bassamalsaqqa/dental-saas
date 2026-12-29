@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClinicNotificationChannelModel;
 use App\Models\NotificationModel;
+use App\Models\NotificationAttemptModel;
 use App\Models\ClinicUserModel;
 use App\Models\PatientModel;
 use App\Services\PlanGuard;
@@ -48,22 +49,19 @@ class NotificationService
             ])->countAllResults()) {
                 throw new \RuntimeException('Notification unavailable or already retried.');
             }
-            $attempt = $db->table('notification_attempts')->where([
-                'clinic_id' => $clinicId, 'notification_id' => $notificationId, 'channel_type' => $channel,
-            ])->orderBy('id', 'DESC')->get(1)->getRowArray();
+            $history = (new NotificationAttemptModel())->deliveryHistory($clinicId, [$notificationId])[$notificationId][$channel] ?? [];
+            $nextRetry = $history[0]['next_retry_at'] ?? null;
             if ($channel === 'whatsapp' && ($original['recipient_type'] ?? null) === 'patient' && !WhatsAppClient::PATIENT_TRANSPORT_ENABLED) {
                 throw new \RuntimeException('Patient messaging is unavailable.');
             }
-            if (in_array($attempt['error_code'] ?? null, ['WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION'], true)
-                || ($attempt['status'] ?? null) === 'sending'
-                || in_array($original['failure_reason'] ?? '', ['WA_SEND_FAILED:WA_OUTCOME_UNKNOWN', 'WA_SEND_FAILED:WA_NETWORK_EXCEPTION'], true)) {
+            if (self::requiresDeliveryCheck($original, $history)) {
                 throw new \RuntimeException('Check delivery before sending again.');
             }
-            if ($attempt && $attempt['next_retry_at'] !== null && $attempt['next_retry_at'] > gmdate('Y-m-d H:i:s')) {
+            if ($nextRetry !== null && $nextRetry > gmdate('Y-m-d H:i:s')) {
                 throw new \RuntimeException('Retry is not due yet.');
             }
             $this->assertRetryStatus($original);
-            if (!self::supportsTenantRetry($original)) {
+            if (!self::supportsTenantRetry($original, $history)) {
                 throw new \RuntimeException('This notification cannot be retried from the clinic ledger.');
             }
             try {
@@ -91,9 +89,36 @@ class NotificationService
         }
     }
 
-    /** A platform test requires its own operator review. SMS has no dispatcher. */
-    public static function supportsTenantRetry(array $notification): bool
+    /** A later failure does not cancel a prior send or settle an unknown outcome. */
+    public static function requiresDeliveryCheck(array $notification, array $history = []): bool
     {
+        $email = ($notification['channel_type'] ?? '') === 'email';
+        $reason = (string) ($notification['failure_reason'] ?? '');
+        $uncertain = static fn(string $code): bool =>
+            ($email && explode(':', $code, 2)[0] === 'SMTP_EXCEPTION')
+            || in_array($code, ['WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION', 'DISPATCH_OUTCOME_UNKNOWN'], true);
+        if ($uncertain(str_starts_with($reason, 'WA_SEND_FAILED:') ? substr($reason, strlen('WA_SEND_FAILED:')) : $reason)) {
+            return true;
+        }
+        foreach ($history as $attempt) {
+            $status = $attempt['status'] ?? '';
+            if ($status === 'sending' || $uncertain((string) ($attempt['error_code'] ?? ''))) {
+                return true;
+            }
+            if (in_array($status, ['sent', 'delivered', 'read'], true)
+                && !in_array($notification['status'] ?? '', ['sent', 'delivered', 'read'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A platform test requires its own operator review. SMS has no dispatcher. */
+    public static function supportsTenantRetry(array $notification, array $history = []): bool
+    {
+        if (self::requiresDeliveryCheck($notification, $history)) {
+            return false;
+        }
         $channel = $notification['channel_type'] ?? '';
         $type = $notification['recipient_type'] ?? '';
         // The WhatsApp driver has no staff directory. Operator tests require

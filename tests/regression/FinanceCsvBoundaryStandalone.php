@@ -68,7 +68,18 @@ if (!is_string($reviewedCsv) || $blob($reviewedCsv) !== 'd49ceec1f6f70ccc5895454
     throw new RuntimeException('Historical pre-correction CSV boundary unavailable');
 }
 // PR 48 reports the effective funding of corrected expenses. Pin the reviewed controller too.
-if ($blob($current) !== '23dc3877a8fb1a4ace643386bab64b1c5da9deb1') {
+$corrected = shell_exec('git -C ' . escapeshellarg($root) . " show 63f4426330532c7e72818625579e2002ca94e2ec:$path");
+if (!is_string($corrected) || $blob($corrected) !== '23dc3877a8fb1a4ace643386bab64b1c5da9deb1') {
+    throw new RuntimeException('Reviewed PR 48 settlement boundary unavailable');
+}
+// This pass changes just one salary confirmation and two transfer failure messages.
+$beforeNotices = str_replace(
+    ['Finance.salaryExpenseSaved', 'FinanceTransfer.createUnconfirmed'],
+    ['Finance.recordBillSaved', 'FinanceTransfer.unavailable'],
+    $current,
+    $replacements
+);
+if ($replacements !== 3 || $corrected !== $beforeNotices || $blob($current) !== '747f401de23bfc805f784afec36ec0e3bd0c392d') {
     throw new RuntimeException('Live Finance controller differs from the reviewed CSV and settlement boundary');
 }
 

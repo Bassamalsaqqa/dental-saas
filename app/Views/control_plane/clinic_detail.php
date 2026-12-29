@@ -191,6 +191,7 @@ echo '<footer>
 <?php require __DIR__ . '/invoices/partials/totals.php' ?>
 </div>
 <?php if (!empty($invoices)): ?>
+<div class="grid-scroll" role="region" tabindex="0" aria-label="<?= $cl('LatestInvoices') ?>">
 <table class="studio-grid" data-stack-records data-grid-widths="20,14,16,16,16,18" aria-label="<?= $cl('LatestInvoices') ?>">
 <thead>
 <tr>
@@ -232,6 +233,7 @@ echo '<footer>
 <?php endforeach; ?>
 </tbody>
 </table>
+</div>
 <?php else: ?>
 <p>
 <?= $cl('NoInvoices') ?>

@@ -54,7 +54,12 @@ $exitClinic = ($is_super_admin ?? false) === true && session('global_mode') === 
 </p>
 </div>
 <?php endif; ?>
-<?= $this->renderSection('content') ?>
+<?php
+$studioContent = (string) $this->renderSection('content');
+$deferGrid = !str_contains($studioContent, '<table');
+echo $studioContent;
+unset($studioContent);
+?>
 </main>
 </div>
 </div>
@@ -102,7 +107,9 @@ $exitClinic = ($is_super_admin ?? false) === true && session('global_mode') === 
      data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>"
      data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-time="<?= esc(lang('Studio.chooseTime'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
 <script src="<?= base_url('assets/js/studio-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-controls.js')) ?>" defer></script>
+<?php if ($deferGrid): ?><template id="studio-grid-module"><?php endif ?>
 <script src="<?= base_url('assets/js/studio-grid.js') ?>?v=<?= esc(asset_version('assets/js/studio-grid.js')) ?>" defer></script>
+<?php if ($deferGrid): ?></template><?php endif ?>
 <?= view('components/studio_password_controls') ?>
 </body>
 </html>

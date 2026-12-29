@@ -7,6 +7,7 @@ namespace App\Controllers\Api;
 use App\Controllers\Api\V1\Search as V1Search;
 use App\Libraries\PatientHistoryReturn;
 use App\Libraries\StudioContext;
+use App\Services\SettingsService;
 
 /**
  * First-Party Session Search Controller
@@ -35,10 +36,11 @@ class Search extends V1Search
             $term = PatientHistoryReturn::toolbarSearch(session(), $this->request->getGet('ref'));
             return $this->response->setJSON(['term'=>$term]);
         }
-        $response = parent::patients();
+        // Keep the original text for Back. Only the lookup needs Latin digits.
+        $query = $this->request->getGet('q');
+        $response = $this->searchPatients(is_string($query) ? SettingsService::normalizeToLatinDigits(trim($query)) : $query);
         if ($response->getStatusCode() === 200) {
             $response->setHeader('X-Studio-Search', 'current');
-            $query = $this->request->getGet('q');
             if ($operation === 'browse' && is_string($query)) {
                 $ref = PatientHistoryReturn::rememberToolbarSearch(session(), $query);
                 if ($ref) $response->setHeader('X-Studio-Search-Ref', $ref);

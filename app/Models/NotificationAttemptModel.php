@@ -32,6 +32,22 @@ class NotificationAttemptModel extends TenantAwareModel
 
     protected $beforeInsert = ['setClinicId'];
 
+    /** Fetch only delivery state for this page, never the provider's error text. */
+    public function deliveryHistory(int $clinicId, array $ids): array
+    {
+        if (!$ids || $clinicId < 1) {
+            return [];
+        }
+        $rows = $this->select('notification_id, channel_type, status, error_code, next_retry_at')
+            ->where('clinic_id', $clinicId)->whereIn('notification_id', $ids)
+            ->orderBy('id', 'DESC')->findAll();
+        $history = [];
+        foreach ($rows as $row) {
+            $history[(int) $row['notification_id']][$row['channel_type']][] = $row;
+        }
+        return $history;
+    }
+
     public function getControlPlaneRecentWhatsAppAttempts(int $limit = 50, ?int $clinic = null): array
     {
         $limit = max(1, min($limit, 200));

@@ -58,7 +58,8 @@ for (const editing of [false,true]) {
   const supplier = new EventTarget();
   const category = new EventTarget();
   const employee = new EventTarget();
-  const payee = { value: 'Manual vendor', dataset: {} };
+  const manual = {};
+  const payee = { value: 'Manual vendor', dataset: {}, closest: s => s === '.form-field' ? manual : null };
   category.value = 'rent';
   supplier.value = '7';
   supplier.selectedOptions = [{ textContent: 'Clinic supplies' }];
@@ -82,9 +83,12 @@ for (const editing of [false,true]) {
   category.dispatchEvent(new Event('change'));
   assert.equal(supplier.disabled, true);
   assert.equal(payee.disabled, true);
+  assert.equal(manual.hidden,true);
   employee.value = '';
   employee.dispatchEvent(new Event('change'));
   assert.equal(payee.required, true);
+  assert.equal(manual.hidden,false);
+  assert.equal(payee.value,'Manual vendor');
 }
 
 class MockClassList {

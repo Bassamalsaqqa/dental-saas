@@ -1,345 +1,345 @@
-View,Family,Direct source edit,Literal forms,Literal dialogs,Literal details,Scope
-app/Views/Messages/list.php,Messages,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/Messages/single.php,Messages,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/activity_log/index.php,activity_log,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/calendar.php,appointment,Yes,1,1,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/create.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/edit.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/index.php,appointment,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/calendar_runtime.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/contact_history.php,appointment,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/doctor_dayboard.php,appointment,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/duration.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/form_fields.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/studio_booking_fields.php,appointment,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/studio_create_dialog.php,appointment,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/visit_day.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/visit_list.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/partials/walk_in_chair.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/print.php,appointment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/show.php,appointment,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/appointment/studio_form_page.php,appointment,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/access_feedback.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/account_result.php,auth,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/activate.php,auth,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/change_password.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/deactivate_user.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/email/activate.tpl.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/email/forgot_password.tpl.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/forgot_password.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/login.php,auth,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/auth/reset_password.php,auth,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/clinic/no_clinic.php,clinic,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/clinic/platform_entry.php,clinic,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/clinic/select.php,clinic,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/app_drawer.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/clinic_dates.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/clinic_print_contact.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/clinical_alerts.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/clinical_print.php,components,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/clinical_register_links.php,components,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/clinical_versions.php,components,No,0,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/email_check_script.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/form_discard_dialog.php,components,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/money_trail_panel.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/page_sizes.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/print_preview.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/record_action_dialog.php,components,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_action_dialog.php,components,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_activity_workspace.php,components,No,2,1,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_clinical_registry.php,components,Yes,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_context.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_csrf_runtime.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_finance_task_assets.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_impersonation_banner.php,components,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_money_config.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_money_drawer.php,components,No,1,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_money_table.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_money_trail.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_native_create_dialog.php,components,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_password_controls.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_platform_directory.php,components,No,1,2,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_row_menu_trigger.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_settlement_assets.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/studio_workflow_navigation.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/toast.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/treating_doctor.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/components/workflows/appointment_record.php,components,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/contracts/create.php,contracts,Yes,2,1,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/contracts/document_sections.php,contracts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/contracts/print.php,contracts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/contracts/show.php,contracts,No,2,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/activity_log.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/admin_review.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/clinic_detail.php,control_plane,Yes,3,6,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/clinics.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/dashboard.php,control_plane,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/entry.php,control_plane,No,2,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/create.php,control_plane,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/index.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/partials/balances.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/partials/confirm.php,control_plane,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/partials/payment.php,control_plane,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/partials/studio_compose_fields.php,control_plane,No,0,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/partials/totals.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/invoices/view.php,control_plane,No,2,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/onboarding/create_clinic.php,control_plane,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/operations.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/clinic_overview.php,control_plane,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/clinic_subscription.php,control_plane,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/clinic_term.php,control_plane,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/clinic_whatsapp.php,control_plane,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/directory_select.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/page_links.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/request_review.php,control_plane,No,3,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/partials/studio_plan_fields.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/plan_form.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/plan_requests.php,control_plane,No,2,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/plans.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings.php,control_plane,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/clinic_defaults.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/communications/email_templates.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/communications/policies.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/communications/templates.php,control_plane,No,0,0,4,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/communications/whatsapp.php,control_plane,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/communications.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/governance.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/settings_partials/platform.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/support.php,control_plane,No,2,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/users/index.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/users/show.php,control_plane,No,7,5,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/activity.php,control_plane,No,0,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/events.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/optouts.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/overview.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/reference.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/review.php,control_plane,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp/send.php,control_plane,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/control_plane/whatsapp.php,control_plane,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/dashboard/assistant.php,dashboard,No,2,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/dashboard/index.php,dashboard,Yes,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/dashboard/simple.php,dashboard,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/debug/rbac.php,debug,No,0,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/debug/role_permissions.php,debug,No,0,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/cli/error_404.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/cli/error_exception.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/cli/production.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/html/asset_version.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/html/error_400.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/html/error_404.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/html/error_exception.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/html/production.php,errors,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/errors/html/studio_status.php,errors,No,3,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/calendar.php,examination,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/confirm_print.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/create.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/edit.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/index.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/partials/clinical_conflict.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/partials/clinical_note_governance.php,examination,No,3,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/partials/form_fields.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/partials/studio_form_fields.php,examination,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/print.php,examination,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/show.php,examination,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/examination/studio_form_page.php,examination,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/corrections/document.php,finance,No,2,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/corrections/index.php,finance,No,2,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/corrections/link_replacement.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/corrections/preview.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/corrections/replacement_picker.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/corrections/styles.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/create.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/credit_retry.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/edit.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/employees.php,finance,No,3,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/expense_create.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/expense_edit.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/index.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/invoice.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/bill_attachment.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/booking_evidence.php,finance,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/clinical_charge_line_picker.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/creation_errors.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/credit_offer.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/destination_patient.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/discount_mode.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/expense_correction.php,finance,Yes,2,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/expense_funding.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/form_fields.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/invoice_correction.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/modal_paymentModal.php,finance,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/modal_provider_payment.php,finance,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/modal_refundModal.php,finance,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/period.php,finance,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/provider_rows.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/provider_split_section.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/quick_expense.php,finance,No,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/receipt_handoff.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/receipt_link.php,finance,No,3,0,4,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/receipts_today.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/receive_payment.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/record_runtime.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/replacement_terms.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/settlement_context.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/statement_results.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/studio_analysis_ledger.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/studio_charge_picker.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/studio_create_dialog.php,finance,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/studio_provider_allocations.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/partials/studio_transaction_form.php,finance,No,1,1,5,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/payables.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/payouts.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/receipt.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/reports.php,finance,No,2,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/show.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/statement_print.php,finance,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/statements.php,finance,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/finance/transfers.php,finance,No,3,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/create.php,inventory,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/edit.php,inventory,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/expired.php,inventory,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/index.php,inventory,No,1,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/low_stock.php,inventory,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/movements.php,inventory,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/partials/correction.php,inventory,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/partials/movement_labels.php,inventory,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/partials/studio_item_fields.php,inventory,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/partials/studio_supplier_dialog.php,inventory,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/reorder_list.php,inventory,No,3,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/show.php,inventory,No,3,3,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/studio_form_page.php,inventory,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/supplier_show.php,inventory,No,2,2,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/templates.php,inventory,No,2,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/usage.php,inventory,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/usage_history.php,inventory,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/inventory/usage_print.php,inventory,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/kiosk/check_in.php,kiosk,Yes,3,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/kiosk/review.php,kiosk,No,2,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/kiosk/visit.php,kiosk,No,3,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/clinical_print.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/kiosk.php,layouts,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/page_context.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_effective_theme.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_fonts.php,layouts,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_icons.php,layouts,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_mark.php,layouts,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_navigation.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_platform_context.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/studio_toolbar.php,layouts,Yes,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/partials/view_permissions.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/print.php,layouts,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/studio.php,layouts,Yes,2,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/studio_access.php,layouts,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/layouts/studio_control_plane.php,layouts,Yes,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/list.php,list.php,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/notifications/ledger.php,notifications,No,2,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/action.php,odontogram,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/confirm.php,odontogram,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/export.php,odontogram,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/index.php,odontogram,No,2,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/list.php,odontogram,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/pdf.php,odontogram,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/odontogram/print.php,odontogram,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/create.php,patient,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/credit.php,patient,No,1,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/edit.php,patient,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/index.php,patient,No,0,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/odontogram_versions.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/attachment_form_fields.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/clinical_presentation_runtime.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/context_patient_badge.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/context_quick_drawers.php,patient,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/create_form_fields.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/create_form_script.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/history_navigation.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/history_pages.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/history_runtime.php,patient,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/ledger_rows.php,patient,Yes,0,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/registration_demographics.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/studio_create_fields.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/studio_intake_dialog.php,patient,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/whatsapp_identity.php,patient,No,2,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_appointments.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_attachments.php,patient,No,2,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_contracts.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_details.php,patient,No,2,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_examinations.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_finances.php,patient,No,0,0,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_identity.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_prescriptions.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_timeline.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/partials/workspace_treatments.php,patient,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/patient/show.php,patient,Yes,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/create.php,prescription,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/edit.php,prescription,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/index.php,prescription,Yes,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/partials/studio_form_fields.php,prescription,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/print.php,prescription,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/show.php,prescription,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/prescription/studio_form_page.php,prescription,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/profile/index.php,profile,No,2,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/providers/index.php,providers,No,1,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/rbac/setup.php,rbac,No,2,1,2,File inventory only. Includes partials. Runtime states require verification.
-app/Views/reports/content.php,reports,Yes,1,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/reports/index.php,reports,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/create.php,roles,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/edit.php,roles,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/index.php,roles,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/partials/studio_form.php,roles,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/partials/studio_form_fields.php,roles,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/show.php,roles,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/roles/studio_form_page.php,roles,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/appearance.php,settings,No,3,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/index.php,settings,No,0,2,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/backup.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/change_review.php,settings,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/clinic.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/alerts.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/channels.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/connection.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/email.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/sms.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/whatsapp.php,settings,No,1,0,3,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications/whatsapp_practice.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/communications.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/hours.php,settings,No,2,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/kiosk.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/rooms.php,settings,No,3,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/studio_impact_counts.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/studio_impact_rows.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/studio_proposed_schedule.php,settings,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/subscription.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/partials/system.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/schedule_impact_preview.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/settings/schedule_impact_report.php,settings,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/create.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/edit.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/index.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/charge_line_fields.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/form_fields.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/procedure_intent.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/stock_picker.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/studio_form_fields.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/treatment_catalog.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/partials/usage_fields.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/print.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/quotation.php,treatment,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/show.php,treatment,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/treatment/studio_form_page.php,treatment,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/change_password.php,users,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/create.php,users,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/edit.php,users,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/index.php,users,No,1,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/assigned_visits.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/create_form_fields.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/doctor_credentials.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/doctor_profile.php,users,No,2,0,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/doctor_workspace.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/field_error.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/membership_action.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/role_access.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/role_duties.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/studio_action_dialog.php,users,No,0,1,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/partials/studio_form.php,users,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
-app/Views/users/show.php,users,No,5,2,1,File inventory only. Includes partials. Runtime states require verification.
-app/Views/welcome_message.php,welcome_message.php,No,0,0,0,File inventory only. Includes partials. Runtime states require verification.
+View,Family,Direct source edit,Literal forms,Literal dialogs,Literal details,Referenced by views,Code entry examples,Route examples,Signed-in include examples,Journey index,Presentation
+app/Views/Messages/list.php,Messages,No,0,0,0,,,,,"06,44,52",Indirect or framework entry
+app/Views/Messages/single.php,Messages,No,0,0,0,,,,,"06,44,52",Indirect or framework entry
+app/Views/activity_log/index.php,activity_log,No,0,0,0,,ActivityLog::index,GET /activity-log,,55,Page
+app/Views/appointment/calendar.php,appointment,Yes,1,1,1,,Appointment::calendar | app/Libraries/DirectoryReturn::normalize,GET /appointment/calendar | GET /appointments/calendar,,"05,11–16",Page
+app/Views/appointment/create.php,appointment,No,0,0,0,,Appointment::create | Appointment::store | Users::create | Users::store,GET /appointment/create | GET /appointments/create | GET /users/create | POST /appointment/store | +2,,"05,11–16",Page
+app/Views/appointment/edit.php,appointment,No,0,0,0,,Appointment::edit,GET /appointment/(:num)/edit | GET /appointments/(:num)/edit,,"05,11–16",Page
+app/Views/appointment/index.php,appointment,No,1,0,0,,Appointment::index,GET /appointment | GET /appointments,,"05,11–16",Page
+app/Views/appointment/partials/calendar_runtime.php,appointment,Yes,0,0,0,appointment/calendar,Appointment::calendar | app/Libraries/DirectoryReturn::normalize,GET /appointment/calendar | GET /appointments/calendar,,"05,11–16",Shared partial
+app/Views/appointment/partials/contact_history.php,appointment,No,1,0,0,appointment/show,Appointment::show,GET /appointment/(:num) | GET /appointments/(:num),,"05,11–16",Shared partial
+app/Views/appointment/partials/doctor_dayboard.php,appointment,Yes,0,0,0,appointment/calendar,Appointment::calendar | app/Libraries/DirectoryReturn::normalize,GET /appointment/calendar | GET /appointments/calendar,,"05,11–16",Shared partial
+app/Views/appointment/partials/duration.php,appointment,No,0,0,0,appointment/partials/form_fields | appointment/partials/studio_booking_fields,Appointment::calendar | Appointment::create | Appointment::edit | Appointment::index | +6,GET /appointment | GET /appointment/(:num)/edit | GET /appointment/calendar | GET /appointment/create | +11,,"05,11–16",Shared partial
+app/Views/appointment/partials/form_fields.php,appointment,No,0,0,0,patient/partials/context_quick_drawers,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"05,11–16",Shared partial
+app/Views/appointment/partials/studio_booking_fields.php,appointment,Yes,0,0,0,appointment/partials/form_fields | appointment/partials/studio_create_dialog | appointment/studio_form_page | dashboard/index,Appointment::calendar | Appointment::create | Appointment::edit | Appointment::index | +6,GET /appointment | GET /appointment/(:num)/edit | GET /appointment/calendar | GET /appointment/create | +11,,"05,11–16",Shared partial
+app/Views/appointment/partials/studio_create_dialog.php,appointment,Yes,1,1,0,appointment/calendar | appointment/index | dashboard/index,Appointment::calendar | Appointment::index | Dashboard::index | app/Libraries/DirectoryReturn::normalize,GET /appointment | GET /appointment/calendar | GET /appointments | GET /appointments/calendar | +1,,"05,11–16",Shared partial
+app/Views/appointment/partials/visit_day.php,appointment,No,0,0,0,appointment/index,Appointment::index,GET /appointment | GET /appointments,,"05,11–16",Shared partial
+app/Views/appointment/partials/visit_list.php,appointment,No,0,0,0,appointment/index,Appointment::index,GET /appointment | GET /appointments,,"05,11–16",Shared partial
+app/Views/appointment/partials/walk_in_chair.php,appointment,No,0,0,0,appointment/show,Appointment::show,GET /appointment/(:num) | GET /appointments/(:num),,"05,11–16",Shared partial
+app/Views/appointment/print.php,appointment,No,0,0,0,,Appointment::print,GET /appointment/(:num)/print | GET /appointments/(:num)/print | HEAD /appointment/(:num)/print | HEAD /appointments/(:num)/print | +2,,"05,11–16",Print
+app/Views/appointment/show.php,appointment,No,1,0,1,,Appointment::show,GET /appointment/(:num) | GET /appointments/(:num),,"05,11–16",Page
+app/Views/appointment/studio_form_page.php,appointment,No,1,0,0,appointment/create | appointment/edit,Appointment::create | Appointment::edit | Appointment::store | Users::create | +1,GET /appointment/(:num)/edit | GET /appointment/create | GET /appointments/(:num)/edit | GET /appointments/create | +4,,"05,11–16",Shared partial
+app/Views/auth/access_feedback.php,auth,No,0,0,0,auth/account_result | auth/change_password | auth/forgot_password | auth/login | +1,ActivityLog::export | ActivityLog::index | Auth::change_password | Auth::finishLogout | +27,GET / | GET /activity-log | GET /activity-log/export | GET /auth/change-password | +22,/auth/login,06,Shared partial
+app/Views/auth/account_result.php,auth,No,1,0,0,,Auth::signedInAccess,,,06,Page
+app/Views/auth/activate.php,auth,No,1,0,0,,Auth::activate | Auth::activationRejected,GET /auth/activate/(:num) | GET /auth/activate/(:num)/(:segment) | POST /auth/activate/(:num) | POST /auth/activate/(:num)/(:segment),,06,Page
+app/Views/auth/change_password.php,auth,No,0,0,0,,Auth::change_password,GET /auth/change-password | POST /auth/change-password,,06,Page
+app/Views/auth/deactivate_user.php,auth,No,0,0,0,,,,,06,Indirect or framework entry
+app/Views/auth/email/activate.tpl.php,auth,No,0,0,0,,,,,06,Email
+app/Views/auth/email/forgot_password.tpl.php,auth,No,0,0,0,,,,,06,Email
+app/Views/auth/forgot_password.php,auth,No,0,0,0,,Auth::forgot_password,GET /auth/forgot-password | POST /auth/forgot-password,,06,Page
+app/Views/auth/login.php,auth,Yes,0,0,0,,ActivityLog::export | ActivityLog::index | Auth::change_password | Auth::finishLogout | +25,GET / | GET /activity-log | GET /activity-log/export | GET /auth/change-password | +20,/auth/login,06,Page
+app/Views/auth/reset_password.php,auth,No,0,0,0,,Auth::reset_password,GET /auth/reset-password/(:any) | POST /auth/reset-password/(:any),,06,Page
+app/Views/clinic/no_clinic.php,clinic,No,1,0,0,,ClinicSelector::noClinic,GET /clinic/no-clinic,/clinic/no-clinic,07,Page
+app/Views/clinic/platform_entry.php,clinic,No,0,0,0,clinic/no_clinic | clinic/select,ActivityLog::export | ActivityLog::index | Appointment::calendar | Appointment::create | +88,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +142,/clinic/no-clinic,07,Shared partial
+app/Views/clinic/select.php,clinic,No,1,0,0,,ActivityLog::export | ActivityLog::index | Appointment::calendar | Appointment::create | +87,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +141,,07,Page
+app/Views/components/app_drawer.php,components,No,0,0,0,patient/partials/context_quick_drawers | patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/clinic_dates.php,components,No,0,0,0,finance/show | patient/show,Finance::show | Patient::show,GET /finance/(:num) | GET /patient/(:num) | GET /patients/(:num),,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/clinic_print_contact.php,components,No,0,0,0,contracts/print | layouts/clinical_print | odontogram/print,Appointment::print | Examination::renderReport | Finance::generateInvoice | Inventory::usagePrint | +10,GET /appointment/(:num)/print | GET /appointments/(:num)/print | GET /contracts/(:num)/print | GET /finance/(:num)/invoice | +37,,"01–05,10–38,41–55,57",Print
+app/Views/components/clinical_alerts.php,components,No,0,0,0,appointment/show | examination/partials/studio_form_fields | patient/partials/context_quick_drawers | prescription/partials/studio_form_fields | +1,Appointment::show | Examination::create | Examination::duplicate | Examination::edit | +6,GET /appointment/(:num) | GET /appointments/(:num) | GET /examination/(:num)/duplicate | GET /examination/(:num)/edit | +14,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/clinical_print.php,components,No,1,0,0,appointment/partials/visit_list | appointment/show | components/print_preview | components/studio_clinical_registry | +8,ActivityLog::presentBatch | Appointment::index | Appointment::show | ClinicalPrint::recordPrint | +33,GET / | GET /appointment | GET /appointment/(:num) | GET /appointments | +37,,"01–05,10–38,41–55,57",Print
+app/Views/components/clinical_register_links.php,components,Yes,0,0,0,components/studio_clinical_registry | prescription/index,Examination::index | Prescription::index | Treatment::index,GET /examination | GET /examinations | GET /prescription | GET /prescriptions | +2,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/clinical_versions.php,components,No,0,0,1,examination/show | prescription/show | treatment/show,Examination::show | Prescription::show | Treatment::show,GET /examination/(:num) | GET /examinations/(:num) | GET /prescription/(:num) | GET /prescriptions/(:num) | +2,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/email_check_script.php,components,No,0,0,0,control_plane/onboarding/create_clinic | users/create | users/edit | users/index,ControlPlane\Onboarding::createClinic | Users::create | Users::edit | Users::index | +1,GET /controlplane/clinic/create | GET /controlplane/onboarding/clinic/create | GET /users | GET /users/(:num)/edit | +1,,"01–05,10–38,41–55,57",Email
+app/Views/components/form_discard_dialog.php,components,No,0,1,0,appointment/studio_form_page | contracts/create | control_plane/plan_form | control_plane/whatsapp/send | +9,ActivityLog::presentBatch | Appointment::create | Appointment::edit | Appointment::store | +45,GET / | GET /appointment/(:num)/edit | GET /appointment/create | GET /appointments/(:num)/edit | +45,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/money_trail_panel.php,components,No,0,0,0,patient/partials/workspace_finances,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/page_sizes.php,components,No,0,0,0,components/studio_activity_workspace | components/studio_clinical_registry | components/studio_money_table | components/studio_platform_directory | +10,ActivityLog::index | ActivityLog::presentBatch | ControlPlane\ActivityLog::index | ControlPlane\Clinics::index | +39,GET / | GET /activity-log | GET /controlplane/activity-log | GET /controlplane/clinics | +36,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/print_preview.php,components,No,0,0,0,,ClinicalPrint::recordPrint,,,"01–05,10–38,41–55,57",Print
+app/Views/components/record_action_dialog.php,components,No,1,1,0,appointment/show | prescription/show | treatment/show,Appointment::show | Prescription::show | Treatment::show,GET /appointment/(:num) | GET /appointments/(:num) | GET /prescription/(:num) | GET /prescriptions/(:num) | +2,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_action_dialog.php,components,No,1,1,0,layouts/studio | layouts/studio_control_plane,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +114,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +126,/controlplane/dashboard | /dashboard,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_activity_workspace.php,components,Yes,2,1,1,activity_log/index | control_plane/activity_log,ActivityLog::index | ControlPlane\ActivityLog::index,GET /activity-log | GET /controlplane/activity-log,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_clinical_registry.php,components,Yes,1,1,0,examination/index | treatment/index,Examination::index | Treatment::index,GET /examination | GET /examinations | GET /treatment | GET /treatments,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_context.php,components,No,0,0,0,appointment/partials/studio_create_dialog | appointment/studio_form_page | components/studio_native_create_dialog | contracts/create | +33,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +119,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +133,/controlplane | /controlplane/dashboard,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_csrf_runtime.php,components,No,0,0,0,components/studio_finance_task_assets | patient/show,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +25,GET / | GET /dashboard | GET /finance | GET /finance/(:num) | +18,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_finance_task_assets.php,components,Yes,0,0,0,components/studio_money_drawer | finance/show | inventory/supplier_show | users/show,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +24,GET / | GET /dashboard | GET /finance | GET /finance/(:num) | +16,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_impersonation_banner.php,components,No,1,0,0,layouts/studio,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +92,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +103,/dashboard,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_money_config.php,components,No,0,0,0,finance/index | finance/payables | finance/payouts | providers/index,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_money_drawer.php,components,No,1,2,0,finance/index | finance/payables | finance/payouts | providers/index,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_money_table.php,components,Yes,0,0,0,finance/index | finance/payables | finance/payouts | providers/index,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_money_trail.php,components,No,0,0,0,examination/show | treatment/show,Examination::show | Treatment::show,GET /examination/(:num) | GET /examinations/(:num) | GET /treatment/(:num) | GET /treatments/(:num),,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_native_create_dialog.php,components,No,1,1,0,components/studio_clinical_registry | control_plane/invoices/index | control_plane/plans | inventory/index | +3,ControlPlane\Invoices::index | ControlPlane\Plans::directory | Examination::index | Inventory::index | +4,GET /controlplane/invoices | GET /controlplane/roles | GET /examination | GET /examinations | +7,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_password_controls.php,components,No,0,0,0,layouts/studio | layouts/studio_access | layouts/studio_control_plane,ActivityLog::export | ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | +173,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +215,/auth/login | /clinic/no-clinic | /controlplane | /controlplane/dashboard | +1,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_platform_directory.php,components,No,1,2,1,control_plane/clinics | control_plane/users/index,ControlPlane\Clinics::index | ControlPlane\Users::index | app/Filters/AuthFilter::impersonationExitPage,GET /controlplane/clinics | GET /controlplane/users | POST /controlplane/clinics | POST /controlplane/users,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_row_menu_trigger.php,components,No,0,0,0,control_plane/plans | roles/index | users/index | users/show,ControlPlane\Plans::directory | RoleController::index | Users::index | Users::show,GET /controlplane/roles | GET /roles | GET /users | GET /users/(:num),,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_settlement_assets.php,components,No,0,0,0,components/studio_finance_task_assets,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +24,GET / | GET /dashboard | GET /finance | GET /finance/(:num) | +16,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/studio_workflow_navigation.php,components,Yes,0,0,0,finance/index | finance/partials/studio_transaction_form | finance/payables | finance/payouts | +4,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/toast.php,components,No,0,0,0,,,,,"01–05,10–38,41–55,57",Indirect or framework entry
+app/Views/components/treating_doctor.php,components,No,0,0,0,examination/partials/studio_form_fields | patient/partials/context_quick_drawers | prescription/partials/studio_form_fields | treatment/partials/studio_form_fields | +1,Examination::create | Examination::duplicate | Examination::edit | Patient::show | +5,GET /examination/(:num)/duplicate | GET /examination/(:num)/edit | GET /examination/create | GET /examinations/(:num)/duplicate | +12,,"01–05,10–38,41–55,57",Shared partial
+app/Views/components/workflows/appointment_record.php,components,No,0,0,0,appointment/partials/visit_day,Appointment::index,GET /appointment | GET /appointments,,"01–05,10–38,41–55,57",Shared partial
+app/Views/contracts/create.php,contracts,Yes,2,1,1,,TreatmentContracts::create | TreatmentContracts::edit,GET /contracts/(:num)/edit | GET /contracts/create/(:num),,"09,17",Page
+app/Views/contracts/document_sections.php,contracts,No,0,0,0,contracts/print | contracts/show,Kiosk::signContract | TreatmentContracts::print | TreatmentContracts::show | TreatmentContracts::sign,GET /contracts/(:num) | GET /contracts/(:num)/print | POST /contracts/(:num)/sign | POST /kiosk/(:segment)/sign-contract,,"09,17",Shared partial
+app/Views/contracts/print.php,contracts,No,0,0,0,,Kiosk::signContract | TreatmentContracts::print | TreatmentContracts::sign,GET /contracts/(:num)/print | POST /contracts/(:num)/sign | POST /kiosk/(:segment)/sign-contract,,"09,17",Print
+app/Views/contracts/show.php,contracts,No,2,0,0,,TreatmentContracts::show,GET /contracts/(:num),,"09,17",Page
+app/Views/control_plane/activity_log.php,control_plane,No,0,0,0,,ControlPlane\ActivityLog::index,GET /controlplane/activity-log,,"45,47–55",Page
+app/Views/control_plane/admin_review.php,control_plane,No,0,0,0,control_plane/clinic_detail | control_plane/users/show,ControlPlane\Clinics::show | ControlPlane\Users::show,GET /controlplane/clinics/(:num) | GET /controlplane/users/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/clinic_detail.php,control_plane,Yes,2,6,0,,ControlPlane\Clinics::show,GET /controlplane/clinics/(:num),,"45,47–55",Page
+app/Views/control_plane/clinics.php,control_plane,No,1,0,0,,ControlPlane\Clinics::index | app/Filters/AuthFilter::impersonationExitPage,GET /controlplane/clinics | POST /controlplane/clinics,,"45,47–55",Page
+app/Views/control_plane/dashboard.php,control_plane,No,1,0,1,,ControlPlane\Dashboard::index,GET /controlplane/dashboard,/controlplane/dashboard,"45,47–55",Page
+app/Views/control_plane/entry.php,control_plane,No,2,0,0,,ControlPlane\Entry::index,GET /controlplane,/controlplane,"45,47–55",Page
+app/Views/control_plane/invoices/create.php,control_plane,No,1,1,0,,ControlPlane\Invoices::create,GET /controlplane/invoices/create,,"45,47–55",Page
+app/Views/control_plane/invoices/index.php,control_plane,No,1,0,0,,ControlPlane\Invoices::index,GET /controlplane/invoices,,"45,47–55",Page
+app/Views/control_plane/invoices/partials/balances.php,control_plane,No,0,0,0,control_plane/clinic_detail | control_plane/invoices/index,ControlPlane\Clinics::show | ControlPlane\Invoices::index,GET /controlplane/clinics/(:num) | GET /controlplane/invoices,,"45,47–55",Shared partial
+app/Views/control_plane/invoices/partials/confirm.php,control_plane,No,0,1,0,control_plane/invoices/view,ControlPlane\Invoices::show,GET /controlplane/invoices/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/invoices/partials/payment.php,control_plane,No,1,0,1,control_plane/invoices/view,ControlPlane\Invoices::show,GET /controlplane/invoices/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/invoices/partials/studio_compose_fields.php,control_plane,No,0,0,1,control_plane/invoices/create,ControlPlane\Invoices::create,GET /controlplane/invoices/create,,"45,47–55",Shared partial
+app/Views/control_plane/invoices/partials/totals.php,control_plane,No,0,0,0,control_plane/clinic_detail | control_plane/invoices/index,ControlPlane\Clinics::show | ControlPlane\Invoices::index,GET /controlplane/clinics/(:num) | GET /controlplane/invoices,,"45,47–55",Shared partial
+app/Views/control_plane/invoices/view.php,control_plane,No,2,0,2,,ControlPlane\Invoices::show,GET /controlplane/invoices/(:num),,"45,47–55",Page
+app/Views/control_plane/onboarding/create_clinic.php,control_plane,No,1,1,0,,ControlPlane\Onboarding::createClinic,GET /controlplane/clinic/create | GET /controlplane/onboarding/clinic/create,,"45,47–55",Page
+app/Views/control_plane/operations.php,control_plane,Yes,0,0,0,,ControlPlane\Operations::index,GET /controlplane/operations,,"45,47–55",Page
+app/Views/control_plane/partials/clinic_overview.php,control_plane,Yes,1,0,0,control_plane/clinic_detail,ControlPlane\Clinics::show,GET /controlplane/clinics/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/partials/clinic_subscription.php,control_plane,Yes,0,0,0,control_plane/clinic_detail,ControlPlane\Clinics::show,GET /controlplane/clinics/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/partials/clinic_term.php,control_plane,Yes,0,0,0,control_plane/clinic_detail,ControlPlane\Clinics::show,GET /controlplane/clinics/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/partials/clinic_whatsapp.php,control_plane,Yes,0,0,0,control_plane/clinic_detail,ControlPlane\Clinics::show,GET /controlplane/clinics/(:num),,"45,47–55",Shared partial
+app/Views/control_plane/partials/directory_select.php,control_plane,No,0,0,0,control_plane/invoices/index | control_plane/invoices/partials/studio_compose_fields | control_plane/onboarding/create_clinic | control_plane/plan_requests,ControlPlane\Invoices::create | ControlPlane\Invoices::index | ControlPlane\Onboarding::createClinic | ControlPlane\PlanRequests::index,GET /controlplane/clinic/create | GET /controlplane/invoices | GET /controlplane/invoices/create | GET /controlplane/onboarding/clinic/create | +1,,"45,47–55",Shared partial
+app/Views/control_plane/partials/page_links.php,control_plane,No,0,0,0,control_plane/plan_requests | control_plane/plans,ControlPlane\PlanRequests::index | ControlPlane\Plans::directory,GET /controlplane/plan-requests,,"45,47–55",Shared partial
+app/Views/control_plane/partials/request_review.php,control_plane,No,3,2,0,control_plane/plan_requests,ControlPlane\PlanRequests::index,GET /controlplane/plan-requests,,"45,47–55",Shared partial
+app/Views/control_plane/partials/studio_plan_fields.php,control_plane,No,0,0,0,control_plane/plan_form,ControlPlane\Plans::editor,,,"45,47–55",Shared partial
+app/Views/control_plane/plan_form.php,control_plane,No,1,0,0,,ControlPlane\Plans::editor,,,"45,47–55",Page
+app/Views/control_plane/plan_requests.php,control_plane,No,2,1,0,,ControlPlane\PlanRequests::index,GET /controlplane/plan-requests,,"45,47–55",Page
+app/Views/control_plane/plans.php,control_plane,No,1,0,0,,ControlPlane\Plans::directory,,,"45,47–55",Page
+app/Views/control_plane/settings.php,control_plane,No,1,1,0,,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Page
+app/Views/control_plane/settings_partials/clinic_defaults.php,control_plane,No,0,0,0,control_plane/settings,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/settings_partials/communications.php,control_plane,No,0,0,0,control_plane/settings,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/settings_partials/communications/email_templates.php,control_plane,No,1,0,0,control_plane/settings_partials/communications,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Email
+app/Views/control_plane/settings_partials/communications/policies.php,control_plane,No,1,0,0,control_plane/settings_partials/communications/whatsapp,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/settings_partials/communications/templates.php,control_plane,No,0,0,4,control_plane/settings_partials/communications/whatsapp,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/settings_partials/communications/whatsapp.php,control_plane,No,1,0,1,control_plane/settings_partials/communications,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/settings_partials/governance.php,control_plane,No,0,0,0,control_plane/settings,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/settings_partials/platform.php,control_plane,No,0,0,0,control_plane/settings,ControlPlane\Settings::index,GET /controlplane/settings,,"45,47–55",Shared partial
+app/Views/control_plane/support.php,control_plane,No,2,0,0,,ControlPlane\Clinics::support,POST /controlplane/clinics/(:num)/support,,"45,47–55",Page
+app/Views/control_plane/users/index.php,control_plane,No,0,0,0,,ControlPlane\Users::index,GET /controlplane/users | POST /controlplane/users,,"45,47–55",Page
+app/Views/control_plane/users/show.php,control_plane,No,7,5,0,,ControlPlane\Users::show,GET /controlplane/users/(:num),,"45,47–55",Page
+app/Views/control_plane/whatsapp.php,control_plane,Yes,0,0,0,,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Page
+app/Views/control_plane/whatsapp/activity.php,control_plane,No,0,0,1,control_plane/whatsapp,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Shared partial
+app/Views/control_plane/whatsapp/events.php,control_plane,No,0,0,0,control_plane/whatsapp,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Shared partial
+app/Views/control_plane/whatsapp/optouts.php,control_plane,No,0,0,0,control_plane/whatsapp,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Shared partial
+app/Views/control_plane/whatsapp/overview.php,control_plane,No,0,0,0,control_plane/whatsapp,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Shared partial
+app/Views/control_plane/whatsapp/reference.php,control_plane,No,0,0,0,control_plane/whatsapp,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Shared partial
+app/Views/control_plane/whatsapp/review.php,control_plane,No,1,0,0,,ControlPlane\WhatsApp::reviewTest,POST /controlplane/whatsapp/review-test,,"45,47–55",Page
+app/Views/control_plane/whatsapp/send.php,control_plane,No,1,0,1,control_plane/whatsapp,ControlPlane\WhatsApp::index,GET /controlplane/whatsapp,,"45,47–55",Shared partial
+app/Views/dashboard/assistant.php,dashboard,No,2,0,2,,ClinicAssistant::index,GET /assistant,,"01–04,11",Page
+app/Views/dashboard/index.php,dashboard,Yes,1,1,0,,Dashboard::index,GET /dashboard,/dashboard,"01–04,11",Page
+app/Views/dashboard/simple.php,dashboard,No,0,0,0,,,,,"01–04,11",Indirect or framework entry
+app/Views/debug/rbac.php,debug,No,0,0,1,,,,,56,Indirect or framework entry
+app/Views/debug/role_permissions.php,debug,No,0,0,1,,,,,56,Indirect or framework entry
+app/Views/errors/cli/error_404.php,errors,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/errors/cli/error_exception.php,errors,No,0,0,0,errors/cli/production,,,,56,Shared partial
+app/Views/errors/cli/production.php,errors,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/errors/html/asset_version.php,errors,No,0,0,0,errors/html/error_exception | errors/html/studio_status,app/Filters/TenantFilter::before,,,56,Shared partial
+app/Views/errors/html/error_400.php,errors,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/errors/html/error_404.php,errors,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/errors/html/error_exception.php,errors,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/errors/html/production.php,errors,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/errors/html/studio_status.php,errors,No,3,0,0,errors/html/error_400 | errors/html/error_404 | errors/html/production,app/Filters/TenantFilter::before,,,56,Shared partial
+app/Views/examination/calendar.php,examination,No,0,1,0,,Examination::calendar,GET /examination/calendar | GET /examinations/calendar,,20–23,Page
+app/Views/examination/confirm_print.php,examination,No,0,0,0,,Examination::print,GET /examination/(:num)/print | GET /examinations/(:num)/print | HEAD /examination/(:num)/print | HEAD /examinations/(:num)/print | +2,,20–23,Print
+app/Views/examination/create.php,examination,No,0,0,0,,Examination::create | Examination::duplicate,GET /examination/(:num)/duplicate | GET /examination/create | GET /examinations/(:num)/duplicate | GET /examinations/create | +2,,20–23,Page
+app/Views/examination/edit.php,examination,No,0,0,0,,Examination::edit,GET /examination/(:num)/edit | GET /examinations/(:num)/edit,,20–23,Page
+app/Views/examination/index.php,examination,No,0,0,0,,Examination::index,GET /examination | GET /examinations,,20–23,Page
+app/Views/examination/partials/clinical_conflict.php,examination,No,0,0,0,examination/studio_form_page | prescription/studio_form_page | treatment/show | treatment/studio_form_page,Examination::create | Examination::duplicate | Examination::edit | Prescription::create | +4,GET /examination/(:num)/duplicate | GET /examination/(:num)/edit | GET /examination/create | GET /examinations/(:num)/duplicate | +10,,20–23,Shared partial
+app/Views/examination/partials/clinical_note_governance.php,examination,No,3,0,1,examination/show,Examination::show,GET /examination/(:num) | GET /examinations/(:num),,20–23,Shared partial
+app/Views/examination/partials/form_fields.php,examination,Yes,0,0,0,patient/partials/context_quick_drawers,Patient::show,GET /patient/(:num) | GET /patients/(:num),,20–23,Shared partial
+app/Views/examination/partials/studio_form_fields.php,examination,Yes,0,0,0,examination/studio_form_page,Examination::create | Examination::duplicate | Examination::edit,GET /examination/(:num)/duplicate | GET /examination/(:num)/edit | GET /examination/create | GET /examinations/(:num)/duplicate | +4,,20–23,Shared partial
+app/Views/examination/print.php,examination,No,0,0,0,,Examination::renderReport,,,20–23,Print
+app/Views/examination/show.php,examination,No,1,0,0,,Examination::show,GET /examination/(:num) | GET /examinations/(:num),,20–23,Page
+app/Views/examination/studio_form_page.php,examination,No,1,0,0,examination/create | examination/edit,Examination::create | Examination::duplicate | Examination::edit,GET /examination/(:num)/duplicate | GET /examination/(:num)/edit | GET /examination/create | GET /examinations/(:num)/duplicate | +4,,20–23,Shared partial
+app/Views/finance/corrections/document.php,finance,No,2,0,2,,InvoiceCorrections::show,GET /finance/corrections/(:num),,27–38,Page
+app/Views/finance/corrections/index.php,finance,No,2,0,2,,InvoiceCorrections::index,GET /finance/(:num)/corrections,,27–38,Page
+app/Views/finance/corrections/link_replacement.php,finance,No,1,0,0,finance/corrections/document | finance/corrections/index,InvoiceCorrections::index | InvoiceCorrections::show,GET /finance/(:num)/corrections | GET /finance/corrections/(:num),,27–38,Shared partial
+app/Views/finance/corrections/preview.php,finance,No,1,0,0,,InvoiceCorrections::previewPage,,,27–38,Page
+app/Views/finance/corrections/replacement_picker.php,finance,No,0,0,0,finance/corrections/document | finance/corrections/link_replacement,InvoiceCorrections::index | InvoiceCorrections::show,GET /finance/(:num)/corrections | GET /finance/corrections/(:num),,27–38,Shared partial
+app/Views/finance/corrections/styles.php,finance,No,0,0,0,,,,,27–38,Indirect or framework entry
+app/Views/finance/create.php,finance,No,0,0,0,,Finance::create | Finance::resolvePostCommitFinanceFallback | app/Libraries/FinanceCreateRetry::creditRequest | app/Services/ReceiptDraft::issue | +1,GET /finance/create | GET /finance/income/create,,27–38,Page
+app/Views/finance/credit_retry.php,finance,No,1,0,0,,Finance::create,GET /finance/create | GET /finance/income/create,,27–38,Page
+app/Views/finance/edit.php,finance,No,0,0,0,,Finance::edit,GET /finance/(:num)/edit,,27–38,Page
+app/Views/finance/employees.php,finance,No,3,0,0,,Finance::createEmployee | Finance::employees,GET /finance/employees | POST /finance/employees,,27–38,Page
+app/Views/finance/expense_create.php,finance,No,0,0,0,,Finance::createExpense,GET /finance/expenses/create,,27–38,Page
+app/Views/finance/expense_edit.php,finance,No,0,0,0,,Finance::editExpense,,,27–38,Page
+app/Views/finance/index.php,finance,Yes,1,0,0,,Finance::index,GET /finance,,27–38,Page
+app/Views/finance/invoice.php,finance,No,0,0,0,,Finance::generateInvoice,GET /finance/(:num)/invoice | HEAD /finance/(:num)/invoice | POST /finance/(:num)/invoice/print,,27–38,Page
+app/Views/finance/partials/bill_attachment.php,finance,No,0,0,0,finance/partials/quick_expense | finance/partials/studio_transaction_form,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +5,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +1,,27–38,Shared partial
+app/Views/finance/partials/booking_evidence.php,finance,No,1,0,1,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/clinical_charge_line_picker.php,finance,No,0,0,0,finance/partials/form_fields,Patient::show,GET /patient/(:num) | GET /patients/(:num),,27–38,Shared partial
+app/Views/finance/partials/creation_errors.php,finance,No,0,0,0,finance/partials/form_fields | finance/partials/quick_expense | finance/partials/studio_transaction_form | finance/transfers,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +22,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +15,,27–38,Shared partial
+app/Views/finance/partials/credit_offer.php,finance,No,0,0,0,appointment/show | finance/partials/modal_paymentModal | finance/partials/receive_payment | finance/partials/statement_results | +4,ActivityLog::presentBatch | Appointment::show | Dashboard::index | Finance::create | +25,GET / | GET /appointment/(:num) | GET /appointments/(:num) | GET /dashboard | +18,,27–38,Shared partial
+app/Views/finance/partials/destination_patient.php,finance,No,0,0,0,finance/corrections/index | finance/partials/invoice_correction | finance/partials/receipt_link,Finance::show | InvoiceCorrections::index,GET /finance/(:num) | GET /finance/(:num)/corrections,,27–38,Shared partial
+app/Views/finance/partials/discount_mode.php,finance,No,0,0,0,finance/partials/form_fields | finance/partials/studio_transaction_form,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +6,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +3,,27–38,Shared partial
+app/Views/finance/partials/expense_correction.php,finance,Yes,2,0,2,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/expense_funding.php,finance,No,0,0,0,finance/partials/modal_paymentModal | finance/partials/quick_expense | finance/partials/studio_transaction_form,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +6,GET /finance | GET /finance/(:num) | GET /finance/(:num)/edit | GET /finance/create | +2,,27–38,Shared partial
+app/Views/finance/partials/form_fields.php,finance,No,0,0,0,patient/partials/context_quick_drawers,Patient::show,GET /patient/(:num) | GET /patients/(:num),,27–38,Shared partial
+app/Views/finance/partials/invoice_correction.php,finance,No,1,0,0,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/modal_paymentModal.php,finance,Yes,1,1,0,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/modal_provider_payment.php,finance,No,1,1,0,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/modal_refundModal.php,finance,No,1,1,0,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/period.php,finance,No,1,0,1,finance/index,Finance::index,GET /finance,,27–38,Shared partial
+app/Views/finance/partials/provider_rows.php,finance,No,0,0,0,finance/partials/provider_split_section | finance/partials/studio_provider_allocations,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +6,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +3,,27–38,Shared partial
+app/Views/finance/partials/provider_split_section.php,finance,No,0,0,0,finance/partials/form_fields,Patient::show,GET /patient/(:num) | GET /patients/(:num),,27–38,Shared partial
+app/Views/finance/partials/quick_expense.php,finance,No,1,0,1,finance/partials/studio_create_dialog,Finance::index,GET /finance,,27–38,Shared partial
+app/Views/finance/partials/receipt_handoff.php,finance,No,0,0,0,finance/partials/studio_transaction_form | patient/partials/context_quick_drawers,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +6,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +3,,27–38,Shared partial
+app/Views/finance/partials/receipt_link.php,finance,No,3,0,4,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/receipts_today.php,finance,No,1,0,0,finance/index,Finance::index,GET /finance,,27–38,Shared partial
+app/Views/finance/partials/receive_payment.php,finance,No,1,0,0,finance/statements,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/partials/record_runtime.php,finance,Yes,0,0,0,finance/show,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/replacement_terms.php,finance,No,0,0,0,finance/partials/invoice_correction | finance/partials/receipt_link,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/settlement_context.php,finance,No,0,0,0,finance/partials/modal_paymentModal | finance/partials/modal_refundModal,Finance::show,GET /finance/(:num),,27–38,Shared partial
+app/Views/finance/partials/statement_results.php,finance,No,0,0,0,finance/statement_print | finance/statements,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +22,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/partials/studio_analysis_ledger.php,finance,No,1,0,0,finance/reports,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/partials/studio_charge_picker.php,finance,No,0,0,0,finance/partials/clinical_charge_line_picker | finance/partials/studio_transaction_form,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +6,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +3,,27–38,Shared partial
+app/Views/finance/partials/studio_create_dialog.php,finance,No,0,1,0,finance/index,Finance::index,GET /finance,,27–38,Shared partial
+app/Views/finance/partials/studio_provider_allocations.php,finance,No,0,0,0,finance/partials/studio_transaction_form,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +5,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +1,,27–38,Shared partial
+app/Views/finance/partials/studio_transaction_form.php,finance,No,1,1,5,finance/create | finance/edit | finance/expense_create | finance/expense_edit | +1,Finance::create | Finance::createExpense | Finance::edit | Finance::editExpense | +5,GET /finance | GET /finance/(:num)/edit | GET /finance/create | GET /finance/expenses/create | +1,,27–38,Shared partial
+app/Views/finance/payables.php,finance,No,1,0,0,components/studio_workflow_navigation,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/payouts.php,finance,No,1,0,0,components/studio_workflow_navigation,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/receipt.php,finance,No,0,0,0,,Finance::generateInvoice,GET /finance/(:num)/invoice | HEAD /finance/(:num)/invoice | POST /finance/(:num)/invoice/print,,27–38,Page
+app/Views/finance/reports.php,finance,No,2,0,0,components/studio_workflow_navigation | dashboard/index,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/show.php,finance,No,0,0,0,,Finance::show,GET /finance/(:num),,27–38,Page
+app/Views/finance/statement_print.php,finance,No,0,0,0,,app/Services/FinanceStatementPrint::render,,,27–38,Print
+app/Views/finance/statements.php,finance,No,1,0,0,components/studio_workflow_navigation,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/finance/transfers.php,finance,No,3,0,1,components/studio_workflow_navigation,ActivityLog::presentBatch | Dashboard::index | Finance::create | Finance::createExpense | +21,GET / | GET /dashboard | GET /finance | GET /finance/(:num)/edit | +13,,27–38,Shared partial
+app/Views/inventory/create.php,inventory,No,0,0,0,,Inventory::create | Inventory::retryCreation,GET /inventory/create,,39–40,Page
+app/Views/inventory/edit.php,inventory,No,0,0,0,,Inventory::edit,GET /inventory/(:num)/edit,,39–40,Page
+app/Views/inventory/expired.php,inventory,No,1,0,0,,Inventory::expired,GET /inventory/expired,,39–40,Page
+app/Views/inventory/index.php,inventory,No,1,2,0,,Inventory::index,GET /inventory,,39–40,Page
+app/Views/inventory/low_stock.php,inventory,No,0,0,0,,Inventory::lowStock,GET /inventory/low-stock,,39–40,Page
+app/Views/inventory/movements.php,inventory,No,1,0,0,treatment/show,Inventory::movements | Treatment::show,GET /inventory/movements | GET /treatment/(:num) | GET /treatments/(:num),,39–40,Shared partial
+app/Views/inventory/partials/correction.php,inventory,No,1,0,0,inventory/show,Inventory::show,GET /inventory/(:num),,39–40,Shared partial
+app/Views/inventory/partials/movement_labels.php,inventory,No,0,0,0,inventory/movements | inventory/show,Inventory::movements | Inventory::show | Treatment::show,GET /inventory/(:num) | GET /inventory/movements | GET /treatment/(:num) | GET /treatments/(:num),,39–40,Shared partial
+app/Views/inventory/partials/studio_item_fields.php,inventory,No,0,0,0,inventory/studio_form_page,Inventory::create | Inventory::edit | Inventory::retryCreation,GET /inventory/(:num)/edit | GET /inventory/create,,39–40,Shared partial
+app/Views/inventory/partials/studio_supplier_dialog.php,inventory,No,1,1,0,inventory/index | inventory/studio_form_page,Inventory::create | Inventory::edit | Inventory::index | Inventory::retryCreation,GET /inventory | GET /inventory/(:num)/edit | GET /inventory/create,,39–40,Shared partial
+app/Views/inventory/reorder_list.php,inventory,No,3,1,0,,Inventory::reorderList,GET /inventory/reorder-list,,39–40,Page
+app/Views/inventory/show.php,inventory,No,3,3,0,,Inventory::show,GET /inventory/(:num),,39–40,Page
+app/Views/inventory/studio_form_page.php,inventory,No,1,0,0,inventory/create | inventory/edit,Inventory::create | Inventory::edit | Inventory::retryCreation,GET /inventory/(:num)/edit | GET /inventory/create,,39–40,Shared partial
+app/Views/inventory/supplier_show.php,inventory,No,2,2,1,,Inventory::showSupplier,GET /inventory/suppliers/(:num),,39–40,Page
+app/Views/inventory/templates.php,inventory,No,2,0,0,,Inventory::importTemplates | Inventory::templates,GET /inventory/templates | POST /inventory/templates/import,,39–40,Page
+app/Views/inventory/usage.php,inventory,No,1,0,0,,Inventory::usage,GET /inventory/usage,,39–40,Page
+app/Views/inventory/usage_history.php,inventory,No,0,1,0,,Inventory::usageHistory,GET /inventory/usage-history,,39–40,Page
+app/Views/inventory/usage_print.php,inventory,No,0,0,0,,Inventory::usagePrint,GET /inventory/usage-print/(:num) | HEAD /inventory/usage-print/(:num) | POST /inventory/usage-print/(:num),,39–40,Print
+app/Views/kiosk/check_in.php,kiosk,Yes,3,0,0,,Kiosk::checkIn | Kiosk::lookupPage,GET /kiosk/(:segment)/check-in,,08–10,Page
+app/Views/kiosk/review.php,kiosk,No,2,1,0,kiosk/check_in,Kiosk::checkIn | Kiosk::lookupPage,GET /kiosk/(:segment)/check-in,,08–10,Shared partial
+app/Views/kiosk/visit.php,kiosk,No,3,0,1,kiosk/check_in,Kiosk::checkIn | Kiosk::lookupPage,GET /kiosk/(:segment)/check-in,,08–10,Shared partial
+app/Views/layouts/clinical_print.php,layouts,No,0,0,0,appointment/print | examination/print | finance/invoice | finance/receipt | +4,Appointment::print | Examination::renderReport | Finance::generateInvoice | Inventory::usagePrint | +3,GET /appointment/(:num)/print | GET /appointments/(:num)/print | GET /finance/(:num)/invoice | GET /inventory/usage-print/(:num) | +22,,"01–07,57",Print
+app/Views/layouts/kiosk.php,layouts,Yes,0,0,0,kiosk/check_in,Kiosk::checkIn | Kiosk::lookupPage,GET /kiosk/(:segment)/check-in,,"01–07,57",Application layout
+app/Views/layouts/partials/page_context.php,layouts,No,0,0,0,layouts/studio,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +92,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +103,/dashboard,"01–07,57",Application layout
+app/Views/layouts/partials/studio_effective_theme.php,layouts,No,0,0,0,layouts/studio | layouts/studio_access | layouts/studio_control_plane,ActivityLog::export | ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | +173,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +215,/auth/login | /clinic/no-clinic | /controlplane | /controlplane/dashboard | +1,"01–07,57",Application layout
+app/Views/layouts/partials/studio_fonts.php,layouts,Yes,0,0,0,layouts/studio | layouts/studio_access | layouts/studio_control_plane,ActivityLog::export | ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | +173,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +215,/auth/login | /clinic/no-clinic | /controlplane | /controlplane/dashboard | +1,"01–07,57",Application layout
+app/Views/layouts/partials/studio_icons.php,layouts,Yes,0,0,0,appointment/calendar | appointment/index | appointment/show | appointment/studio_form_page | +66,ActivityLog::export | ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | +174,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +217,/auth/login | /clinic/no-clinic | /controlplane | /controlplane/dashboard | +1,"01–07,57",Application layout
+app/Views/layouts/partials/studio_mark.php,layouts,Yes,0,0,0,kiosk/check_in | layouts/partials/studio_toolbar | layouts/studio_access,ActivityLog::export | ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | +175,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +216,/auth/login | /clinic/no-clinic | /controlplane | /controlplane/dashboard | +1,"01–07,57",Application layout
+app/Views/layouts/partials/studio_navigation.php,layouts,No,0,0,0,layouts/studio,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +92,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +103,/dashboard,"01–07,57",Application layout
+app/Views/layouts/partials/studio_platform_context.php,layouts,No,0,0,0,clinic/platform_entry | finance/index | layouts/studio | patient/show,ActivityLog::export | ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | +131,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +174,/clinic/no-clinic | /dashboard,"01–07,57",Application layout
+app/Views/layouts/partials/studio_toolbar.php,layouts,Yes,1,0,0,layouts/studio | layouts/studio_control_plane,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +114,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +126,/controlplane/dashboard | /dashboard,"01–07,57",Application layout
+app/Views/layouts/partials/view_permissions.php,layouts,No,0,0,0,appointment/calendar | appointment/index | appointment/partials/doctor_dayboard | appointment/partials/studio_booking_fields | +52,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +93,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +105,/dashboard,"01–07,57",Application layout
+app/Views/layouts/print.php,layouts,No,0,0,0,,,,,"01–07,57",Print
+app/Views/layouts/studio.php,layouts,Yes,2,3,0,activity_log/index | appointment/calendar | appointment/index | appointment/show | +66,ActivityLog::index | ActivityLog::presentBatch | Appointment::calendar | Appointment::create | +92,GET / | GET /activity-log | GET /appointment | GET /appointment/(:num) | +103,/dashboard,"01–07,57",Application layout
+app/Views/layouts/studio_access.php,layouts,Yes,0,0,0,auth/account_result | auth/activate | auth/change_password | auth/forgot_password | +6,ActivityLog::export | ActivityLog::index | Appointment::calendar | Appointment::create | +111,DELETE /appointment/(:num) | DELETE /appointments/(:num) | DELETE /finance/(:num) | DELETE /patient/(:num) | +163,/auth/login | /clinic/no-clinic | /controlplane,"01–07,57",Application layout
+app/Views/layouts/studio_control_plane.php,layouts,Yes,0,1,0,control_plane/activity_log | control_plane/clinic_detail | control_plane/clinics | control_plane/dashboard | +17,ControlPlane\ActivityLog::index | ControlPlane\Clinics::index | ControlPlane\Clinics::show | ControlPlane\Clinics::support | +21,GET /controlplane/activity-log | GET /controlplane/clinic/create | GET /controlplane/clinics | GET /controlplane/clinics/(:num) | +21,/controlplane/dashboard,"01–07,57",Application layout
+app/Views/list.php,list,No,0,0,0,,,,,56,Indirect or framework entry
+app/Views/notifications/ledger.php,notifications,Yes,2,2,0,,NotificationLedger::index,GET /notifications/ledger,,"44,52",Page
+app/Views/odontogram/action.php,odontogram,No,1,0,0,odontogram/confirm | odontogram/index,Odontogram::index | Odontogram::outputChart,GET /odontogram/(:num),,22,Shared partial
+app/Views/odontogram/confirm.php,odontogram,No,0,0,0,,Odontogram::outputChart,,,22,Page
+app/Views/odontogram/export.php,odontogram,No,0,0,0,,Odontogram::export,GET /odontogram/(:num)/export | HEAD /odontogram/(:num)/export | POST /odontogram/(:num)/export,,22,Page
+app/Views/odontogram/index.php,odontogram,Yes,2,2,0,,Odontogram::index,GET /odontogram/(:num),,22,Page
+app/Views/odontogram/list.php,odontogram,No,0,0,0,,Odontogram::list,GET /odontogram,,22,Page
+app/Views/odontogram/pdf.php,odontogram,No,0,0,0,,Odontogram::downloadPdf | Odontogram::pdf,GET /odontogram/(:num)/download-pdf | GET /odontogram/(:num)/pdf | HEAD /odontogram/(:num)/download-pdf | HEAD /odontogram/(:num)/pdf | +2,,22,Print
+app/Views/odontogram/print.php,odontogram,No,0,0,0,odontogram/export | odontogram/pdf,Odontogram::downloadPdf | Odontogram::export | Odontogram::pdf | Odontogram::print,GET /odontogram/(:num)/download-pdf | GET /odontogram/(:num)/export | GET /odontogram/(:num)/pdf | GET /odontogram/(:num)/print | +8,,22,Print
+app/Views/patient/create.php,patient,No,1,0,0,,Patient::create | Patient::registrationSaved,GET /patient/create | GET /patients/create,,"03–05,08–10,17–26",Page
+app/Views/patient/credit.php,patient,No,1,0,2,,Patient::applyCredit,GET /patient/(:num)/credit | POST /patient/(:num)/credit,,"03–05,08–10,17–26",Page
+app/Views/patient/edit.php,patient,No,1,0,0,,Patient::edit,GET /patient/(:num)/edit | GET /patients/(:num)/edit,,"03–05,08–10,17–26",Page
+app/Views/patient/index.php,patient,No,0,2,0,,Patient::index,GET /patient | GET /patients,,"03–05,08–10,17–26",Page
+app/Views/patient/odontogram_versions.php,patient,No,0,0,0,,Patient::odontogramVersions,GET /patient/(:num)/odontogram-versions | GET /patient/(:num)/odontogram-versions/(:num) | GET /patients/(:num)/odontogram-versions | GET /patients/(:num)/odontogram-versions/(:num),,"03–05,08–10,17–26",Page
+app/Views/patient/partials/attachment_form_fields.php,patient,No,0,0,0,patient/partials/context_quick_drawers | patient/partials/workspace_attachments,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/clinical_presentation_runtime.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/context_patient_badge.php,patient,No,0,0,0,appointment/partials/form_fields | components/app_drawer | examination/partials/form_fields | finance/partials/form_fields | +1,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/context_quick_drawers.php,patient,No,1,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/create_form_fields.php,patient,No,0,0,0,,,,,"03–05,08–10,17–26",Indirect or framework entry
+app/Views/patient/partials/create_form_script.php,patient,No,0,0,0,patient/create | patient/edit | patient/index | patient/partials/studio_intake_dialog | +1,Appointment::calendar | Appointment::create | Appointment::edit | Appointment::index | +10,GET /appointment | GET /appointment/(:num)/edit | GET /appointment/calendar | GET /appointment/create | +17,,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/history_navigation.php,patient,No,0,0,0,patient/partials/workspace_appointments | patient/partials/workspace_examinations | patient/partials/workspace_timeline | patient/partials/workspace_treatments,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/history_pages.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/history_runtime.php,patient,Yes,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/ledger_rows.php,patient,Yes,0,0,2,patient/partials/workspace_finances,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/registration_demographics.php,patient,No,0,0,0,patient/partials/studio_create_fields,Appointment::calendar | Appointment::create | Appointment::edit | Appointment::index | +9,GET /appointment | GET /appointment/(:num)/edit | GET /appointment/calendar | GET /appointment/create | +15,,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/studio_create_fields.php,patient,No,0,0,0,patient/create | patient/edit | patient/partials/create_form_fields | patient/partials/studio_intake_dialog,Appointment::calendar | Appointment::create | Appointment::edit | Appointment::index | +9,GET /appointment | GET /appointment/(:num)/edit | GET /appointment/calendar | GET /appointment/create | +15,,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/studio_intake_dialog.php,patient,No,1,1,0,appointment/partials/studio_create_dialog | appointment/studio_form_page | dashboard/index | patient/index,Appointment::calendar | Appointment::create | Appointment::edit | Appointment::index | +6,GET /appointment | GET /appointment/(:num)/edit | GET /appointment/calendar | GET /appointment/create | +11,,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/whatsapp_identity.php,patient,No,2,1,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_appointments.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_attachments.php,patient,No,2,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_contracts.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_details.php,patient,No,2,0,1,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_examinations.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_finances.php,patient,No,0,0,2,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_identity.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_prescriptions.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_timeline.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/partials/workspace_treatments.php,patient,No,0,0,0,patient/show,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Shared partial
+app/Views/patient/show.php,patient,Yes,1,0,0,,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"03–05,08–10,17–26",Page
+app/Views/prescription/create.php,prescription,No,0,0,0,,Prescription::create,GET /prescription/create | GET /prescriptions/create,,24–25,Page
+app/Views/prescription/edit.php,prescription,No,0,0,0,,Prescription::edit,GET /prescription/(:num)/edit | GET /prescriptions/(:num)/edit,,24–25,Page
+app/Views/prescription/index.php,prescription,Yes,0,0,0,,Prescription::index,GET /prescription | GET /prescriptions,,24–25,Page
+app/Views/prescription/partials/studio_form_fields.php,prescription,No,0,0,0,prescription/index | prescription/studio_form_page,Prescription::create | Prescription::edit | Prescription::index,GET /prescription | GET /prescription/(:num)/edit | GET /prescription/create | GET /prescriptions | +2,,24–25,Shared partial
+app/Views/prescription/print.php,prescription,No,0,0,0,,Prescription::print,GET /prescription/(:num)/print | GET /prescriptions/(:num)/print | HEAD /prescription/(:num)/print | HEAD /prescriptions/(:num)/print | +2,,24–25,Print
+app/Views/prescription/show.php,prescription,No,0,0,0,,Prescription::show,GET /prescription/(:num) | GET /prescriptions/(:num),,24–25,Page
+app/Views/prescription/studio_form_page.php,prescription,No,1,0,0,prescription/create | prescription/edit,Prescription::create | Prescription::edit,GET /prescription/(:num)/edit | GET /prescription/create | GET /prescriptions/(:num)/edit | GET /prescriptions/create,,24–25,Shared partial
+app/Views/profile/index.php,profile,No,2,0,1,,Profile::index,GET /profile,,"06,41–46",Page
+app/Views/providers/index.php,providers,No,1,1,0,,Providers::index,GET /providers,,35–37,Page
+app/Views/rbac/setup.php,rbac,No,2,1,2,,SyncController::init | SyncController::setup | SyncController::sync,GET /rbac/setup | POST /controlplane/roles/sync | POST /rbac/init | POST /rbac/sync,,"41–42,55",Page
+app/Views/reports/content.php,reports,Yes,1,0,1,reports/index,Reports::index,GET /reports,,38,Shared partial
+app/Views/reports/index.php,reports,No,0,0,0,,Reports::index,GET /reports,,38,Page
+app/Views/roles/create.php,roles,No,0,0,0,,RoleController::create,GET /controlplane/roles/create | GET /roles/create,,"41–42,55",Page
+app/Views/roles/edit.php,roles,No,0,0,0,,RoleController::edit,GET /controlplane/roles/(:num)/edit | GET /roles/(:num)/edit,,"41–42,55",Page
+app/Views/roles/index.php,roles,Yes,1,0,0,,RoleController::index,GET /controlplane/roles | GET /roles,,"41–42,55",Page
+app/Views/roles/partials/studio_form.php,roles,No,1,0,0,roles/studio_form_page,RoleController::create | RoleController::edit,GET /controlplane/roles/(:num)/edit | GET /controlplane/roles/create | GET /roles/(:num)/edit | GET /roles/create,,"41–42,55",Shared partial
+app/Views/roles/partials/studio_form_fields.php,roles,No,0,0,0,roles/partials/studio_form,RoleController::create | RoleController::edit,GET /controlplane/roles/(:num)/edit | GET /controlplane/roles/create | GET /roles/(:num)/edit | GET /roles/create,,"41–42,55",Shared partial
+app/Views/roles/show.php,roles,Yes,0,0,0,,RoleController::show,GET /controlplane/roles/(:num) | GET /roles/(:num),,"41–42,55",Page
+app/Views/roles/studio_form_page.php,roles,No,0,0,0,roles/create | roles/edit,RoleController::create | RoleController::edit,GET /controlplane/roles/(:num)/edit | GET /controlplane/roles/create | GET /roles/(:num)/edit | GET /roles/create,,"41–42,55",Shared partial
+app/Views/settings/appearance.php,settings,No,3,1,0,,StudioThemes::editor | StudioThemes::save,,,41–46,Page
+app/Views/settings/index.php,settings,No,0,2,0,,Settings::index,GET /settings,,41–46,Page
+app/Views/settings/partials/backup.php,settings,No,0,0,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/change_review.php,settings,No,0,1,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/clinic.php,settings,No,1,0,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/communications.php,settings,No,0,0,0,,,,,41–46,Indirect or framework entry
+app/Views/settings/partials/communications/alerts.php,settings,No,1,0,0,settings/index | settings/partials/communications,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/communications/channels.php,settings,No,0,0,0,settings/index | settings/partials/communications,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/communications/connection.php,settings,No,1,0,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/communications/email.php,settings,No,0,0,0,settings/index | settings/partials/communications | settings/partials/communications/connection,Settings::index,GET /settings,,41–46,Email
+app/Views/settings/partials/communications/sms.php,settings,No,0,0,0,settings/index | settings/partials/communications,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/communications/whatsapp.php,settings,No,1,0,3,settings/index | settings/partials/communications,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/communications/whatsapp_practice.php,settings,No,1,0,0,settings/index | settings/partials/communications/whatsapp,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/hours.php,settings,Yes,2,0,1,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/kiosk.php,settings,No,1,0,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/rooms.php,settings,No,3,0,0,settings/partials/hours,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/studio_impact_counts.php,settings,No,0,0,0,settings/schedule_impact_preview | settings/schedule_impact_report,Settings::reviewSchedule | Settings::scheduleImpactReport,GET /settings/schedule-impact-recheck,,41–46,Shared partial
+app/Views/settings/partials/studio_impact_rows.php,settings,No,0,0,0,settings/schedule_impact_preview | settings/schedule_impact_report,Settings::reviewSchedule | Settings::scheduleImpactReport,GET /settings/schedule-impact-recheck,,41–46,Shared partial
+app/Views/settings/partials/studio_proposed_schedule.php,settings,No,0,0,0,settings/schedule_impact_preview,Settings::reviewSchedule,,,41–46,Shared partial
+app/Views/settings/partials/subscription.php,settings,No,1,0,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/partials/system.php,settings,No,1,0,0,settings/index,Settings::index,GET /settings,,41–46,Shared partial
+app/Views/settings/schedule_impact_preview.php,settings,No,1,0,0,,Settings::reviewSchedule,,,41–46,Page
+app/Views/settings/schedule_impact_report.php,settings,No,1,0,0,,Settings::scheduleImpactReport,GET /settings/schedule-impact-recheck,,41–46,Page
+app/Views/treatment/create.php,treatment,No,0,0,0,,Treatment::createForm,,,"23,26,39–40",Page
+app/Views/treatment/edit.php,treatment,No,0,0,0,,Treatment::editForm,,,"23,26,39–40",Page
+app/Views/treatment/index.php,treatment,No,0,0,0,,Treatment::index,GET /treatment | GET /treatments,,"23,26,39–40",Page
+app/Views/treatment/partials/charge_line_fields.php,treatment,No,0,0,0,treatment/partials/form_fields | treatment/partials/studio_form_fields,Patient::show | Treatment::createForm | Treatment::editForm,GET /patient/(:num) | GET /patients/(:num),,"23,26,39–40",Shared partial
+app/Views/treatment/partials/form_fields.php,treatment,No,0,0,0,patient/partials/context_quick_drawers,Patient::show,GET /patient/(:num) | GET /patients/(:num),,"23,26,39–40",Shared partial
+app/Views/treatment/partials/procedure_intent.php,treatment,No,0,0,0,treatment/partials/form_fields | treatment/partials/studio_form_fields,Patient::show | Treatment::createForm | Treatment::editForm,GET /patient/(:num) | GET /patients/(:num),,"23,26,39–40",Shared partial
+app/Views/treatment/partials/stock_picker.php,treatment,No,0,0,0,treatment/partials/form_fields | treatment/partials/usage_fields,Appointment::show | Patient::show | Prescription::show | Treatment::createForm | +2,GET /appointment/(:num) | GET /appointments/(:num) | GET /patient/(:num) | GET /patients/(:num) | +4,,"23,26,39–40",Shared partial
+app/Views/treatment/partials/studio_form_fields.php,treatment,No,0,0,0,treatment/studio_form_page,Treatment::createForm | Treatment::editForm,,,"23,26,39–40",Shared partial
+app/Views/treatment/partials/treatment_catalog.php,treatment,No,0,0,0,treatment/partials/form_fields | treatment/partials/studio_form_fields | treatment/studio_form_page,Patient::show | Treatment::createForm | Treatment::editForm,GET /patient/(:num) | GET /patients/(:num),,"23,26,39–40",Shared partial
+app/Views/treatment/partials/usage_fields.php,treatment,No,0,0,0,components/record_action_dialog | treatment/partials/studio_form_fields,Appointment::show | Prescription::show | Treatment::createForm | Treatment::editForm | +1,GET /appointment/(:num) | GET /appointments/(:num) | GET /prescription/(:num) | GET /prescriptions/(:num) | +2,,"23,26,39–40",Shared partial
+app/Views/treatment/print.php,treatment,No,0,0,0,,Treatment::print,GET /treatment/(:num)/print | GET /treatments/(:num)/print | HEAD /treatment/(:num)/print | HEAD /treatments/(:num)/print | +2,,"23,26,39–40",Print
+app/Views/treatment/quotation.php,treatment,No,0,0,0,,Patient::quotation,GET /patient/(:num)/quotation | GET /patients/(:num)/quotation,,"23,26,39–40",Page
+app/Views/treatment/show.php,treatment,No,1,0,0,,Treatment::show,GET /treatment/(:num) | GET /treatments/(:num),,"23,26,39–40",Page
+app/Views/treatment/studio_form_page.php,treatment,No,1,0,0,treatment/create | treatment/edit,Treatment::createForm | Treatment::editForm,,,"23,26,39–40",Shared partial
+app/Views/users/change_password.php,users,No,1,0,0,,Users::changePassword,GET /users/(:num)/change-password,,"41–43,46",Page
+app/Views/users/create.php,users,No,1,0,0,,Users::create | Users::retryCreate,GET /users/create,,"41–43,46",Page
+app/Views/users/edit.php,users,No,1,0,0,,Users::edit,GET /users/(:num)/edit,,"41–43,46",Page
+app/Views/users/index.php,users,No,1,0,0,,Users::index,GET /users,,"41–43,46",Page
+app/Views/users/partials/assigned_visits.php,users,No,0,0,0,users/edit | users/show,Users::edit | Users::show,GET /users/(:num) | GET /users/(:num)/edit,,"41–43,46",Shared partial
+app/Views/users/partials/create_form_fields.php,users,No,0,0,0,,,,,"41–43,46",Indirect or framework entry
+app/Views/users/partials/doctor_credentials.php,users,No,0,0,0,users/partials/doctor_profile | users/partials/studio_form,Users::create | Users::edit | Users::retryCreate | Users::show,GET /users/(:num) | GET /users/(:num)/edit | GET /users/create,,"41–43,46",Shared partial
+app/Views/users/partials/doctor_profile.php,users,Yes,2,0,0,users/show,Users::show,GET /users/(:num),,"41–43,46",Shared partial
+app/Views/users/partials/doctor_workspace.php,users,No,0,0,0,users/show,Users::show,GET /users/(:num),,"41–43,46",Shared partial
+app/Views/users/partials/field_error.php,users,No,0,0,0,users/partials/studio_form,Users::create | Users::edit | Users::retryCreate,GET /users/(:num)/edit | GET /users/create,,"41–43,46",Shared partial
+app/Views/users/partials/membership_action.php,users,No,0,0,0,users/edit | users/index | users/show,Users::edit | Users::index | Users::show,GET /users | GET /users/(:num) | GET /users/(:num)/edit,,"41–43,46",Shared partial
+app/Views/users/partials/role_access.php,users,No,0,0,0,users/partials/studio_form | users/show,Users::create | Users::edit | Users::retryCreate | Users::show,GET /users/(:num) | GET /users/(:num)/edit | GET /users/create,,"41–43,46",Shared partial
+app/Views/users/partials/role_duties.php,users,No,0,0,0,users/partials/studio_form | users/show,Users::create | Users::edit | Users::retryCreate | Users::show,GET /users/(:num) | GET /users/(:num)/edit | GET /users/create,,"41–43,46",Shared partial
+app/Views/users/partials/studio_action_dialog.php,users,No,0,1,0,control_plane/plans | roles/index | users/edit | users/index | +1,ControlPlane\Plans::directory | RoleController::index | Users::edit | Users::index | +1,GET /controlplane/roles | GET /roles | GET /users | GET /users/(:num) | +1,,"41–43,46",Shared partial
+app/Views/users/partials/studio_form.php,users,No,0,0,0,users/create | users/edit | users/partials/create_form_fields,Users::create | Users::edit | Users::retryCreate,GET /users/(:num)/edit | GET /users/create,,"41–43,46",Shared partial
+app/Views/users/show.php,users,Yes,5,2,1,,Users::show,GET /users/(:num),,"41–43,46",Page
+app/Views/welcome_message.php,welcome_message,No,0,0,0,,,,,56,Indirect or framework entry

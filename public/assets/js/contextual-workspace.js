@@ -315,7 +315,10 @@
                     element.addEventListener('change', loadSlots);
                 }
             });
-            window.setTimeout(loadSlots, 120);
+            // Opening a bound drawer refreshes availability using the current fields.
+            if (!wrap.closest?.('.app-drawer[aria-hidden="true"]')) {
+                window.setTimeout(loadSlots, 120);
+            }
         });
     };
 

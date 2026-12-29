@@ -1,5 +1,9 @@
 /* Studio combobox for authorized record searches and local options. */
-(()=>{'use strict';let activePicker=null;document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target)&&!activePicker.panel.contains(event.target))activePicker.close();});window.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('scroll',()=>activePicker?.position());window.addEventListener('scroll',event=>{if(activePicker&&!activePicker.panel.contains(event.target))activePicker.position();},true);window.initStudioPatientPickers=(root=document)=>{root.querySelectorAll('[data-studio-patient-picker],[data-studio-local-picker],[data-studio-remote-picker]').forEach(select=>{if(select.dataset.pickerBound)return;select.dataset.pickerBound='true';
+(()=>{'use strict';let activePicker=null;
+// A background tab may have lost its membership or patient access.
+// Loading immediately clears the old results, including keyboard choices.
+window.addEventListener('focus', () => activePicker?.refreshPatient?.());
+document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target)&&!activePicker.panel.contains(event.target))activePicker.close();});window.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('scroll',()=>activePicker?.position());window.addEventListener('scroll',event=>{if(activePicker&&!activePicker.panel.contains(event.target))activePicker.position();},true);window.initStudioPatientPickers=(root=document)=>{root.querySelectorAll('[data-studio-patient-picker],[data-studio-local-picker],[data-studio-remote-picker]').forEach(select=>{if(select.dataset.pickerBound)return;select.dataset.pickerBound='true';
 const local = select.hasAttribute('data-studio-local-picker');
 const patient = select.hasAttribute('data-studio-patient-picker');
 const treatmentStock = select.hasAttribute('data-treatment-stock');
@@ -87,7 +91,7 @@ function restorePatient() {
     select.dispatchEvent(new Event('patientselection'));
 }
 function close(){clearTimeout(timer);pending?.abort();version++;expanded=false;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');if(nativePopover&&panel.matches(':popover-open'))panel.hidePopover();else if(!nativePopover)panel.hidden=true;if(activePicker?.select===select)activePicker=null;if(preserveSelection && previousPatient === null){searchTerm='';sync();}}
-function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;if(!local)position();}
+function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position,refreshPatient:patient ? load : null};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;if(!local)position();}
 function validate(){search.setCustomValidity((select.required || previousPatient !== null)&&!select.value?(select.options[0]?.textContent||search.placeholder||search.getAttribute('aria-label')):'');}
 function sync(){syncSelection();clear.disabled=select.disabled;search.required=select.required;search.value=select.value?select.selectedOptions[0]?.textContent?.trim()||'':'';search.title=search.value;wrapper.classList.toggle('has-selection',!!select.value);search.disabled=select.disabled;validate();}
 function choose(record) {
@@ -201,11 +205,10 @@ if (patient) document.addEventListener('studio:retire-patient-choices', () => {
     prev.hidden = next.hidden = retry.hidden = true;
     searchTerm = '';
     status.textContent = '';
-    // Never restore a withdrawn patient choice into a pending replacement.
-    if (previousPatient !== null) {
-        previousPatient = null;
-        sync();
-    }
+    // Retire any pending choice without discarding the committed form value.
+    selectionRevision++;
+    previousPatient = null;
+    sync();
 });
 if (local) select.addEventListener('studio:choices', () => {
     localOptions = readOptions();

@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Controllers\BaseController;
 use App\Models\NotificationModel;
+use App\Models\NotificationAttemptModel;
 use App\Services\NotificationService;
 
 class NotificationLedger extends BaseController
@@ -37,7 +38,7 @@ class NotificationLedger extends BaseController
         }
 
         $data = [
-            'title' => 'Notification Ledger',
+            'title' => lang('Studio.nlTitle'),
             'notifications' => $query->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->paginate(100),
             'pager' => $this->notificationModel->pager,
             'filters' => ['status' => $status, 'channel' => $channel]
@@ -49,8 +50,11 @@ class NotificationLedger extends BaseController
             ->where('clinic_id', $clinicId)->whereIn('parent_notification_id', $ids)
             ->distinct()->findColumn('parent_notification_id') ?? []) : [];
 
+        $attempts = (new NotificationAttemptModel())->deliveryHistory((int) $clinicId, $ids);
         // Historical mail failures may contain provider headers or exception details.
         foreach ($data['notifications'] as $index => $note) {
+            $history = $attempts[(int) $note['id']][$note['channel_type']] ?? [];
+            $data['notifications'][$index]['check_delivery'] = NotificationService::requiresDeliveryCheck($note, $history);
             if ($note['channel_type'] === 'email'
                 && preg_match('/^(SMTP_SEND_FAILED|SMTP_EXCEPTION):/', (string) $note['failure_reason'], $match)) {
                 $data['notifications'][$index]['failure_reason'] = $match[1];

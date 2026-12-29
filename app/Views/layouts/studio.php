@@ -82,7 +82,12 @@ $platformShell = false;
 <main id="main" class="canvas">
 <?php if (class_exists(\App\Filters\SubscriptionFilter::class, false) && ($notice = \App\Filters\SubscriptionFilter::notice()) !== ''): ?>
     <p class="form-notice" role="status"><?= esc($notice) ?></p>
-<?php endif ?><?php if(session('success')): ?><div class="studio-flash" role="status"><?= $studioIcon('check') ?><p><?= esc(session('success')) ?></p></div><?php endif; ?><?= $this->renderSection('content') ?></main>
+<?php endif ?><?php if(session('success')): ?><div class="studio-flash" role="status"><?= $studioIcon('check') ?><p><?= esc(session('success')) ?></p></div><?php endif; ?><?php
+$studioContent = (string) $this->renderSection('content');
+$deferGrid = !str_contains($studioContent, '<table');
+echo $studioContent;
+unset($studioContent);
+?></main>
 </div></div>
 <?php if ($allowSwitch): ?>
 <form method="post" action="<?= base_url('clinic/switch') ?>" id="clinic-menu" popover class="popover clinic-popover" data-studio-menu-panel>
@@ -106,6 +111,10 @@ $platformShell = false;
     <?php endforeach ?>
 </form>
 <?php endif ?>
+<dialog id="visit-changed" aria-labelledby="visit-notice">
+    <p id="visit-notice"><?= esc(lang('Studio.visitChanged')) ?></p>
+    <a class="button primary" href="<?= esc(base_url('/'), 'attr') ?>"><?= esc(lang('Studio.returnHome')) ?></a>
+</dialog>
 <form method="post" action="<?= base_url('auth/logout') ?>" id="account-menu" popover class="popover account-popover" data-studio-menu-panel>
     <?= csrf_field() ?>
     <div class="account-intro">
@@ -177,6 +186,8 @@ $platformShell = false;
 </template>
 <div id="studio-control-labels" hidden data-retry="<?= esc(lang('Studio.retry'),'attr') ?>" data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>" data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-time="<?= esc(lang('Studio.chooseTime'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
 <script src="<?= base_url('assets/js/studio-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-controls.js')) ?>" defer></script>
+<?php if ($deferGrid): ?><template id="studio-grid-module"><?php endif ?>
 <script src="<?= base_url('assets/js/studio-grid.js') ?>?v=<?= esc(asset_version('assets/js/studio-grid.js')) ?>" defer></script>
+<?php if ($deferGrid): ?></template><?php endif ?>
 <?= view('components/studio_password_controls') ?>
 </body></html>

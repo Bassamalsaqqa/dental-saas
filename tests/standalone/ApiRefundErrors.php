@@ -41,6 +41,7 @@ namespace App\Services {
     {
         public function __construct($db = null) {}
         public function hasPermission(int $userId, string $module, string $action): bool { return true; }
+        public function maySeeTeamEarnings(int $userId): bool { return false; }
     }
     final class ReceiptAllocation
     {
@@ -95,7 +96,16 @@ namespace {
         $api->model = new class($finder) {
             public $db = null;
             public function __construct(private \Closure $finder) {}
-            public function where(string $k, $v): self { return $this; }
+            public function visibleDocuments(bool $includeTeamEarnings): self
+            {
+                check(!$includeTeamEarnings, 'restricted document scope');
+                return $this;
+            }
+            public function where(string $k, $v): self
+            {
+                check($k === 'clinic_id' && $v === 7, 'receipt clinic scope');
+                return $this;
+            }
             public function find($id) { return ($this->finder)($id); }
         };
         $body = $api->create();
