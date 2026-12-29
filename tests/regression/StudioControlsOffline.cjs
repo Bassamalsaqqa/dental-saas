@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 
 async function checkAccount(page, platform) {
     const avatar = page.locator('.toolbar-actions .avatar');
@@ -60,8 +60,7 @@ async function checkAccount(page, platform) {
 }
 
 (async () => {
-    const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const platform of [false,true]) for (const lang of ['en','ar']) for (const width of [360,900,1366]) {
             const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width,height:800}});

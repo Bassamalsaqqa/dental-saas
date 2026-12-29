@@ -464,7 +464,12 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         $this->login();
         $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->delete();
         session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
-        $this->submit($url.'download-pdf',$key)->assertRedirect();
+        // An unverified impersonation POST is rejected before the ordinary membership redirect.
+        $denied = $this->submit($url.'download-pdf',$key);
+        $denied->assertStatus(403);
+        self::assertFalse($denied->response()->hasHeader('Content-Disposition'));
+        session()->remove(['is_impersonating','impersonated_clinic_id']);
+        $this->submit($url.'download-pdf',$key)->assertRedirectTo(base_url('clinic/select'));
         self::assertCount(2,$this->files());
         self::assertSame(2,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));
     }

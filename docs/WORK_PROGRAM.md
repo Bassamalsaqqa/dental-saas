@@ -2,6 +2,16 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
+## December 29 · PR #50 completion checkpoint
+
+Draft branch based on `3da26b40`. The [journeys register](ui-evidence/studio-redesign/journeys.csv) remains the acceptance record. No release or production action is authorized.
+
+- The supplied booking cases passed 8/8, up from 4/8. An authenticated Arabic save and independent read after restart confirmed one Dec 31 visit, 09:00, 37 minutes, doctor 2 and Room 8. English and Arabic reopen matched. Setup, notes-only legacy edits, stale stage protection and recovery passed. The calendar uses the same pinned FullCalendar version locally.
+- Signed examination history, addendum, clinical text and prescription recovery passed on marked profiles. Zero-match messages passed 24 viewport hit tests. The real treatment, inventory and settlement workflow passed 135 assertions on a date-only completion column.
+- Withholding the response after a committed 75 ILS payment left 8,525 ILS due and one receipt on replay. A fault before commit rolled back every checked delta. Mixed currency, six distinct receipt references and statement, print and CSV reconciliation passed. The clinic and platform tests cover renewal projections, stale forms, billing, lifecycle, support scope and activity export. No operator dispute or receipt reversal action exists in the platform contract.
+- The regenerated route comparison matched 615 active method and handler pairs. Three synthetic and three test-only entries remain outside normal routes. Both mobile runners passed six cases. The inspected isolated PHP profile passed 403 tests and 6,048 assertions. The default JavaScript suite passed 218 cases. The offline sandbox inventory now checks the current sources and rejects an unapproved all-source run. No installed database was migrated.
+- Continue signed-in shell, keyboard, cross-engine, reporting, financial period, route and performance checks. Rerun affected cases after changes and obtain independent review of the final revision. Physical devices, usability and clinical approval remain separate.
+
 ## December 29 · Draft PR #50 follow-up
 
 [Current gallery and test results](ui-evidence/studio-redesign/follow-up/README.md) and [58 acceptance journeys](ui-evidence/studio-redesign/journeys.csv) supersede the earlier evidence below. This pass changes native views, controllers and models. It repairs room retention, medical text preservation, payment feedback, Operations and messaging reads. Read-only POSTs now reach the signed-in capture runner. No route, schema or activation changes.

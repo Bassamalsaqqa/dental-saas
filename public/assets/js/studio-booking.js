@@ -186,14 +186,14 @@ function describeBooking() {
     if (!now || walkIn.dataset.queueReady !== '1') visit.push(label(resource), label(room));
     const span = duration.value && duration.value + ' ' + duration.dataset.unit;
     const slot = now ? [span] : [config.manualTime ? time.value : label(time), span];
-    review.hidden = time.validity?.customError || duration.validity?.valid === false || (!now && (time.disabled || !date.value)) || !identity || !visit.every(Boolean) || !slot.every(Boolean);
+    review.hidden = time.validity?.customError || duration.validity?.valid === false || (!now && (time.disabled || !date.value || date.validity?.valid === false)) || !identity || !visit.every(Boolean) || !slot.every(Boolean);
     if (review.hidden) {
         review.replaceChildren();
         return;
     }
     const day = new Date(date.value + 'T12:00:00');
     const dayLabel = now ? walkIn.parentElement.textContent.trim() : day.toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB',
-        {year:'numeric', month:'short', day:'numeric', weekday:'short'});
+        {year:'numeric', month:'long', day:'numeric', weekday:'short'});
     review.replaceChildren(
         reviewLine('strong', [identity]),
         reviewLine('span', visit),
@@ -211,7 +211,22 @@ function refreshCsrf(data){if(!data||typeof data.csrf_token!=='string'||!data.cs
 function extractSlots(data){if(Array.isArray(data))return data;if(data&&Array.isArray(data.slots))return data.slots;if(data&&typeof data==='object')return Object.values(data).filter(row=>row&&typeof row==='object'&&'value'in row&&('display'in row||'label'in row));return [];}
 function options(rows,selected=''){const normSelected=normalizeValidTime(selected)||String(selected||'');time.replaceChildren(...rows.map(row=>new Option(row.label||row.display||'',row.value||'',false,String(row.value)===normSelected)));}
 function syncPastDateHint(){if(!pastHint)return;const isPast=Boolean(!config.editing&&date?.value&&config.today&&date.value<config.today);if(!isPast){pastHint.textContent='';pastHint.hidden=true;return;}const msg=hasClinicalProcedure()?String(config.labels?.procedureRequiresUpcoming||''):String(config.labels?.pastHint||'');pastHint.textContent=msg;pastHint.hidden=msg==='';}
+// Historical visits may have no recorded assignment. Keep a notes-only
+// edit possible, without making a new schedule bookable with missing fields.
+function sameResources() {
+    return date.value === config.originalDate && Number(duration.value) === Number(config.originalDuration)
+        && String(resource?.value ?? '') === String(config.originalResource ?? '')
+        && String(room?.value ?? '') === String(config.originalRoom ?? '');
+}
+function requireAssignments() {
+    if (!config.editing || !config.reschedulable || !room || !resource) return;
+    const changed = !sameResources() || (time.value && normalizeValidTime(time.value) !== originalTime);
+    if (!config.originalRoom) room.required = Boolean(changed);
+    if (!config.originalResource) resource.required = Boolean(changed);
+}
+time.addEventListener('change', requireAssignments);
 async function load(event) {
+ requireAssignments();
  const owner=node.closest('dialog');if(owner&&!owner.open)return;
  const key = date.value + '/' + duration.value;
  if ((event?.target === resource || event?.target === room) && !walkIn?.checked && choices?.reuse(key)) {
@@ -275,7 +290,8 @@ async function load(event) {
  if (review) review.hidden = true;
  const desiredTime=initialized?(normalizeValidTime(time.value)||preferredTime):preferredTime;
  const version=++request;abort?.abort();abort=new AbortController();feedback.hidden=true;retry.hidden=true;
- const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??'')&&(!room||String(room.value)===String(config.originalRoom??'')));
+ const unchangedContext = config.editing && config.reschedulable === true && originalTime !== '' && sameResources();
+ const retired = field => field?.selectedOptions?.[0]?.hasAttribute?.('data-picker-retired');
  const currentSlot={value:originalTime,display:originalTime+' ('+config.labels.current+')'};
  function showAvailabilityError(message,resourceUnavailable=false){
   const preserveSavedTime=unchangedContext&&resourceUnavailable;
@@ -285,7 +301,7 @@ async function load(event) {
  }
  choices?.clear();
  if(!date.value||date.validity?.valid===false||!duration.value||duration.validity?.valid===false||!resource||resource.disabled||!room||room.disabled||
-    (config.editing && (!resource.value || !room.value))){
+    (config.editing && (!resource.value || !room.value || retired(resource) || retired(room)))){
   if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
   options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
  }

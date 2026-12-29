@@ -1,5 +1,5 @@
 // Render both native views in an isolated browser. No authentication, database or network.
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {readFileSync} = require('node:fs');
@@ -13,7 +13,7 @@ const audit = readFileSync('tests/regression/StudioWorkflowBrowser.js','utf8').t
 const render = (...args) => execFileSync('php', args, {encoding:'utf8'});
 
 (async () => {
-    const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['en', 'ar']) {
             const content = render('tests/regression/ControlPlaneClinicDetailStandalone.php','--screen',locale);
@@ -47,6 +47,19 @@ const render = (...args) => execFileSync('php', args, {encoding:'utf8'});
                     else await link.press('Enter');
                     assert.equal('#' + await shown.getAttribute('id'),await link.getAttribute('href'));
                     assert.equal(await link.getAttribute('aria-current'),'location');
+                    const buttons = shown.locator('.clinic-tasks button');
+                    if (i === 2 || i === 4) {
+                        assert((await buttons.count()) >= 2);
+                        for (const button of [...await buttons.all(),buttons.first()]) {
+                            if (width < 768) await button.tap();
+                            else await button.press('Enter');
+                            assert.equal(await button.getAttribute('aria-pressed'),'true');
+                            const active = shown.locator('[data-clinic-task]:visible');
+                            assert.equal(await active.count(), 1);
+                            assert.equal(await active.getAttribute('id'), await button.getAttribute('aria-controls'));
+                            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+                        }
+                    }
                     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
                 }
                 const result = await page.evaluate(audit);
@@ -83,16 +96,23 @@ const render = (...args) => execFileSync('php', args, {encoding:'utf8'});
             html = shell.replace('</main>', () => support + '</main>');
             await page.reload();
             await page.evaluate(() => document.fonts.ready);
-            const entry = page.locator('.clinic-heading [action$="/impersonate"] button[type=submit]');
-            const review = page.locator('.clinic-heading [action$="/support"] [value=start]');
+            await links.first().click();
+            const entry = page.locator('#clinic-support [action$="/impersonate"] button[type=submit]');
+            const review = page.locator('#clinic-support [action$="/support"] [value=start]');
             assert.equal(await review.getAttribute('aria-describedby'),'clinic-review-scope');
             assert(await page.locator('#clinic-review-scope').isVisible());
-            assert.equal(await page.locator('.clinic-heading details').count(),0);
+            assert.equal(await page.locator('.clinic-heading details, #clinic-support details').count(),0);
             for (const width of [320,390,768,1100,1528]) {
                 await page.setViewportSize({width,height:732});
-                const a = await entry.boundingBox(), b = await review.boundingBox();
-                assert(a && b && a.height >= 44 && b.height >= 44);
-                assert(a.x + a.width <= b.x || b.x + b.width <= a.x);
+                await page.waitForFunction(w => innerWidth === w, width);
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+                const [a,b] = await Promise.all([entry.boundingBox(),review.boundingBox()]);
+                assert(a && b && a.height >= 44 && b.height >= 44, JSON.stringify({locale,width,a,b}));
+                assert(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+                const term = await page.locator('.clinic-plan').boundingBox();
+                const admin = await page.locator('.clinic-summary').boundingBox();
+                assert(term.y < a.y && admin.y < a.y, 'show plan and administrator before support');
+                if (width === 1528) assert(term.y + term.height <= 732, 'term action is in the first screen');
                 assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
             }
             assert.deepEqual(issues,[]);

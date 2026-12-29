@@ -61,6 +61,11 @@
     background: var(--color-action); color: var(--color-on-action);
 }
 .studio .button.primary:not(:disabled):hover { background: var(--color-action-hover); }
+/* Secondary actions on tinted footers need a distinct resting surface. */
+.studio :is(.booking-form .form-actions, .record-next) .button.secondary {
+    --secondary: var(--color-surface);
+    --color-action-secondary-hover: var(--color-selected);
+}
 .studio :is(.button.secondary,.search-trigger,.command-result,.studio-icon-action,.studio-row-menu-trigger) {
     background: var(--secondary); color: var(--secondary-foreground); border: 0;
 }
@@ -149,8 +154,12 @@
 
 .studio select:not([multiple],[size],.select2-hidden-accessible){
     appearance:none;padding-inline-end:36px;cursor:pointer;
-    --row:linear-gradient(currentColor 0 0);
-    background:var(--row) right 12px top calc(50% - 5px),var(--row) right 12px center,var(--row) right 12px top calc(50% + 5px);
-    background-size:14px 2px;background-repeat:no-repeat;background-color:var(--color-control)
+    --choice-dot:radial-gradient(circle, currentColor 1.5px, transparent 2px);
+    --choice-line:linear-gradient(currentColor 0 0);
+    background-color:var(--color-control);
+    background-image:var(--choice-dot),var(--choice-dot),var(--choice-line),var(--choice-line);
+    background-size:5px 5px,5px 5px,10px 2px,7px 2px;
+    background-repeat:no-repeat;
+    background-position:right 23px top calc(50% - 4px),right 23px top calc(50% + 4px),right 10px top calc(50% - 4px),right 13px top calc(50% + 4px)
 }
-[dir=rtl] .studio select:not([multiple],[size],.select2-hidden-accessible){background-position-x:12px}
+[dir=rtl] .studio select:not([multiple],[size],.select2-hidden-accessible){background-position-x:10px,10px,18px,18px}

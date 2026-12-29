@@ -62,12 +62,20 @@
 #calendar .fc-timegrid-slot{height:28px}
 #calendar .fc-timegrid-slot-label{font-variant-numeric:tabular-nums}
 #calendar .fc-timegrid-event{box-shadow:none;border:0;border-radius:6px}
-#calendar .fc-timegrid-event .fc-event-main{padding:4px 6px;overflow:hidden}
+#calendar .fc-timegrid-event .fc-event-main{padding:3px 4px;overflow:hidden;container-type:size}
+#calendar .fc-timegrid-event .appointment-calendar-event__time{white-space:nowrap}
+@container (height < 2.65rem) or (width < 2.9rem){
+ #calendar .fc-timegrid-event .appointment-calendar-event__time{display:none}
+}
 #calendar .fc-timegrid-event-harness{min-width:0}
 #calendar .fc-daygrid-event{border-radius:6px;padding:3px 5px;border:0}
 .appointment-calendar-event{display:grid;gap:3px;overflow:hidden;font-size:var(--studio-font-14,14px);line-height:1.35;color:var(--color-on-frame)}
 .appointment-calendar-event__time{font-variant-numeric:tabular-nums;font-weight:750}
 .appointment-calendar-event__title{font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.appointment-calendar-event__room{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container (height < 3.65rem){
+ #calendar .appointment-calendar-event__room{display:none}
+}
 .appointment-calendar-event__meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:var(--studio-font-14,14px)}
 #calendar .fc-popover{background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-line);border-radius:12px}
 #calendar .fc-popover-header{background:var(--color-surface-heading)}

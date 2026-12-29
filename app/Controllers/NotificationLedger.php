@@ -43,6 +43,20 @@ class NotificationLedger extends BaseController
             'filters' => ['status' => $status, 'channel' => $channel]
         ];
 
+        // An earlier failed row stays visible once its own retry exists.
+        $ids = array_column($data['notifications'], 'id');
+        $data['retried'] = $ids ? array_flip($this->notificationModel
+            ->where('clinic_id', $clinicId)->whereIn('parent_notification_id', $ids)
+            ->distinct()->findColumn('parent_notification_id') ?? []) : [];
+
+        // Historical mail failures may contain provider headers or exception details.
+        foreach ($data['notifications'] as $index => $note) {
+            if ($note['channel_type'] === 'email'
+                && preg_match('/^(SMTP_SEND_FAILED|SMTP_EXCEPTION):/', (string) $note['failure_reason'], $match)) {
+                $data['notifications'][$index]['failure_reason'] = $match[1];
+            }
+        }
+
         return $this->view('notifications/ledger', $data);
     }
 

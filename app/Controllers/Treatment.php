@@ -1273,7 +1273,7 @@ class Treatment extends BaseController
                 $now = date('Y-m-d H:i:s');
                 $updateData = [
                     'status' => 'completed',
-                    'completion_date' => $now,
+                    'completion_date' => $this->treatmentModel->completionValue($now),
                     'end_date' => substr($now, 0, 10),
                     'updated_at' => $now,
                 ];

@@ -378,9 +378,10 @@ namespace {
         check($users->prepare([], $return + $post)->store()->url === '/appointment/create', 'return token cannot provision');
         $html = $appointments->prepare($return + ['patient_id'=>99, 'date'=>'2027-06-01'])->create();
         foreach (['Test Patient', '2027-05-03', '"selectedTime":"10:15"', 'value="45" list="duration-presets"',
-            'value="32" selected','value="77" selected','value="cleaning" selected','Private &lt;note&gt; &amp; text'] as $fragment) {
+            'value="32" selected','value="77"','value="cleaning" selected','Private &lt;note&gt; &amp; text'] as $fragment) {
             check(str_contains($html, $fragment), "restored $fragment");
         }
+        check(!preg_match('~<option value="77"[^>]*selected~', $html), 'new doctor must be chosen explicitly');
         $form = postedFields($html);
         foreach (['return_to','examination_id','clinical_procedure_id'] as $key) {
             check($form[$key] === $page[$key], "scoped hidden $key");
@@ -395,6 +396,7 @@ namespace {
         $locale = $locale === 'ar' ? 'en' : 'ar';
         check(postedFields($appointments->prepare($return)->create()) === $form, 'language change preserves draft');
         $locale = $originalLocale;
+        $form['provider_user_id'] = '77'; // Receptionist explicitly chose this doctor.
         $form['notes'] = 'Edited & retained';
         $failed = $appointments->prepare([], $form + ['password'=>'unrelated'])->store();
         check($failed->url !== $redirect

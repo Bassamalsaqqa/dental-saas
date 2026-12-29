@@ -611,6 +611,34 @@ const flush = () => new Promise(r => setImmediate(r));
       checks += 25;
     }
 
+    // Missing historical rooms are valid for notes only. An inactive choice
+    // cannot produce new slots and should never start a futile retry cycle.
+    for (const missing of [true, false]) {
+      const parsed = parseBookingHtml(renderScenario(locale, 'clinic-edit'));
+      const requests = [];
+      if (missing) {
+        parsed.roomEl.value = parsed.config.originalRoom = '';
+        parsed.configText = JSON.stringify(parsed.config);
+      } else {
+        parsed.resourceEl.options = [new MockElement('former', parsed.resourceEl.value, {'data-picker-retired':''})];
+      }
+      mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url, resolve})));
+      assert.equal(parsed.timeEl.value, '10:00');
+      assert(parsed.retryEl.hidden && parsed.feedbackEl.hidden);
+      assert.equal(requests.length, 0);
+      parsed.dateEl.value = '2026-12-08';
+      parsed.dateEl.dispatchEvent({type:'change'});
+      assert(parsed.timeEl.disabled);
+      assert.equal(parsed.timeEl.value, '');
+      if (missing) { assert.equal(parsed.roomEl.required, true); checks++; }
+      parsed.dateEl.value = parsed.config.originalDate;
+      parsed.dateEl.dispatchEvent({type:'change'});
+      assert.equal(parsed.timeEl.value, '10:00');
+      if (missing) { assert.equal(parsed.roomEl.required, false); checks++; }
+      assert.equal(requests.length, 0);
+      checks += 7;
+    }
+
     // Failed availability leaves the saved slot usable for notes on the original schedule only.
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'clinic-edit'));

@@ -80,8 +80,7 @@ class ClinicSelector extends BaseController
             return redirect()->to('/clinic/select')->with('error', lang('Studio.chooseClinicAgain'));
         }
 
-        session()->remove('user_permissions');
-        $this->clinicService->setContext($membership);
+        $this->enterMembership($membership);
         session_write_close();
 
         return redirect()->to('/dashboard');
@@ -106,9 +105,33 @@ class ClinicSelector extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException();
         }
 
-        session()->remove('user_permissions');
-        $this->clinicService->setContext($membership);
+        $this->enterMembership($membership, true);
         return redirect()->to('/dashboard')->with('success', lang('Studio.noticeClinicSwitched'));
+    }
+
+    private function enterMembership(array $membership, bool $switch = false): void
+    {
+        $session = session();
+        $switch = $switch || (int) $session->get('active_clinic_id') > 0;
+        // Rotate only at this explicit, validated web transition. Automatic
+        // context hydration and first-party API selection have their own lifecycle.
+        $session->regenerate(true);
+        $session->remove('user_permissions');
+        $this->clinicService->setContext($membership);
+        if (!$switch) {
+            return;
+        }
+        try {
+            $recorded = (new \App\Services\ActivityLogger())->logCustomActivity(
+                'clinic_switch', 'clinic', (int) $membership['clinic_id'], 'clinic.switch'
+            );
+            if (!$recorded) {
+                throw new \RuntimeException('Unable to record clinic switch.');
+            }
+        } catch (\Throwable $error) {
+            $this->clinicService->clearContext();
+            throw $error;
+        }
     }
 
     /**

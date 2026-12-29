@@ -3,32 +3,21 @@
 .clinic-heading>div:first-child { margin-inline-end:auto }
 .clinic-heading > div, .clinic-main > section, .clinic-operation-form { min-width: 0; }
 .clinic-heading p, .clinic-note { font-size: var(--studio-font-16); color: var(--color-ink-muted); margin-block: 6px 0; }
-.clinic-heading .clinic-operation-form { max-width: 25rem; align-items: start; }
-.clinic-heading .clinic-operation-form h3,
+#clinic-support .clinic-operation-form h3,
 .clinic-danger .clinic-operation-form h3,
 .clinic-advanced form[action$="/grace"] h3,
 #clinic-admin-password form h3 { display: none; }
-.clinic-heading .clinic-operation-form footer { justify-content: start; margin: 4px 0 0; }
-.clinic-heading:has(.clinic-support-start) {
-    display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,21%) minmax(0,28%);
-    align-items:start; gap:12px;
+#clinic-support {
+    grid-column:1/-1; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));
+    gap:16px; padding:16px; background:var(--paper); border-radius:var(--radius-panel);
 }
-.clinic-heading:has(.clinic-support-start) form {
-    min-width:0; max-width:none; align-content:start; gap:6px;
-}
-.clinic-heading:has(.clinic-support-start) footer { grid-row:1; margin:0 }
-.clinic-heading:has(.clinic-support-start) form .button { width:100% }
-.clinic-heading:has(.clinic-support-start) form p { margin:0; font-size:var(--text-caption); line-height:1.5 }
-@media (max-width:75rem) {
-    .clinic-heading:has(.clinic-support-start) { grid-template-columns:repeat(2,minmax(0,1fr)) }
-    .clinic-heading:has(.clinic-support-start) .clinic-back { justify-self:end }
-}
-@media (max-width:40rem) {
-    .clinic-heading:has(.clinic-support-start)>div:first-child { display:contents }
-    .clinic-heading:has(.clinic-support-start) h1 { grid-column:1/-1 }
-    .clinic-heading:has(.clinic-support-start)>div:first-child p { align-self:center; margin:0; font-size:var(--text-caption) }
-    .clinic-heading:has(.clinic-support-start) form { grid-row:span 2; grid-template-rows:subgrid }
-    .clinic-heading:has(.clinic-support-start) form .button { align-self:stretch }
+#clinic-support form { display:grid; grid-template-rows:auto 1fr; align-items:start; min-width:0; gap:8px }
+#clinic-support .clinic-operation-form footer { grid-row:1; margin:0 }
+#clinic-support form .button { width:100%; min-block-size:44px }
+#clinic-support p { margin:0; color:var(--color-ink-muted); font-size:var(--text-caption); line-height:1.5 }
+@media (min-width:50.01rem) {
+    .clinic-plan { grid-column:2; grid-row:1 }
+    .clinic-summary { grid-column:1; grid-row:1 }
 }
 .clinic-sections, .clinic-actions, .clinic-policy-state, .clinic-main header, .clinic-dialog header {
     display: flex;
@@ -64,7 +53,19 @@
 .clinic-plan .studio-contour::before { background:var(--lime); opacity:.38; width:215px; inset-inline-end:-20px; inset-block:-36px }
 .clinic-plan .studio-contour h2 { margin-block:10px; font-size:1.6rem }
 .clinic-plan .studio-contour span { background:var(--color-success-soft); color:var(--color-success); font-weight:700; padding:2px 10px; border-radius:20px }
-@media(max-width:50rem){#clinic-overview{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:50rem) {
+    #clinic-overview { grid-template-columns:minmax(0,1fr); gap:12px }
+    .clinic-plan { gap:10px; padding:0 16px 14px }
+    .clinic-plan .studio-contour {
+        display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px;
+        padding:12px 16px; margin-inline:-16px;
+    }
+    .clinic-plan .studio-contour h2 { margin:0; font-size:var(--studio-font-20,20px) }
+    .clinic-summary, .clinic-summary dl { gap:10px }
+    .clinic-summary .form-section { padding:14px }
+    .clinic-shortcuts a { padding:12px 14px }
+    .clinic-sections { margin-block:12px }
+}
 .clinic-main { display: grid; min-width: 0; gap: 18px; grid-template-columns: minmax(0,1fr); }
 .clinic-main > section { scroll-margin-block-start: 16px; }
 .clinic-main header, .clinic-dialog header { justify-content: space-between; margin-block-end: 14px; }
@@ -191,7 +192,7 @@
 .clinic-dialog dd { white-space: pre-wrap; margin: 0; }
 .clinic-dialog dl:empty { display: none; }
 @media (max-width: 650px) {
-    .clinic-heading .clinic-operation-form { max-width: 100%; }
+    #clinic-support .clinic-operation-form { max-width: 100%; }
     .clinic-sections { gap: 8px; }
     .clinic-sections .button { transition:none; flex: 1 1 auto; min-width: 28%; padding-inline:6px; font-size: var(--studio-font-15); }
     .clinic-actions .button, .clinic-operation-form footer .button, .clinic-dialog footer .button { flex: 1 1 9rem; }
@@ -199,7 +200,15 @@
     .clinic-dialog dd { margin-block-end: 8px; }
 }
 
+@media screen {
+    .clinic-main [data-clinic-task][hidden] { display:none !important }
+}
+.clinic-tasks { display:flex; flex-wrap:wrap; gap:8px; margin-block:16px }
+.clinic-tasks button { flex:1 1 9rem; min-height:46px; white-space:normal; line-height:1.4 }
+.clinic-tasks button[aria-pressed="true"] { background:var(--forest); color:var(--color-on-frame); border-color:var(--forest) }
 @media print {
+    .clinic-tasks { display:none }
+    .clinic-main [data-clinic-task][hidden] { display:block !important }
     .clinic-sections { display:none }
     .clinic-main > section[hidden] { display:block !important }
     .clinic-main { display:block }

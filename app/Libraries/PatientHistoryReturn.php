@@ -10,6 +10,7 @@ final class PatientHistoryReturn
     private const FINANCE = 'finance_directory_';
     private const CLINICAL = 'clinical_directory_';
     private const VISITS = 'appointment_search_';
+    private const TOOLBAR = 'toolbar_search_';
     private const LIMIT = 16;
     private const TTL = 600;
 
@@ -122,6 +123,21 @@ final class PatientHistoryReturn
         unset($saved['kind'], $saved['context']);
         $saved['row'] = filter_var($request->getGet('row'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
         return ['registry_selection' => $saved];
+    }
+
+    /** Keep the term server-side. A new visit to the same clinic cannot resume it. */
+    public static function rememberToolbarSearch(object $session, string $query): ?string
+    {
+        $scope = self::scope($session, null);
+        if (!$scope || strlen($query) > 1024) return null;
+        $selection = ['search' => $query, 'context' => StudioContext::marker($session)];
+        return self::store($session, self::TOOLBAR, $scope, ['term' => $selection])['term'];
+    }
+
+    public static function toolbarSearch(object $session, mixed $ref): ?string
+    {
+        $saved = self::read($session, self::TOOLBAR, null, $ref);
+        return $saved && $saved['context'] === StudioContext::marker($session) ? $saved['search'] : null;
     }
 
     /** The schedule and calendar share a search term, never their permitted results. */

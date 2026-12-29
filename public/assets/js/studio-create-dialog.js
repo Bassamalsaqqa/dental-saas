@@ -15,17 +15,45 @@
  const controls=()=>form.querySelectorAll('button[type=submit]');
  const recovery=feedback.querySelector('[data-create-reconcile]'),fallback=form.querySelector('footer>a');
  const defaultFullPage = !patient && fallback?.href;
- function syncRoomLink() {
+ function syncBookingLink() {
     if (!defaultFullPage) return;
     const room = form.querySelector('[data-appointment-room]');
     const url = new URL(defaultFullPage, location.href);
+    const day = form.elements.namedItem?.('appointment_date');
+    if (day) {
+        const selected = arrival?.checked && !arrival.disabled ? arrival.dataset.today : day.value;
+        if (isValidIsoDate(selected) && (arrival?.checked || (!day.disabled && day.validity.valid))) {
+            url.searchParams.set('date', selected);
+        } else url.searchParams.delete('date');
+    }
     const option = room?.selectedOptions?.[0];
     if (option && !room.disabled && !option.disabled && !option.hasAttribute('data-picker-retired') && option.value) {
         url.searchParams.set('room_id', option.value);
     } else url.searchParams.delete('room_id');
     fallback.href = url.href;
  }
- if (defaultFullPage) form.addEventListener('change', syncRoomLink);
+ const expand = !patient && form.querySelector('[data-expand-booking]');
+ function resizeBooking(full) {
+    if (!expand) return;
+    dialog.classList.toggle('is-expanded', full);
+    expand.textContent = full ? expand.dataset.compact : expand.dataset.expandBooking;
+ }
+ if (defaultFullPage) {
+    form.addEventListener('change', syncBookingLink);
+    form.addEventListener('input', event => {
+        if (event.target.name === 'appointment_date') syncBookingLink();
+    });
+    form.addEventListener('reset', () => Promise.resolve().then(syncBookingLink));
+    // Keep the original control tree, draft, focus and pending slot request together.
+    if (expand) {
+        fallback.hidden = true;
+        expand.hidden = false;
+        expand.addEventListener('click', () => {
+            if (busy || denied || uncertain) return;
+            resizeBooking(!dialog.classList.contains('is-expanded'));
+        });
+    }
+ }
  const isValidIsoDate=value=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const[y,m,d]=value.split('-').map(Number);const dt=new Date(Date.UTC(y,m-1,d));return dt.getUTCFullYear()===y&&dt.getUTCMonth()===m-1&&dt.getUTCDate()===d;};
  const defaultReconcileHref=(!patient&&recovery)?(recovery.getAttribute('href')||recovery.href||''):'';
  const syncReconcileDate=submittedDate=>{if(patient||!recovery||recovery.dataset?.noDirectory!==undefined)return;const base=recovery.dataset?.reconcileBase||defaultReconcileHref||recovery.getAttribute('href')||recovery.href||'';if(!base)return;try{const url=new URL(base,location.origin);if(isValidIsoDate(submittedDate)){url.searchParams.set('date',submittedDate);recovery.href=url.href;recovery.setAttribute('href',url.href);}else if(defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}}catch(_){}};
@@ -33,7 +61,7 @@
  function lockFields(){fallback?.setAttribute('aria-disabled','true');disabled=Array.from(form.querySelectorAll('input:not([type=hidden]),select,textarea,button')).map(field=>[field,field.disabled]);for(const[field]of disabled)field.disabled=true;}
  function unlockFields(){fallback?.removeAttribute('aria-disabled');for(const[field,wasDisabled]of disabled)field.disabled=wasDisabled;}
  // A full-page fallback must not quietly abandon an in-flight or unconfirmed create.
- fallback?.addEventListener('click',event=>{if(busy||uncertain||denied){event.preventDefault();if(!busy)unresolved();}});
+ fallback?.addEventListener('click',event=>{syncBookingLink();if(busy||uncertain||denied){event.preventDefault();if(!busy)unresolved();}});
  const refreshSlots = feedback.querySelector('[data-refresh-booking]');
  refreshSlots?.addEventListener('click', () => {
     if (busy || uncertain || denied) return;
@@ -41,8 +69,9 @@
     form.dispatchEvent(new Event('studio:refresh-slots'));
  });
  const fieldErrors=[];
- function clearFeedback(){if(refreshSlots)refreshSlots.hidden=true;if(fallback)fallback.hidden=!!bookingButton && opener===bookingButton;recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
+ function clearFeedback(){if(refreshSlots)refreshSlots.hidden=true;if(fallback)fallback.hidden=!!expand || (!!bookingButton && opener===bookingButton);recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
  function reset(){
+    resizeBooking(false);
     const title = dialog.querySelector('#booking-create-title');
     if (title) {
         title.hidden = false;
@@ -190,7 +219,7 @@
     if (nextField) nextField.focus();
     else focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
-    syncRoomLink();
+    syncBookingLink();
     if (review) restoreIntake(review);
  });
  let selectPatient;
@@ -264,7 +293,7 @@
     }
     focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
-    syncRoomLink();
+    syncBookingLink();
  });
 
  window.addEventListener('beforeunload',event=>{if(busy||uncertain||(dialog.open&&!form.hidden&&snapshot()!==original)){event.preventDefault();event.returnValue='';}});

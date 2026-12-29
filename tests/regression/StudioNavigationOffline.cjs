@@ -1,5 +1,5 @@
 // Native shell fixtures and intercepted loopback requests only. No session or database.
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const {execFileSync} = require('node:child_process');
 const {readFileSync} = require('node:fs');
 const assert = require('node:assert/strict');
@@ -7,8 +7,7 @@ const origin = 'http://127.0.0.1:57526';
 const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8');
 
 (async () => {
-    const browser = await chromium.launch({executablePath: process.env.CHROMIUM, chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['ar','en']) for (const shell of ['secondary','platform','studio']) {
             const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell,'changed'],{encoding:'utf8'});

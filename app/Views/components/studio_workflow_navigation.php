@@ -9,4 +9,10 @@ $workflowLinks=$workflowArea==='partners'?[['providers',provider_directory_label
 $workflowLinks = array_filter($workflowLinks, static fn(array $link): bool => $link[2]);
 if (count($workflowLinks) <= 1 && ($workflowLinks[array_key_first($workflowLinks)][0] ?? '') === $currentPath) return;
 ?>
-<nav class="workflow-navigation" aria-label="<?= esc(lang('Studio.'.($workflowArea==='partners'?'partnerWorkspace':($workflowArea==='insights'?'insightsWorkspace':'moneyWorkspace'))),'attr') ?>"><?php foreach ($workflowLinks as [$route,$label]): ?><a href="<?= base_url($route) ?>" <?= $currentPath===$route?'aria-current="page"':'' ?>><?= esc(lang($label)) ?></a><?php endforeach; ?></nav>
+<nav class="workflow-navigation" aria-label="<?= esc(lang('Studio.'.($workflowArea==='partners'?'partnerWorkspace':($workflowArea==='insights'?'insightsWorkspace':'moneyWorkspace'))),'attr') ?>">
+    <?php foreach ($workflowLinks as [$route, $label]):
+        $query = $route === 'finance/reports' && !empty($analysisPeriod) ? '?' . $analysisPeriod : '';
+    ?>
+        <a href="<?= esc(base_url($route . $query), 'attr') ?>" <?= $currentPath === $route ? 'aria-current="page"' : '' ?>><?= esc(lang($label)) ?></a>
+    <?php endforeach ?>
+</nav>

@@ -79,6 +79,8 @@
 .visit-person strong,.visit-time-val { font-size:var(--studio-font-18,18px); line-height:1.45 }
 .visit-time-val { color:var(--color-ink) }
 .visit-person strong { color:var(--color-action) }
+.visit-late { font-weight:700; color:var(--color-warning); background:var(--color-warning-soft); padding:2px 6px; border-radius:var(--radius-control) }
+.visit-entry:not([data-stage="scheduled"],[data-stage="confirmed"]) .visit-late { display:none }
 .visit-time-val,.visit-duration-val,.visit-date-val { font-variant-numeric:tabular-nums }
 .visit-time-combined { display:grid }
 .visit-time-val { white-space:nowrap }
@@ -170,7 +172,7 @@
 .recent-patients-list .filter-empty { padding:12px }
 
 @media (max-width:95rem) {
-    .has-inspector .appointment-desk { --visit-tracks:minmax(6rem,.72fr) minmax(0,1.6fr) minmax(0,1.2fr) minmax(0,1.1fr) }
+    .has-inspector .appointment-desk { --visit-tracks:minmax(6rem,.72fr) minmax(0,1.6fr) minmax(0,1.2fr) minmax(7.25rem,1.1fr) }
     .has-inspector .visit-entry :is(.patient-code:not([data-shared-name]),.patient-phone),
     .has-inspector :is(.visit-action-head,.visit-action-slot) { display:none }
     .has-inspector .visit-action-slot:has(.visit-stale-notice, [data-assign-chair]) { display:block; grid-column:1/-1 }

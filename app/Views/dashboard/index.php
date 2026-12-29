@@ -261,6 +261,7 @@ $renderUnavailable = static function (): void { ?>
                   $roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($visit);
                   $canOpenFile = $studioCanViewPatients && $patientId > 0;
                   $identityRef = 'file-' . $tab . '-' . $visitId;
+                  $late = $tab !== 'upcoming' && !empty($visit['is_late']) && (int) ($visit['late_minutes'] ?? 0) > 0;
                   $identityCode = $canOpenFile ? trim((string) ($visit['patient_number'] ?? $visit['patient_code'] ?? '')) : '';
                   if ($identityCode === '') $identityCode = '#' . ($canOpenFile ? $patientId : $visitId);
                   $visitHref = workflow_context_url('appointment/' . $visitId, 'dashboard');
@@ -290,13 +291,15 @@ $renderUnavailable = static function (): void { ?>
                   data-encounter-aria-label="<?= esc($encounterAccessibleLabel, 'attr') ?>">
                   <div class="visit-card-meta">
                     <div class="visit-col visit-col-time">
-                      <a class="visit-link" aria-describedby="<?= $identityRef ?>" href="<?= esc($visitHref, 'attr') ?>" aria-label="<?= esc(lang('Studio.details').' - '.$name, 'attr') ?>">
+                      <a class="visit-link" aria-describedby="<?= $identityRef ?><?= $late ? ' late-'.$identityRef : '' ?>" href="<?= esc($visitHref, 'attr') ?>" aria-label="<?= esc(lang('Studio.details').' - '.$name, 'attr') ?>">
                         <span class="visit-time-combined visit-card-time" dir="ltr">
                           <strong class="visit-time-val"><?= esc(formatTime($visit['appointment_time'] ?? '')) ?></strong>
                           <span class="visit-duration-val">(<?= isset($visit['duration']) ? esc((string)(int)$visit['duration'].' '.lang('Studio.minutes')) : '-' ?>)</span>
                         </span>
                         <?php if ($tab === 'upcoming'): ?>
                           <small class="visit-date-val"><?= esc(formatDate($visit['appointment_date'] ?? date('Y-m-d'))) ?></small>
+                        <?php elseif ($late): ?>
+                          <small class="visit-late" id="late-<?= $identityRef ?>"><?= esc(lang('Studio.visitLate', [(int)$visit['late_minutes']])) ?></small>
                         <?php endif; ?>
                       </a>
                     </div>

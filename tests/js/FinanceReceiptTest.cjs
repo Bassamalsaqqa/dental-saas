@@ -91,7 +91,7 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
             querySelectorAll: key => key === 'form' || (provider && key === '.provider-payout-payment-form')
                 ? [form] : key.includes('clinic-date') ? [date] : [],
         },
-        StudioFinanceTask: {submit: (target, url) => {
+        StudioFinanceTask: {canSubmit: target => target === form, submit: (target, url) => {
             assert.equal(target, form);
             submitted.push([url, date.value, currency.value, rate.value, amount.value]);
         }},
@@ -497,6 +497,15 @@ for (const locale of ['en', 'ar']) {
         assert.equal(dates.validateClinicDates([start, date], true), true);
         assert.equal(start.value, '2024-02-29');
         assert.equal(date.value, '2026-02-28');
+    });
+
+    test(locale + ' repeated submit while pending does not restore a preview or send money again', () => {
+        const {form, dates, submitted, preview} = fixture(html, locale);
+        dates.StudioFinanceTask.canSubmit = () => false;
+        preview.hidden = true;
+        form.emit('submit');
+        assert.equal(preview.hidden, true);
+        assert.deepEqual(submitted, []);
     });
 
     test(locale + ' clinic date formats and discard clear stale validation', () => {

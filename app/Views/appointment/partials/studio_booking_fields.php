@@ -200,7 +200,7 @@ if ($patientId !== '') {
 </label>
 <?php endif ?>
 <div class="booking-resource-grid">
-<div class="form-field"><label for="providerSelect"><?= esc(lang('DoctorScheduling.doctorRequired')) ?> *</label>
+<div class="form-field"><label for="providerSelect"><?= esc(lang('DoctorScheduling.doctorRequired')) ?><?= !$editing || $currentProviderUserId !== null ? ' *' : '' ?></label>
 <?php if($isLegacyOrInactive): ?><p class="booking-warning"><?= esc(lang('DoctorScheduling.legacyProviderNotice')) ?> <?= esc($storedChairName) ?></p><?php endif; ?>
 <select id="providerSelect" aria-describedby="providerSelect-available" name="provider_user_id" data-appointment-provider<?php if ($searchDoctors): ?> data-studio-local-picker
     data-placeholder="<?= esc(lang('DoctorScheduling.searchDoctor'), 'attr') ?>"
@@ -213,8 +213,11 @@ if ($patientId !== '') {
 <p id="providerSelect-available" class="records-note" role="status" aria-atomic="true" hidden
    data-label="<?= esc(lang('DoctorSchedulingOutcome.availableDoctors'), 'attr') ?>"></p>
 </div>
-<div class="form-field"><label for="roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
-<select id="roomSelect" aria-describedby="roomSelect-available" name="room_id" data-appointment-room required
+<div class="form-field"><label for="roomSelect"><?= esc(lang('ClinicRooms.required')) ?><?= !$editing || $currentRoomId !== '' ? ' *' : '' ?></label>
+<?php if ($editing && !empty($appointment['room_name_snapshot'])): ?>
+    <p class="records-note"><?= esc(lang('Studio.roomAsBooked')) ?> <bdi><?= esc($appointment['room_name_snapshot']) ?></bdi></p>
+<?php endif ?>
+<select id="roomSelect" aria-describedby="roomSelect-available" name="room_id" data-appointment-room<?= !$editing || $currentRoomId !== '' ? ' required' : '' ?>
     <?php if ($schemaReady && !$notesOnlyLocked && count($rooms) > 1): ?>
         data-studio-local-picker data-placeholder="<?= esc(lang('ClinicRooms.select'), 'attr') ?>"
         data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>"
@@ -248,7 +251,7 @@ if ($patientId !== '') {
     ?>
 </div>
 <?php $manualTime = !$editing && !$v4Can('appointments', 'view'); ?>
-<div class="form-field booking-time"><label for="appointmentTime"><?= esc(lang('UI.appointmentTimeRequired')) ?></label><?php if ($manualTime || !empty($amending_schedule)): ?><input type="time" id="appointmentTime" name="appointment_time" required dir="ltr" value="<?= esc($selectedTime, 'attr') ?>"<?= $hasError('appointment_time') ? ' aria-invalid="true"' : '' ?> <?= $manualTime ? 'aria-describedby="manual-time-help"' : '' ?>>
+<div class="form-field booking-time"><label for="appointmentTime"><?= esc(lang('UI.appointmentTimeRequired')) ?><?php if (!$manualTime && !$editing && empty($amending_schedule)): ?> · <?= esc(lang('Studio.bookingAllTimes')) ?><?php endif ?></label><?php if ($manualTime || !empty($amending_schedule)): ?><input type="time" id="appointmentTime" name="appointment_time" required dir="ltr" value="<?= esc($selectedTime, 'attr') ?>"<?= $hasError('appointment_time') ? ' aria-invalid="true"' : '' ?> <?= $manualTime ? 'aria-describedby="manual-time-help"' : '' ?>>
 <?php if ($manualTime): ?><p id="manual-time-help"><?= esc(lang('Studio.checkTimeOnSave')) ?></p><?php endif ?>
 <?php else: ?><select id="appointmentTime" name="appointment_time" dir="auto" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_time')?' aria-invalid="true"':'' ?>><?php if($notesOnlyLocked): ?><option value="<?= esc($originalTime,'attr') ?>" selected><?= esc($originalTime!==''?$originalTime:($appointment['appointment_time']??'')) ?></option><?php else: ?><option value=""><?= esc(lang('UI.appointmentSelectTime')) ?></option><?php endif; ?></select>
 <?php if (!$editing): ?>

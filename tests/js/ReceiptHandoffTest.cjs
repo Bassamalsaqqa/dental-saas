@@ -409,7 +409,7 @@ async function ledgerDrawer({paged=false, restored='', proceed=false, send} = {}
         'ledger-pages':paged ? Object.assign(new EventTarget(), {dataset:{ledgerReturn:origin}}) : null,
         historySearch:{},startDate:{},endDate:{}};
     const calls = [], notices = [];
-    fields.return_to = {value:''};
+    fields.return_to = {value:'', hasAttribute:()=>false};
     Object.assign(document, {getElementById:id=>ids[id],querySelector:key=>key === '.patient-workspace' ? workspace : {content:'scope',dataset:{}},
         querySelectorAll:key=>key === '[data-patient-return]' ? [fields.return_to] : []});
     Object.assign(location, {href:'https://clinic.invalid/' + origin + (restored ? '&ledger_draft=' + restored : '')});

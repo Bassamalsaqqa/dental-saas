@@ -32,13 +32,20 @@ mobileRender('PR2DoctorIdentityUiTest', process.env.PR2_BROWSER_BINARY, async (p
     for (const surface of ['quick','drawer']) await book(page, open, surface);
     const ids = (await open('calendar',fragment)).map(String);
     const track = page.locator('.doctor-dayboard-track');
-    assert(await track.evaluate(e=>e.scrollWidth>e.clientWidth));
-    await track.focus();
+    assert(await track.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    const columns = track.locator('[data-provider-user-id]');
+    assert.equal(await columns.count(), ids.length);
+    assert(await columns.evaluateAll(nodes=>nodes.every((el,i)=>{
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.left >= -1 && r.right <= innerWidth+1
+            && (i === 0 || r.top >= nodes[i-1].getBoundingClientRect().bottom);
+    })));
     for (const id of ids) {
         const header = track.locator('[data-provider-user-id="'+id+'"] header');
         assert((await header.locator('h3').innerText()).endsWith(' - #'+id));
         const book = header.locator('a');
         await book.focus();
+        assert(await book.evaluate(el=>el === document.activeElement));
         const query = new URL(await book.getAttribute('href')).searchParams;
         assert.equal(query.get('provider_user_id'),id);
         assert.equal(query.get('appointment_date'),'2026-11-09');
@@ -47,6 +54,12 @@ mobileRender('PR2DoctorIdentityUiTest', process.env.PR2_BROWSER_BINARY, async (p
 
 async function book(page, open, surface) {
     const quick = surface === 'quick';
+    const requests = [];
+    const inspect = req => {
+        const url = new URL(req.url());
+        if (req.method() === 'GET' && url.pathname === '/appointment/available-time-slots') requests.push(url.searchParams);
+    };
+    page.on('request', inspect);
     const {ids, patient, room} = await open(surface);
     const search = '**/api/search/patients*';
     await page.route(search, route => route.fulfill({json:{results:[{id:patient,text:'Synthetic Patient'}]}}));
@@ -54,7 +67,7 @@ async function book(page, open, surface) {
     const posts = [];
     await page.route(store, route => {
         posts.push(route.request());
-        return route.fulfill({status:204});
+        return route.fulfill(quick ? {status:204} : {status:200, contentType:'text/html', body:'<p>Submitted</p>'});
     });
     const opener = page.locator(quick ? 'main [data-booking-create-open]:visible' : '.patient-appointment-create-action[data-app-drawer-open="patientAppointmentDrawer"]');
     await opener.press('Enter');
@@ -73,16 +86,19 @@ async function book(page, open, surface) {
     await form.locator('[name=appointment_type]').selectOption('consultation');
     const select = form.locator(quick ? '#providerSelect' : '#contextual_providerSelect');
     const picker = quick ? form.locator('#providerSelect-search') : select;
+    const roomSelect = form.locator('select[name=room_id]');
+    assert.equal(await roomSelect.inputValue(), '');
+    await form.locator('[name=appointment_time] option[value="10:00"]').waitFor({state:'attached'});
+    await roomSelect.selectOption(String(room));
     for (const index of [3, 0]) {
-        const slots = page.waitForRequest(req => req.method() === 'GET' && new URL(req.url()).pathname === '/appointment/available-time-slots');
         if (quick) await picker.press('ArrowDown');
         await picker.press(index ? 'End' : 'Home');
         if (quick) await picker.press('Enter');
         else if (!index) await picker.press('ArrowDown');
-        const query = new URL((await slots).url()).searchParams;
         const id = String(ids[index]);
-        assert.deepEqual(query.getAll('provider_user_id'), [id]);
-        assert.deepEqual(query.getAll('room_id'), [String(room)]);
+        assert.equal(await roomSelect.inputValue(), String(room));
+        await form.locator('[name=appointment_time] option[value="10:00"]').waitFor({state:'attached'});
+        assert.equal(await form.locator('[name=appointment_time] option[value="11:00"]').count(), index ? 0 : 1);
         assert.equal(await select.inputValue(), id);
         assert(await picker.isVisible());
         const label = quick ? await picker.inputValue() : await select.evaluate(el => el.selectedOptions[0].text);
@@ -93,6 +109,13 @@ async function book(page, open, surface) {
     const submit = panel.locator(quick ? 'button[type=submit]' : 'button[form=patientAppointmentDrawerForm]');
     assert(await submit.evaluate((button,id) => button.form === document.querySelector(id),quick?'#booking-create-dialog form':'#patientAppointmentDrawerForm'));
     await Promise.all([page.waitForResponse(store),submit.press('Enter')]);
+    if (!quick) await page.waitForURL(store);
+    assert(requests.length > 0);
+    for (const query of requests) {
+        assert.deepEqual(query.getAll('partial'), ['1']);
+        assert(!query.has('provider_user_id') && !query.has('room_id'));
+    }
+    page.off('request', inspect);
     await page.unroute(store);
     await page.unroute(search);
     assert.equal(posts.length, 1);

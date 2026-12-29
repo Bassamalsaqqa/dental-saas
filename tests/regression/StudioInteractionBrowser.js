@@ -256,6 +256,10 @@
                     // The view keeps disabled room names and a single schedule form with disabled Save.
                     check(!hours.querySelector('details,[name=room_action],#treatment-rooms button,[name=room_name]:enabled')
                         && !hours.querySelector('#setting-room-name-new,a[href$="#setting-room-name-new"]'), 'read-only rooms');
+                    check(hours.querySelectorAll(schedule + ' input[type=time]:disabled').length === 2
+                        && hours.querySelector(schedule + ' select[name=appointment_duration]:disabled')
+                        && hours.querySelectorAll(schedule + ' .settings-days input[type=checkbox]:disabled').length === 7,
+                        'read-only time, duration and weekday controls');
                     check(scheduleForms.length === 1
                         && !hours.querySelector(`${schedule} :is(button,input[type=submit]):enabled`), 'read-only schedule');
                     break;

@@ -4,19 +4,16 @@ namespace App\Services\NotificationDrivers;
 
 use App\Models\ClinicUserModel;
 use App\Models\PatientModel;
-use App\Models\UserModel;
 
 class EmailDriver
 {
     protected ClinicUserModel $clinicUserModel;
     protected PatientModel $patientModel;
-    protected UserModel $userModel;
 
     public function __construct()
     {
         $this->clinicUserModel = new ClinicUserModel();
         $this->patientModel = new PatientModel();
-        $this->userModel = new UserModel();
     }
 
     /**
@@ -30,7 +27,7 @@ class EmailDriver
         $payload = json_decode($notification['payload_json'] ?? '{}', true) ?? [];
         $recipientEmail = $this->resolveRecipientEmail($notification, $clinicId);
 
-        if (empty($recipientEmail)) {
+        if (!filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {
             return [
                 'notification_status' => 'blocked',
                 'failure_reason' => ($notification['recipient_type'] ?? '') === 'patient'
@@ -59,13 +56,13 @@ class EmailDriver
         $fromEmail = $config['smtp_from_email'] ?? ($config['smtp_user'] ?? '');
         $fromName = $config['smtp_from_name'] ?? 'Clinic Notification';
 
-        if (empty($fromEmail)) {
+        if (!filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
             return [
                 'notification_status' => 'failed',
                 'failure_reason' => 'SMTP_FROM_ADDRESS_MISSING',
                 'attempt_status' => 'failed_permanent',
                 'error_code' => 'SMTP_FROM_ADDRESS_MISSING',
-                'error_message' => 'SMTP from address is not configured.',
+                'error_message' => 'SMTP from address is missing or invalid.',
                 'retryable' => false,
             ];
         }
@@ -87,26 +84,21 @@ class EmailDriver
                 ];
             }
 
-            $debugger = $emailService->printDebugger(['headers']);
-            $errorMsg = substr(strip_tags($debugger), 0, 255);
-
             return [
                 'notification_status' => 'failed',
-                'failure_reason' => 'SMTP_SEND_FAILED: ' . $errorMsg,
+                'failure_reason' => 'SMTP_SEND_FAILED',
                 'attempt_status' => 'failed',
                 'error_code' => 'SMTP_SEND_FAILED',
-                'error_message' => $errorMsg,
+                'error_message' => 'The mail service did not accept the message.',
                 'retryable' => false,
             ];
-        } catch (\Throwable $e) {
-            $msg = substr($e->getMessage(), 0, 200);
-
+        } catch (\Throwable) {
             return [
                 'notification_status' => 'failed',
-                'failure_reason' => 'SMTP_EXCEPTION: ' . $msg,
+                'failure_reason' => 'SMTP_EXCEPTION',
                 'attempt_status' => 'failed',
                 'error_code' => 'SMTP_EXCEPTION',
-                'error_message' => $msg,
+                'error_message' => 'The mail service could not confirm delivery.',
                 'retryable' => false,
             ];
         }
@@ -118,11 +110,7 @@ class EmailDriver
         $recipientId = (int) ($notification['recipient_id'] ?? 0);
 
         if ($type === 'user') {
-            $user = $recipientId ? $this->userModel->find($recipientId) : null;
-            if ($user && $this->clinicUserModel->isUserInClinic($clinicId, (int) $user['id'])) {
-                return $user['email'] ?? null;
-            }
-            return null;
+            return $this->clinicUserModel->notificationRecipient($clinicId, $recipientId)['email'] ?? null;
         }
 
         if ($type === 'patient') {

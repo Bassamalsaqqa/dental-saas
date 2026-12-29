@@ -64,13 +64,13 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         }
     }
 
-    public function testMainLabelIsClinicDayWithoutSubtitleInEnglish(): void
+    public function testMainLabelIsTodayAtTheClinicWithoutSubtitleInEnglish(): void
     {
         [$html, $dom, $xpath] = $this->renderDashboardView('all_stages', true, 'en');
 
         $headingNodes = $xpath->query('//*[contains(@class,"page-title-row")]//h1');
         $this->assertSame(1, $headingNodes->length, 'Page title row must contain exactly one h1.');
-        $this->assertStringContainsString('Clinic day', $headingNodes->item(0)->textContent);
+        $this->assertSame('Today at the clinic', trim($headingNodes->item(0)->textContent));
 
         $this->assertStringNotContainsString('Studio.subtitle', $html);
         $this->assertStringNotContainsString('Streamlined patient flow', $html);
@@ -80,13 +80,13 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $this->assertSame(0, $subtitleNodes->length, 'Page title row must not contain any subtitle paragraph.');
     }
 
-    public function testMainLabelIsClinicDayWithoutSubtitleInArabic(): void
+    public function testMainLabelIsTodayAtTheClinicWithoutSubtitleInArabic(): void
     {
         [$html, $dom, $xpath] = $this->renderDashboardView('all_stages', true, 'ar');
 
         $headingNodes = $xpath->query('//*[contains(@class,"page-title-row")]//h1');
         $this->assertSame(1, $headingNodes->length, 'Page title row must contain exactly one h1.');
-        $this->assertStringContainsString('يوم العيادة', $headingNodes->item(0)->textContent);
+        $this->assertSame('اليوم في العيادة', trim($headingNodes->item(0)->textContent));
 
         $this->assertStringNotContainsString('Studio.subtitle', $html);
         $this->assertStringNotContainsString('Streamlined patient flow', $html);

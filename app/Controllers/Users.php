@@ -220,7 +220,6 @@ class Users extends BaseController
                 }
                 return $result;
             });
-        if ($view === 'show') $data['grantRetry'] = ($retry['doctorAction'] ?? '') === 'grant';
         if ($retry !== null) {
             $data['languageRetry'] = $retry['languageRetry'];
             if (isset($retry['return_to']) && has_permission('users','view')) {
@@ -428,7 +427,8 @@ class Users extends BaseController
             session()->removeTempdata($bookingKey);
             unset($draft['doctorRetry']);
             $draft['step'] = 'return';
-            $draft['provider_user_id'] = $result['user_id'] ?? null;
+            // Adding a doctor changes the available roster, not the visit.
+            // Only a selection already made on the booking belongs in this draft.
             $next = BookingDraft::issue($draft, (int) $currentUser->id);
             if (!$next) {
                 return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));

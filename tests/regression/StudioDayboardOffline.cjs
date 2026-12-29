@@ -1,5 +1,5 @@
 // No database or listener. Only the synthetic presenter and local assets run.
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 
@@ -55,6 +55,34 @@ async function check(browser, locale, width) {
     const fullPage = await page.locator('#booking-create-dialog form footer>a').evaluate(link=>link.href);
     assert.equal(new URL(fullPage).searchParams.get('room_id'),'8');
     assert.equal(await page.locator('#providerSelect').inputValue(),'');
+    const day = page.locator('#appointmentDate');
+    const notes = page.locator('#booking-notes');
+    const expand = page.locator('[data-expand-booking]');
+    const link = page.locator('#booking-create-dialog form footer>a');
+    const before = new URL(fullPage);
+    await day.fill('2026-12-31');
+    await page.locator('#duration').fill('37');
+    await notes.fill('Keep this note in the form');
+    await page.locator('#providerSelect').selectOption({index:1});
+    await page.locator('#booking-time-choices button').nth(1).click();
+    const draft = () => page.locator('#booking-create-dialog form').evaluate(form=>[...new FormData(form)]);
+    const values = await draft();
+    await expand.click();
+    assert(await page.locator('#booking-create-dialog.is-expanded').isVisible());
+    assert.deepEqual(await draft(),values);
+    const changed = new URL(await link.evaluate(a=>a.href));
+    assert.equal(changed.searchParams.get('room_id'),'8');
+    assert.equal(changed.searchParams.get('date'),'2026-12-31');
+    assert.equal(changed.searchParams.get('return_to'),before.searchParams.get('return_to'));
+    assert(!changed.searchParams.has('notes'));
+    assert.equal(await notes.inputValue(),'Keep this note in the form');
+    await expand.click();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-create-discard] [data-intake-discard]').click();
+    await opener.click();
+    assert.equal(await day.inputValue(),'2026-12-30');
+    assert.equal(await link.evaluate(a=>a.href),fullPage);
+    assert.equal(await notes.inputValue(),'');
     await page.keyboard.press('Escape');
     await page.locator('#booking-create-dialog').waitFor({state:'hidden'});
     assert(await opener.evaluate(node=>node === document.activeElement));
@@ -71,7 +99,7 @@ async function check(browser, locale, width) {
 }
 
 (async () => {
-    const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['en','ar']) for (const width of [320,390,768,1366]) await check(browser,locale,width);
     } finally { await browser.close(); }

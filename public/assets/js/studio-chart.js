@@ -156,6 +156,9 @@ function moveTooltip(event) {
     tooltipEl.style.top = Math.max(6, top) + 'px';
 }
 
+// The locator and accessible tooth name remain available after the drawing moves.
+window.addEventListener('scroll', hideTooltip, {capture:true, passive:true});
+window.addEventListener('resize', hideTooltip);
 function hideTooltip() {
     if (!tooltipEl) {
         return;
@@ -359,8 +362,8 @@ function setupSvgOdontogram() {
     picker.addEventListener('change', () => {
         const hit = toothHits.get(Number(picker.value));
         if (!hit) return;
-        hit.focus({preventScroll:true});
         hit.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+        hit.focus({preventScroll:true});
     });
     label.append(picker);
     viewport.before(label);

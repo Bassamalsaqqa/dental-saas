@@ -198,8 +198,9 @@
   const key = 'studio.compactNavigation';
   let compact = false;
   try { compact = localStorage.getItem(key) === '1'; } catch {}
+  const fitsSidebar = () => wide.matches && innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) >= 60;
   function layout() {
-   const sidebar = wide.matches && innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) >= 60;
+   const sidebar = fitsSidebar();
    const active = document.activeElement;
    const restore = nav.contains(active) || active === toggle;
    if (panel && open(panel)) panel.hidePopover();
@@ -244,7 +245,9 @@
   wide.addEventListener('change', layout);
   // A text-size change can leave too little room for the rail at the same viewport width.
   const watch = new ResizeObserver(() => {
-   if (wide.matches && nav.classList.contains('sidebar') !== (innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) >= 60)) layout();
+   if (nav.classList.contains('sidebar') !== fitsSidebar()) requestAnimationFrame(() => {
+    if (nav.classList.contains('sidebar') !== fitsSidebar()) layout();
+   });
   });
   watch.observe(document.documentElement);
   watch.observe(toggle.closest('.brand-row'));

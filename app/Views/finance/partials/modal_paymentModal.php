@@ -181,6 +181,7 @@ if ($receiptMismatch) {
                         <?php endif ?>
                         <button type="submit" class="button primary">
                             <?= esc($isInvoice ? lang('ReceiptLink.confirmPayment') : $ui['savePayment']) ?>
+                            <?php if ($isInvoice): ?><bdi dir="ltr" data-confirm-amount></bdi><?php endif ?>
                         </button>
                     </div>
                 </form>

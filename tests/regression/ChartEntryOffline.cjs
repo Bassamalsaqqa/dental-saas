@@ -1,5 +1,5 @@
 // Synthetic chart views only. No listener, database or requests outside the fixture.
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const {execFileSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 
@@ -260,8 +260,7 @@ async function check(browser, locale, mode, width, viewOnly = false) {
 }
 
 (async()=>{
-    const browser = await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['ar','en']) for (const mode of ['chart','chart-exam'])
             for (const width of [390,1366]) await check(browser,locale,mode,width);

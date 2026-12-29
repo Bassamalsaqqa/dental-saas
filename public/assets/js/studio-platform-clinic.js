@@ -20,6 +20,50 @@
         });
     }
     const fragment = () => document.getElementById(location.hash.slice(1));
+    // Each task keeps its original, independent form. Without JS all tasks
+    // stay available, and switching between them never resets draft fields.
+    function groupTasks(section, panels, preferred) {
+        if (panels.length < 2) return;
+        const choices = document.createElement('div');
+        choices.className = 'clinic-tasks';
+        choices.setAttribute('role', 'group');
+        choices.setAttribute('aria-label', section.querySelector('h2').textContent.trim());
+        function activate(task) {
+            panels.forEach((panel, i) => {
+                panel.hidden = task !== panel;
+                choices.children[i].setAttribute('aria-pressed', String(task === panel));
+            });
+        }
+        panels.forEach((panel, i) => {
+            const button = document.createElement('button');
+            panel.id = section.id + '-task-' + i;
+            panel.dataset.clinicTask = '';
+            button.type = 'button';
+            button.className = 'button secondary';
+            button.textContent = panel.querySelector('h3').textContent.trim();
+            button.setAttribute('aria-controls', panel.id);
+            button.addEventListener('click', () => activate(panel));
+            choices.append(button);
+        });
+        section.querySelector(':scope > [data-clinic-task]').before(choices);
+        const linked = () => panels.find(panel => panel.contains(fragment()));
+        activate(preferred || linked() || panels[0]);
+        window.addEventListener('hashchange', () => {
+            const target = linked();
+            if (target) activate(target);
+        });
+    }
+    const term = document.getElementById('clinic-subscription');
+    const operations = [...term.querySelectorAll(':scope > .clinic-advanced')];
+    const retry = term.dataset.retry === 'dates' ? 'update-dates' : term.dataset.retry;
+    groupTasks(term, operations, operations.find(panel => retry &&
+        [...panel.querySelectorAll('form')].some(form => form.action.endsWith('/' + retry))));
+    const messaging = document.getElementById('clinic-whatsapp');
+    const actions = [...messaging.querySelectorAll(':scope > .clinic-sender, :scope > form')];
+    const policy = actions.find(panel => panel.matches('form[action$="/policy"]'));
+    if (policy) actions.unshift(actions.splice(actions.indexOf(policy), 1)[0]);
+    groupTasks(messaging, actions);
+
     function destination() {
         const target = fragment();
         if (!target) return null;

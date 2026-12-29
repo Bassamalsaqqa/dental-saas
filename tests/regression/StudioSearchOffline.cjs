@@ -1,12 +1,11 @@
 const {statSync} = require('node:fs');
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const {execFileSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/PatientSearchResults.php']));
 
 (async () => {
-    const browser = await chromium.launch({executablePath:process.env.CHROMIUM, chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['ar','en']) for (const width of [360,768,1366])
         for (const shell of ['login','studio']) {

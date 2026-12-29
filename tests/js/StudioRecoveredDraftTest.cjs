@@ -28,7 +28,7 @@ function fixture(recovered = true) {
     };
     const document = {...events(), querySelector:()=>form, getElementById:()=>dialog};
     const window = events();
-    vm.runInNewContext(script, {document, window, queueMicrotask});
+    vm.runInNewContext(script, {document, window, queueMicrotask, setTimeout});
     const click = (selector, args = {}) => {
         const link = {href:'/fixture', closest:query => query.includes(selector) ? link : null};
         return document.emit('click', {target:link, ...args});
@@ -73,10 +73,10 @@ test('fresh forms remain clean until edited and returning from a submission rest
     form.emit('input');
     assert.equal(warns(), true);
     form.emit('submit', {defaultPrevented:true});
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(warns(), true);
     form.emit('submit');
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(warns(), false);
     window.emit('pageshow');
     assert.equal(warns(), true);

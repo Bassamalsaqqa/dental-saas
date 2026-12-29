@@ -12,7 +12,9 @@
 <?php $bookingIntake = empty($selected_patient) && empty($examination_id) && empty($clinical_procedure_id);
 $errors = [];
 $editing=false; $appointment=[]; $requested_date=$dialogDefaultDate; include APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?>
-</div><footer><a class="button secondary" href="<?= esc(workflow_context_url('appointment/create?date='.rawurlencode($dialogDefaultDate), $bookingReturn),'attr') ?>"><?= esc(lang('UI.openFullPage')) ?></a><div><button type="button" class="button secondary" data-intake-close><?= esc(lang('Studio.cancel')) ?></button><?php if (!$needsSetup): ?><button class="button primary" type="submit"><?= esc(lang('Studio.book')) ?></button><?php endif ?></div></footer></form>
+</div><footer><a class="button secondary" href="<?= esc(workflow_context_url('appointment/create?date='.rawurlencode($dialogDefaultDate), $bookingReturn),'attr') ?>"><?= esc(lang('UI.openFullPage')) ?></a>
+<button type="button" class="button secondary" hidden data-expand-booking="<?= esc(lang('Studio.expandBooking'), 'attr') ?>" data-compact="<?= esc(lang('Studio.compactBooking'), 'attr') ?>"><?= esc(lang('Studio.expandBooking')) ?></button>
+<div><button type="button" class="button secondary" data-intake-close><?= esc(lang('Studio.cancel')) ?></button><?php if (!$needsSetup): ?><button class="button primary" type="submit"><?= esc(lang('Studio.book')) ?></button><?php endif ?></div></footer></form>
 <section class="studio-create-discard" data-create-discard hidden aria-labelledby="booking-discard-title"><h3 id="booking-discard-title"><?= esc(lang('Studio.discardTitle')) ?></h3><p><?= esc(lang('Studio.discardHelp')) ?></p><div><button class="button secondary" type="button" data-intake-keep><?= esc(lang('Studio.keepEditing')) ?></button><button class="button destructive" type="button" data-intake-discard><?= esc(lang('Studio.discardChanges')) ?></button></div></section>
 <section class="studio-create-success" data-create-success hidden tabindex="-1" aria-labelledby="booking-created-title">
     <h3 id="booking-created-title"><?= esc(lang('Studio.bookingCreatedInPlace')) ?></h3>

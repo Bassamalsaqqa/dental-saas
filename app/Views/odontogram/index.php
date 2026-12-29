@@ -132,7 +132,6 @@ $contractCreateUrl = $isExaminationChart
     <section class="chart-condition-records">
         <header>
             <h2><?= esc(lang('Studio.chartConditionRecords')) ?></h2>
-            <p><?= esc(lang('Studio.chartRecordedConditionsHelp')) ?></p>
         </header>
         <div class="chart-table-scroll grid-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartConditionRecords'), 'attr') ?>">
             <table class="studio-grid chart-condition-table" data-stack-records data-grid-widths="9,7,13,12,19,17,12,11">

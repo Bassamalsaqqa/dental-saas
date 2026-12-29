@@ -40,11 +40,48 @@ function enhance(root){[...(root.matches?.('input[type=password]')?[root]:[]),..
  });}
 
 // Native navigation forms: pending feedback after validation/other handlers; never disable successful form fields.
-const submissions=new Map();
-// Native forms managed by studio-forms.js already lock repeated submissions.
-document.addEventListener('submit',event=>{const form=event.target;
-if(form.matches('form[data-clinical-print][target="_blank"]'))return;
-if(form.method.toLowerCase()!=='post'||form.closest('dialog')||form.matches('[data-patient-create-form][data-pending-text],[data-unsaved-form][data-prevent-repeat][data-pending-text]'))return;if(submissions.has(form)){event.preventDefault();event.stopImmediatePropagation();return;}setTimeout(()=>{if(event.defaultPrevented||submissions.has(form))return;const button=event.submitter;if(!button||button.querySelector('input'))return;submissions.set(form,{button,nodes:[...button.childNodes],label:button.getAttribute('aria-label')});form.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');button.textContent=config.dataset.pending;},0);},true);
-window.addEventListener('pageshow',()=>{submissions.forEach(({button,nodes,label},form)=>{button.replaceChildren(...nodes);button.removeAttribute('aria-disabled');if(label!==null)button.setAttribute('aria-label',label);form.removeAttribute('aria-busy');});submissions.clear();});
+const submissions = new Map();
+document.addEventListener('submit', event => {
+    const form = event.target;
+    // A successful field named "method" shadows HTMLFormElement.method.
+    const method = event.submitter?.getAttribute('formmethod') || form.getAttribute('method') || 'get';
+    if (method.toLowerCase() !== 'post' || form.closest('dialog') ||
+        form.matches('form[data-clinical-print][target="_blank"], [data-patient-create-form][data-pending-text], [data-unsaved-form][data-prevent-repeat][data-pending-text]')) return;
+    const button = event.submitter;
+    const pending = submissions.get(form);
+    if (pending && !pending.event.defaultPrevented) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+    }
+    if (!button || button.querySelector('input')) return;
+    // Guard same-tick repeats, but leave confirmation and validation handlers in charge.
+    const entry = {event, button};
+    submissions.set(form, entry);
+    setTimeout(() => {
+        if (submissions.get(form) !== entry) return;
+        if (event.defaultPrevented) {
+            submissions.delete(form);
+            return;
+        }
+        entry.nodes = [...button.childNodes];
+        entry.disabled = button.getAttribute('aria-disabled');
+        entry.busy = form.getAttribute('aria-busy');
+        form.setAttribute('aria-busy', 'true');
+        button.setAttribute('aria-disabled', 'true');
+        button.textContent = config.dataset.pending;
+    }, 0);
+}, true);
+window.addEventListener('pageshow', () => {
+    const restore = (target, name, value) => value === null
+        ? target.removeAttribute(name) : target.setAttribute(name, value);
+    submissions.forEach(({button, nodes, disabled, busy}, form) => {
+        if (!nodes) return;
+        button.replaceChildren(...nodes);
+        restore(button, 'aria-disabled', disabled);
+        restore(form, 'aria-busy', busy);
+    });
+    submissions.clear();
+});
  enhance(document);new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1&&!node.closest('.studio-password'))enhance(node);}).observe(document.body,{childList:true,subtree:true});
 })();

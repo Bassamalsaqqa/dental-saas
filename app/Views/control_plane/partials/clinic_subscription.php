@@ -8,7 +8,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
     <?php endforeach ?>
 <?php };
 ?>
-<section id="clinic-subscription" class="form-section" tabindex="-1">
+<section id="clinic-subscription" data-retry="<?= esc($platformOutcome['retryOperation'] ?? '', 'attr') ?>" class="form-section" tabindex="-1">
     <header>
         <h2><?= $cl('Subscription') ?></h2>
         <span class="clinic-state<?= $grace ? ' needs-attention' : '' ?>"><?= $termStatus ?></span>
@@ -63,10 +63,17 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                 <label for="clinic-duration"><?= $cl($renew ? 'NewTerm' : 'Duration') ?></label>
                 <select id="clinic-duration" name="duration" required>
                     <option value=""><?= $cl('ChooseTerm') ?></option>
-                    <option value="monthly"><?= $cl('Month') ?></option>
-                    <option value="yearly"><?= $cl('Year') ?></option>
+                    <?php foreach (['monthly'=>'Month', 'yearly'=>'Year'] as $period=>$label):
+                        // Only an existing finite end is an exact base. Renewals start at commit time.
+                        $end = !$renew && isset($subscription['end_at'])
+                            ? ClinicSubscriptionModel::resolveEndAt($period, $subscription['end_at']) : null;
+                    ?>
+                        <option value="<?= $period ?>" data-term-end="<?= esc(is_string($end) ? $end : '', 'attr') ?>"><?= $cl($label) ?></option>
+                    <?php endforeach ?>
                 </select>
             </div>
+            <p class="clinic-note" role="status" data-term-projection data-term-label="<?= $cl('NextEnd') ?>"
+               data-local-label="<?= $cl('DeviceDate') ?>" data-relative="<?= $cl('TermOnSave') ?>" hidden></p>
             <?php $clinicEnd($extendLabel); ?>
         </div>
         <?php if (isset($subscription['grace_days'], $subscription['end_at'])): ?>

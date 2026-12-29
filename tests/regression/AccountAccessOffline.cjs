@@ -1,7 +1,7 @@
 // From the repository root with playwright-core installed and CHROMIUM set. No server or sign-in.
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 
 const origin = 'https://desk.invalid';
 const assets = new Map(['css/studio-fonts.css', 'css/studio-theme.css', 'css/studio-access.css', 'css/studio-scale.css', 'js/studio-access.js']
@@ -104,6 +104,31 @@ async function checkScreen(browser, locale, view, error) {
             if (error) assert.equal(await main.locator('form').count(), 0);
             else assert(await main.getByRole('form', {name}).getByRole('button', {name}).isVisible());
         }
+        if (view === 'reset_password' && !error) {
+            const result = await page.evaluate(async () => {
+                const form = document.createElement('form');
+                form.method = 'POST';
+                const field = document.createElement('select');
+                field.name = 'method';
+                field.append(new Option('Cash', 'cash'));
+                const button = document.createElement('button');
+                button.textContent = 'Continue';
+                form.append(field, button);
+                document.body.append(form);
+                const send = () => form.dispatchEvent(new SubmitEvent('submit', {
+                    bubbles:true, cancelable:true, submitter:button
+                }));
+                form.addEventListener('submit', event => event.preventDefault(), {once:true});
+                const sequence = [form.method === field, send(), send(), send()];
+                await new Promise(resolve => setTimeout(resolve, 20));
+                sequence.push(form.getAttribute('aria-busy'), send(), new FormData(form).get('method'));
+                window.dispatchEvent(new Event('pageshow'));
+                sequence.push(form.getAttribute('aria-busy'), button.textContent);
+                form.remove();
+                return sequence;
+            });
+            assert.deepEqual(result, [true, false, true, false, 'true', false, 'cash', null, 'Continue']);
+        }
         await checkLayout(page, label);
         assert.deepEqual(issues, []);
     } catch (err) {
@@ -115,8 +140,7 @@ async function checkScreen(browser, locale, view, error) {
 
 (async () => {
     assert(process.env.CHROMIUM, 'Set CHROMIUM to an installed Chromium executable');
-    const browser = await chromium.launch({executablePath:process.env.CHROMIUM, chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['en', 'ar']) {
             for (const view of ['reset_password', 'account_result', 'activate']) {

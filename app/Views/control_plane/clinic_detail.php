@@ -27,7 +27,7 @@ echo '<footer>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-clinic.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-clinic.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<header id="clinic-support" class="page-title-row clinic-heading">
+<header class="page-title-row clinic-heading">
     <div>
         <h1><bdi><?= esc($clinic['name']) ?></bdi></h1>
         <p><?= $clinicState($clinic['status'] ?? 'inactive') ?> · <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi>
@@ -35,17 +35,6 @@ echo '<footer>
         </p>
     </div>
     <a class="button secondary clinic-back" href="<?= base_url('controlplane/clinics') ?>"><?= $studioIcon('clinic') ?><?= $cl('Clinics') ?></a>
-    <?php if (($can_impersonate ?? false) === true): ?>
-        <?php $clinicForm('controlplane/impersonate', $cl('EnterClinic')); ?>
-        <input type="hidden" name="clinic_id" value="<?= (int) $clinic['id'] ?>">
-        <input type="hidden" name="return_detail" value="1">
-        <p data-review-note><?= $cl('SupportHelp') ?></p>
-        <?php $clinicEnd($cl('EnterClinic')); ?>
-    <?php else: ?>
-        <a class="button secondary" href="#clinic-<?= ($clinic['status'] ?? '') === 'active' ? 'subscription' : 'lifecycle' ?>">
-            <?= $cl('EnterClinic') ?> · <?= esc(lang('UI.settingsUnavailable')) ?>
-        </a>
-    <?php endif ?>
     <?php if (!empty($supportVisit)): ?>
         <form class="studio-form" action="<?= base_url($clinicRoute.'/support') ?>" method="post">
             <?= csrf_field() ?>
@@ -55,12 +44,6 @@ echo '<footer>
                 · <?= $cl('ReviewUntil') ?> <bdi dir="ltr"><?= gmdate('Y-m-d H:i:s', $supportVisit['expires']) ?> UTC</bdi></p>
             <button class="button secondary" name="action" value="check"><?= $cl('ReviewFailed') ?></button>
             <button class="button secondary" name="action" value="end"><?= $cl('ReviewExit') ?></button>
-        </form>
-    <?php elseif (!empty($can_review)): ?>
-        <form class="studio-form clinic-support-start" action="<?= base_url($clinicRoute.'/support') ?>" method="post">
-            <?= csrf_field() ?>
-            <button class="button secondary" name="action" value="start" aria-describedby="clinic-review-scope"><?= $cl('ReviewSupport') ?></button>
-            <p id="clinic-review-scope" class="form-help"><?= $cl('ReviewScope') ?></p>
         </form>
     <?php endif ?>
 </header>

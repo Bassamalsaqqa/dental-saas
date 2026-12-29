@@ -166,13 +166,47 @@ try {
     for (const name of select.dataset.pickerFields?.split(' ') || []) {
         url.searchParams.set(name, select.form.elements.namedItem(name).value);
     }
-    url.searchParams.set('q',window.StudioDigits?.(searchTerm) ?? searchTerm);url.searchParams.set('limit','5');url.searchParams.set('page',String(page));const response=await fetch(url,{credentials:'same-origin',headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest'},signal:pending.signal});if(request!==version||!select.isConnected)return;failureStatus = response.redirected && new URL(response.url).pathname.includes('/auth/') ? 401 : response.status;
-    if (failureStatus === 401 || failureStatus === 403) throw Error('Search denied');
-    const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('Lookup unavailable');if(request!==version)return;
+    let data;
+    if (patient && window.StudioPatients?.find) {
+        const result = await window.StudioPatients.find(url.href, searchTerm, pending.signal, page);
+        data = {results:result.rows, pagination:{more:result.more}};
+    } else {
+        url.searchParams.set('q',window.StudioDigits?.(searchTerm) ?? searchTerm);
+        url.searchParams.set('limit','5');
+        url.searchParams.set('page',String(page));
+        const response = await fetch(url,{credentials:'same-origin',headers:{...window.StudioHeaders,
+            'X-Requested-With':'XMLHttpRequest'},signal:pending.signal});
+        failureStatus = response.redirected && new URL(response.url).pathname.includes('/auth/') ? 401 : response.status;
+        if (failureStatus === 401 || failureStatus === 403) throw Error('Search denied');
+        data = await response.json();
+        if (!response.ok || !Array.isArray(data.results)) throw Error('Lookup unavailable');
+    }
+    if (request !== version || !select.isConnected) return;
 choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)>0) ||
     (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*(?:-[a-f0-9]{64})?$/.test(r.id)));
 if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult), openingKey);
-}catch(error){if(error.name==='AbortError'||request!==version)return;denied = failureStatus === 403;status.textContent=window.searchRecovery(failureStatus);retry.hidden=failureStatus===403;position();}}
+} catch (error) {
+    if (error.name === 'AbortError' || request !== version) return;
+    if (error.message === 'denied') failureStatus = 403;
+    denied = failureStatus === 403;
+    status.textContent = window.searchRecovery(failureStatus);
+    retry.hidden = denied;
+    position();
+}}
+if (patient) document.addEventListener('studio:retire-patient-choices', () => {
+    close();
+    choices = [];
+    activeIndex = -1;
+    list.replaceChildren();
+    prev.hidden = next.hidden = retry.hidden = true;
+    searchTerm = '';
+    status.textContent = '';
+    // Never restore a withdrawn patient choice into a pending replacement.
+    if (previousPatient !== null) {
+        previousPatient = null;
+        sync();
+    }
+});
 if (local) select.addEventListener('studio:choices', () => {
     localOptions = readOptions();
     if (expanded) load();

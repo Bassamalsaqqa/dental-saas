@@ -64,7 +64,7 @@ function editor(recovered, {invalidField, unavailable = false} = {}) {
         el.focus = () => { document.activeElement = el; };
         el.getClientRects = () => [{}];
     }
-    const context = vm.createContext({window,document,queueMicrotask});
+    const context = vm.createContext({window,document,queueMicrotask, setTimeout});
     for (const name of ['studio-forms.js','studio-whatsapp-ops.js']) {
         if (name === 'studio-forms.js' && !view.includes(name)) continue;
         vm.runInContext(read('public/assets/js/' + name), context, {filename:name});
@@ -163,10 +163,10 @@ test('cancelled review keeps the guard and deliberate review does not prompt', a
     const {form,fields,warns,window} = editor(true);
     fields.message.value = 'Corrected';
     form.emit('submit', {defaultPrevented:true});
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
     assert.ok(warns());
     assert.equal(form.emit('submit'), false);
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(warns(), false);
     window.emit('pageshow', {persisted:true});
     assert.ok(warns());

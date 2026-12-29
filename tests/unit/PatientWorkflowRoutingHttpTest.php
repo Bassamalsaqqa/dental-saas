@@ -109,6 +109,34 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             ->post($url, $data + [$config->tokenName => $hash]);
     }
 
+    public function testPatientWorkspaceHidesRestrictedSectionsEvenOnDeepLink(): void
+    {
+        $path = '/patient/' . $this->patient;
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            foreach (['', '?tab=examinations', '?tab=finances'] as $query) {
+                $page = $this->withSession()->get($path . $query);
+                $page->assertOK();
+                self::assertFalse(has_permission('examinations', 'view'));
+                self::assertFalse(has_permission('finance', 'view'));
+                $document = new \DOMDocument();
+                self::assertTrue($document->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+                $xpath = new \DOMXPath($document);
+                foreach (['examinations', 'finances'] as $section) {
+                    self::assertSame(0, $xpath->query("//*[@id='$section-tab' or @id='$section-content' or @data-patient-tab='$section']")->length, $section . $query);
+                }
+                self::assertSame(1, $xpath->query("//*[@id='appointments-tab']")->length);
+                self::assertSame(1, $xpath->query("//*[@id='details-tab']")->length);
+            }
+        }
+        $this->grantPermission('examinations', 'view');
+        $this->login();
+        $page = $this->withSession()->get($path . '?tab=examinations');
+        $page->assertOK();
+        self::assertStringContainsString('id="examinations-tab"', $page->getBody());
+        self::assertStringContainsString('id="examinations-content"', $page->getBody());
+    }
+
     public function testAccessValidationKeepsOnlyIdentityAndFocusInBothLanguages(): void
     {
         // Only malformed input is posted. No authentication, delivery or account change should run.

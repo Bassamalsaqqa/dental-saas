@@ -79,14 +79,28 @@ window.initStudioFinanceEntry=(root=document)=>{
     payee.value = payee.readOnly ? supplier.selectedOptions[0].textContent.trim() : manualName;
   }
 
-  function syncCategory(){
+  function clearPayeeLink(field) {
+    if (!field?.value) return;
+    field.value = '';
+    field.dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  function syncCategory(event){
     if(!category)return;
     const isSal=category.value==='salaries';
     if(employee){
+      // Never carry a linked payee into a different kind of expense.
+      // Synchronize the visible picker as well as the submitted select.
+      if (event?.target === category) {
+        if (isSal) clearPayeeLink(supplier);
+        else clearPayeeLink(employee);
+      }
       const linked=isSal&&Boolean(employee.value);
+      if (linked) clearPayeeLink(supplier);
       employee.disabled=!isSal;
       employeeField.hidden=!isSal;
       payee.disabled=linked;
+      const manualField = payee.closest('.form-field');
+      if (manualField) manualField.hidden = linked;
       payee.required=!linked;
       if(supplier)supplier.disabled=linked;
     }

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'action_clinic_switch' => 'Switched clinic',
     'startBefore' => 'Start before change',
     'endBefore' => 'End before change',
     'startAfter' => 'Start after change',

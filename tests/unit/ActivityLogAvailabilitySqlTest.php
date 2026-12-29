@@ -57,6 +57,9 @@ final class ActivityLogAvailabilitySqlTest extends PhaseBFixture
         }
         parent::setUp();
 
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json' => '{"exports":{"enabled":true}}',
+        ]);
         $this->setting('currency', 'ILS');
         $this->grantModuleAction($this->role, 'activity_log', 'view');
         $this->grantModuleAction($this->role, 'finance', 'view');
@@ -136,6 +139,25 @@ final class ActivityLogAvailabilitySqlTest extends PhaseBFixture
         self::assertSame([$this->localFinanceId => $this->localFinanceId], array_map('intval', $financeOnly['finance'] ?? []));
     }
 
+    private function exportedCsv(string $query = ''): string
+    {
+        $response = $this->get('/activity-log/export' . $query);
+        $response->assertStatus(200);
+        self::assertStringStartsWith('text/csv', $response->response()->getHeaderLine('Content-Type'));
+        return (string) $response->response()->getBody();
+    }
+
+    public function testActivityPermissionWithoutPlanExportGrantCannotExport(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update(['features_json'=>'{}']);
+        $this->login('en');
+        foreach (['', '?format=readable'] as $format) {
+            $result = $this->withSession(session()->get())->get('/activity-log/export' . $format);
+            $result->assertRedirectTo(base_url('activity-log'));
+            self::assertSame('', $result->response()->getHeaderLine('Content-Disposition'));
+        }
+    }
+
     public function testAuthorizedRoleSeesOnlyClinicOwnedTransferAndFinanceDetailsInApiAndCsv(): void
     {
         foreach (['en', 'ar'] as $locale) {
@@ -189,8 +211,8 @@ final class ActivityLogAvailabilitySqlTest extends PhaseBFixture
             }
 
             $encodedApi = json_encode($payload, JSON_THROW_ON_ERROR);
-            $readableCsv = (string) $this->get('/activity-log/export?format=readable')->response()->getBody();
-            $standardCsv = (string) $this->get('/activity-log/export')->response()->getBody();
+            $readableCsv = $this->exportedCsv('?format=readable');
+            $standardCsv = $this->exportedCsv();
             foreach ([$encodedApi, $readableCsv, $standardCsv] as $output) {
                 foreach (['PRIVATE-KEY', 'PRIVATE-HASH', 'PRIVATE-NOTE', '777.00', '888.00', '555.00', '666.00', 'FOREIGN-TRF', 'FOREIGN-FIN', 'UNKNOWN-TRF', 'UNKNOWN-FIN'] as $forbidden) {
                     self::assertStringNotContainsString($forbidden, $output);
@@ -229,8 +251,8 @@ final class ActivityLogAvailabilitySqlTest extends PhaseBFixture
             }
 
             $encodedApi = json_encode($payload, JSON_THROW_ON_ERROR);
-            $readableCsv = (string) $this->get('/activity-log/export?format=readable')->response()->getBody();
-            $standardCsv = (string) $this->get('/activity-log/export')->response()->getBody();
+            $readableCsv = $this->exportedCsv('?format=readable');
+            $standardCsv = $this->exportedCsv();
             foreach ([$encodedApi, $readableCsv, $standardCsv] as $output) {
                 foreach ([
                     '300.00', '120.00', '45.00', '150.00', '30.00', '777.00', '888.00', '555.00', '666.00',

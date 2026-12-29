@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Controllers\Api;
 
 use App\Controllers\Api\V1\Search as V1Search;
+use App\Libraries\PatientHistoryReturn;
+use App\Libraries\StudioContext;
 
 /**
  * First-Party Session Search Controller
@@ -14,6 +16,37 @@ use App\Controllers\Api\V1\Search as V1Search;
  */
 class Search extends V1Search
 {
+    public function patients()
+    {
+        $operation = $this->request->getGet('studio');
+        if (!in_array($operation, ['browse', 'picker', 'verify', 'resume'], true)) {
+            return parent::patients();
+        }
+        // All reads, including a delayed response check, go through the same
+        // membership and patients.view route filters. Never cache patient lists.
+        $this->response->noCache();
+        if (!$this->request->hasHeader('X-Studio-Context') || StudioContext::stale($this->request)) {
+            return $this->response->setStatusCode(403)->setJSON(['error'=>['code'=>'tenant_context_changed']]);
+        }
+        if ($operation === 'verify') {
+            return $this->response->setJSON(['current'=>true]);
+        }
+        if ($operation === 'resume') {
+            $term = PatientHistoryReturn::toolbarSearch(session(), $this->request->getGet('ref'));
+            return $this->response->setJSON(['term'=>$term]);
+        }
+        $response = parent::patients();
+        if ($response->getStatusCode() === 200) {
+            $response->setHeader('X-Studio-Search', 'current');
+            $query = $this->request->getGet('q');
+            if ($operation === 'browse' && is_string($query)) {
+                $ref = PatientHistoryReturn::rememberToolbarSearch(session(), $query);
+                if ($ref) $response->setHeader('X-Studio-Search-Ref', $ref);
+            }
+        }
+        return $response;
+    }
+
     protected function patientResult(array $patient): array
     {
         return parent::patientResult($patient) + ['patient_code' => (string) ($patient['patient_id'] ?? '')];

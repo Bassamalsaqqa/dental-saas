@@ -72,3 +72,19 @@
     #patient-intake-dialog>form { flex:none; overflow:visible }
     #patient-intake-dialog .studio-create-dialog-body { overflow:visible }
 }
+
+#booking-create-dialog.is-expanded[open] {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+}
+#booking-create-dialog.is-expanded > form { flex: 1; }
+#booking-create-dialog.is-expanded .studio-create-dialog-body { flex: 1; }
+#booking-create-dialog.is-expanded > header,
+#booking-create-dialog.is-expanded .studio-create-dialog-body,
+#booking-create-dialog.is-expanded form > footer {
+    padding-inline: max(16px, (100% - 68rem) / 2);
+}

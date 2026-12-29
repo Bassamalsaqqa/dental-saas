@@ -15,10 +15,11 @@ form.addEventListener('studio:form-saved', () => {
     form.removeAttribute('data-recovered');
     original = snapshot();
 });
-window.addEventListener('beforeunload',e=>{if(dirty()&&!leaving){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(dirty()&&!leaving&&!submitting()){e.preventDefault();e.returnValue='';}});
 const pendingText=form.dataset.pendingText;
-const nativePending=form.matches('[data-patient-create-form],[data-prevent-repeat]')&&form.method.toLowerCase()==='post'&&Boolean(pendingText);
+const nativePending=form.matches('[data-patient-create-form],[data-prevent-repeat]')&&(form.getAttribute('method') || 'get').toLowerCase()==='post'&&Boolean(pendingText);
 let activeSubmission=null,submissionEvent=null;
+const submitting=()=>activeSubmission || (submissionEvent && !submissionEvent.defaultPrevented);
 const restoreAttribute=(element,name,value)=>{if(value===null)element.removeAttribute(name);else element.setAttribute(name,value);};
 const restorePendingState=()=>{
     if(!activeSubmission)return;
@@ -33,15 +34,17 @@ const restorePendingState=()=>{
     activeSubmission=null;
 };
 form.addEventListener('submit',e=>{
-    if(nativePending&&(activeSubmission||submissionEvent)){
+    if(nativePending&&submitting()){
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
     }
-    if(nativePending)submissionEvent=e;
-    // Later field/form/document handlers may still cancel this event.
-    queueMicrotask(()=>{
-        if(submissionEvent===e)submissionEvent=null;
+    submissionEvent=e;
+    // Native clicks can flush microtasks between submit listeners. Wait for
+    // the whole dispatch, and ignore callbacks superseded by retry or Back.
+    setTimeout(()=>{
+        if(submissionEvent!==e)return;
+        submissionEvent=null;
         if(e.defaultPrevented)return;
         leaving=true;
         if(!nativePending)return;
@@ -67,13 +70,13 @@ form.addEventListener('submit',e=>{
 });
 form.addEventListener('click',e=>{
     const btn=e.target.closest('button[type="submit"]');
-    if(nativePending&&btn&&(activeSubmission||submissionEvent)){
+    if(nativePending&&btn&&submitting()){
         e.preventDefault();
         e.stopImmediatePropagation();
     }
 },true);
 form.addEventListener('keydown',e=>{
-    if((e.key==='Enter'||e.key===' ')&&nativePending&&(activeSubmission||submissionEvent)){
+    if((e.key==='Enter'||e.key===' ')&&nativePending&&submitting()){
         const btn=e.target.closest('button[type="submit"]');
         if(btn){
             e.preventDefault();
@@ -90,7 +93,7 @@ document.addEventListener('click', event => {
         return;
     }
     if (link.closest('[data-phone-search]') && form.contains(link)) {
-        if (activeSubmission || submissionEvent) { event.preventDefault(); return; }
+        if (submitting()) { event.preventDefault(); return; }
         const answered = JSON.parse(snapshot()).some(([name,value]) => name !== 'phone' && value);
         if (!answered) { leaving = true; return; }
     }

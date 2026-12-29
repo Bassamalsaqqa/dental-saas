@@ -1,4 +1,15 @@
 <section id="clinic-overview" tabindex="-1" aria-label="<?= $cl('Overview') ?>">
+    <section class="clinic-plan">
+        <div class="studio-contour">
+            <?= $cl('Subscription') ?>
+            <h2><bdi><?= esc($plan_name ?? '—') ?></bdi></h2>
+            <span><?= $termStatus ?></span>
+        </div>
+        <?php if ($subscription): ?>
+            <div><strong><?= $studioIcon('calendar') ?><?= $cl('End') ?></strong> <?php $displayDate('end_at') ?></div>
+        <?php endif ?>
+        <a class="button primary" href="#clinic-subscription"><?= $studioIcon('calendar') ?><?= $activeTerm && !empty($subscription['id']) ? $extendLabel : $cl('Subscription') ?></a>
+    </section>
     <div class="clinic-summary">
         <section class="form-section">
             <header>
@@ -45,15 +56,24 @@
             </a>
         </div>
     </div>
-    <section class="clinic-plan">
-        <div class="studio-contour">
-            <?= $cl('Subscription') ?>
-            <h2><bdi><?= esc($plan_name ?? '—') ?></bdi></h2>
-            <span><?= $termStatus ?></span>
-        </div>
-        <?php if ($subscription): ?>
-            <div><strong><?= $studioIcon('calendar') ?><?= $cl('End') ?></strong> <?php $displayDate('end_at') ?></div>
-        <?php endif ?>
-        <a class="button primary" href="#clinic-subscription"><?= $studioIcon('calendar') ?><?= $activeTerm && !empty($subscription['id']) ? $extendLabel : $cl('Subscription') ?></a>
-    </section>
+    <div id="clinic-support" tabindex="-1">
+    <?php if (($can_impersonate ?? false) === true): ?>
+        <?php $clinicForm('controlplane/impersonate', $cl('EnterClinic')); ?>
+        <input type="hidden" name="clinic_id" value="<?= (int) $clinic['id'] ?>">
+        <input type="hidden" name="return_detail" value="1">
+        <p data-review-note><?= $cl('SupportHelp') ?></p>
+        <?php $clinicEnd($cl('EnterClinic')); ?>
+    <?php else: ?>
+        <a class="button secondary" href="#clinic-<?= ($clinic['status'] ?? '') === 'active' ? 'subscription' : 'lifecycle' ?>">
+            <?= $cl('EnterClinic') ?> · <?= esc(lang('UI.settingsUnavailable')) ?>
+        </a>
+    <?php endif ?>
+    <?php if (empty($supportVisit) && !empty($can_review)): ?>
+        <form class="studio-form clinic-support-start" action="<?= base_url($clinicRoute.'/support') ?>" method="post">
+            <?= csrf_field() ?>
+            <button class="button secondary" name="action" value="start" aria-describedby="clinic-review-scope"><?= $cl('ReviewSupport') ?></button>
+            <p id="clinic-review-scope" class="form-help"><?= $cl('ReviewScope') ?></p>
+        </form>
+    <?php endif ?>
+    </div>
 </section>

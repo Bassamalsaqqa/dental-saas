@@ -85,6 +85,7 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         try {
             $this->assertNotFalse($channelModel->setConfig($clinicId, 'whatsapp', [
                 'api_version' => 'v22.0',
+                'phone_number_id' => '1234567890',
             ], true));
             $this->assertNotFalse($secretModel->setSecret('wa_phone_number_id', '1234567890', $operator['user_id'], 'phpunit'));
             $this->assertTrue($settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TEMPLATES, [

@@ -92,9 +92,14 @@ for (const [selector, property] of [
 ]) {
     const element = $(selector);
     if (element && window.ResizeObserver) {
-        new ResizeObserver(() => {
-            document.documentElement.style.setProperty(property, element.offsetHeight + 'px');
-        }).observe(element);
+        const rootStyle = document.documentElement.style;
+        const measure = () => {
+            const height = element.offsetHeight + 'px';
+            if (rootStyle.getPropertyValue(property) !== height) rootStyle.setProperty(property, height);
+        };
+        // Writing the page inset inside ResizeObserver can resize its own target.
+        new ResizeObserver(() => requestAnimationFrame(measure)).observe(element);
+        measure();
     }
 }
 const dialogOpeners=new WeakMap();
@@ -259,19 +264,36 @@ function appendPatientLabel(container, label, noPhone) {
 }
 // Both intake and the toolbar use the session search. A match is a candidate,
 // never permission to register, open, or act on a patient.
-async function findPatients(endpoint, query, signal, page = 1, limit = 5) {
-    const url = new URL(endpoint, location.origin);
-    url.searchParams.set('q', window.StudioDigits(query.trim()));
-    url.searchParams.set('limit', String(limit));
-    url.searchParams.set('page', String(page));
+async function patientRead(url, signal) {
     const response = await fetch(url, {
-        credentials: 'same-origin', headers: {...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest'}, signal
+        cache:'no-store', credentials: 'same-origin', headers: {...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest'}, signal
     });
     if (response.redirected || [401,403].includes(response.status)) throw new Error('denied');
     if (!response.ok) throw new Error('Search failed');
+    return response;
+}
+async function confirmPatientAccess(endpoint, signal) {
+    const url = new URL(endpoint, location.origin);
+    url.searchParams.set('studio', 'verify');
+    const check = await patientRead(url, signal);
+    if ((await check.json()).current !== true) throw new Error('denied');
+}
+async function findPatients(endpoint, query, signal, page = 1, limit = 5, browse = false) {
+    const url = new URL(endpoint, location.origin);
+    if (context) url.searchParams.set('studio', browse ? 'browse' : 'picker');
+    url.searchParams.set('q', window.StudioDigits(query.trim()));
+    url.searchParams.set('limit', String(limit));
+    url.searchParams.set('page', String(page));
+    const response = await patientRead(url, signal);
     const data = await response.json();
     if (!Array.isArray(data.results)) throw new Error('Search failed');
+    // The initial request could have been authorized before a clinic or role
+    // change. Recheck the same route without querying the patient list twice.
+    if (data.results.length && response.headers?.get('X-Studio-Search') === 'current') {
+        await confirmPatientAccess(endpoint, signal);
+    }
     return {
+        reference: response.headers?.get('X-Studio-Search-Ref'),
         more: !!data.pagination?.more,
         rows: data.results.filter(row => row && /^[1-9]\d*$/.test(String(row.id)) &&
             Number.isSafeInteger(Number(row.id)) && typeof row.text === 'string' && row.text.trim())
@@ -319,7 +341,7 @@ function showPages(page, more) {
     pageNumber.hidden = page <= 1 && !more;
     pageNumber.textContent = pageNumber.dataset.pageLabel.replace('{page}', page);
 }
-function searchPatients(page = 1, paging = false) {
+function searchPatients(page = 1, paging = false, resume = null) {
     stopSearch();
     if (!paging) showPages(1, false);
     if (paging) input.focus({preventScroll:true});
@@ -335,7 +357,9 @@ function searchPatients(page = 1, paging = false) {
         const controller = searchAbort, expiry = setTimeout(() => controller.abort(), 12000);
         searchStop = window.StudioLoading.begin(results, {initial:!results.querySelector('a'), columns:2, rows:3});
         try {
-            const {rows, more} = await findPatients(input.dataset.url, input.value, controller.signal, page, 8);
+            const search = input.closest('dialog');
+            const booking = dialogOpeners.get(search)?.closest('[data-select-for-booking]');
+            const {rows, more, reference} = await findPatients(input.dataset.url, input.value, controller.signal, page, 8, !booking);
             if (version !== searchVersion) return;
             searchStop();
             const followPage = paging && document.activeElement === input;
@@ -346,8 +370,7 @@ function searchPatients(page = 1, paging = false) {
             searchStatus.textContent = searchStatus.dataset.ready;
             results.replaceChildren();
             if (!rows.length) message(results, input.dataset.empty);
-            const search = input.closest('dialog');
-            const booking = dialogOpeners.get(search)?.closest('[data-select-for-booking]');
+            let selected;
             for (const row of rows) {
                 const a = document.createElement(booking ? 'button' : 'a');
                 a.className = 'command-result';
@@ -363,6 +386,14 @@ function searchPatients(page = 1, paging = false) {
                     });
                 } else {
                     a.href = input.dataset.recordBase.replace(/\/$/, '') + '/' + row.id;
+                    if (resume?.id === String(row.id)) selected = a;
+                    a.addEventListener('click', event => {
+                        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+                            || !/^[a-f0-9]{32}$/.test(reference || '')) return;
+                        // No search text, phone or result snapshot in history.
+                        const patientSearch = {context, reference, page, id:String(row.id), top:results.scrollTop};
+                        history.replaceState({...history.state, patientSearch}, '');
+                    });
                 }
                 const symbol = document.createElement('span');
                 symbol.className = 'patient-avatar avatar-tone-1';
@@ -375,8 +406,14 @@ function searchPatients(page = 1, paging = false) {
                 }
                 results.append(a);
             }
-            results.scrollTop = 0;
-            if (followPage && document.activeElement === input) results.querySelector('.command-result')?.focus();
+            results.scrollTop = selected ? resume.top : 0;
+            if (selected) {
+                selected.focus({preventScroll:true});
+                const box = selected.getBoundingClientRect(), list = results.getBoundingClientRect();
+                if (box.top < list.top || box.bottom > list.bottom) selected.scrollIntoView({block:'nearest'});
+            } else if (followPage && !resume && document.activeElement === input) {
+                results.querySelector('.command-result')?.focus();
+            }
         } catch (error) {
             if (version !== searchVersion) return;
             if (error.message === 'denied') {
@@ -412,6 +449,66 @@ $('#search-dialog')?.addEventListener('close', event => {
     stopSearch();
     searchStatus.textContent = '';
     results.removeAttribute('aria-busy');
+    results.replaceChildren();
+});
+function retirePatientChoices() {
+    stopSearch();
+    document.dispatchEvent(new Event('studio:retire-patient-choices'));
+    if (!input) return;
+    input.value = '';
+    if (results.contains(document.activeElement)) input.focus({preventScroll:true});
+    results.replaceChildren();
+    results.removeAttribute('aria-busy');
+    showPages(1, false);
+    if (searchDialog.open) searchStatus.textContent = searchStatus.dataset.denied;
+}
+if (context) {
+    // A new page after a switch also retires open pickers in other tabs.
+    // This channel only invalidates. It cannot select a clinic or grant access.
+    if ('BroadcastChannel' in window) {
+        const visits = new BroadcastChannel('studio-visit');
+        visits.addEventListener('message', event => {
+            if (event.data !== context) retirePatientChoices();
+        });
+        visits.postMessage(context);
+    }
+    window.addEventListener('pagehide', retirePatientChoices);
+    window.addEventListener('focus', async () => {
+        if (!input || !results.childElementCount || !searchDialog.open) return;
+        const version = searchVersion;
+        try {
+            await confirmPatientAccess(input.dataset.url, AbortSignal.timeout(8000));
+        } catch {
+            if (version === searchVersion) retirePatientChoices();
+        }
+    });
+}
+if (input && context) window.addEventListener('pageshow', async event => {
+    const saved = history.state?.patientSearch;
+    if (!saved) return;
+    if (event.persisted && document.querySelector('#directory-panel, .calendar-workspace, #clinical-registry')) return;
+    const state = {...history.state};
+    delete state.patientSearch;
+    history.replaceState(state, '');
+    if (saved.context !== context || !/^[a-f0-9]{32}$/.test(saved.reference)
+        || !Number.isSafeInteger(saved.page) || saved.page < 1) return;
+    const version = searchVersion;
+    const url = new URL(input.dataset.url, location.origin);
+    url.searchParams.set('studio', 'resume');
+    url.searchParams.set('ref', saved.reference);
+    try {
+        const response = await patientRead(url, AbortSignal.timeout(8000));
+        const {term} = await response.json();
+        if (version !== searchVersion || typeof term !== 'string' || document.querySelector('dialog[open]')) return;
+        const trigger = $('[data-dialog="search-dialog"]');
+        if (!trigger) return;
+        dialogOpeners.set(searchDialog, trigger);
+        searchDialog.showModal();
+        input.value = term;
+        searchPatients(saved.page, true, saved);
+    } catch {
+        if (version === searchVersion) retirePatientChoices();
+    }
 });
 const notifications = $('#notification-menu');
 if (notifications) {

@@ -817,7 +817,9 @@ final class FinanceCashReadService
 
         foreach ($invoicePaymentRows as $row) {
             $event = self::settlementEvent($row);
-            if (($account[0] ?? null) === 'patient') {
+            // Keep distinct receipt IDs on statements, print and export. Standalone
+            // transactions still use their own recorded reference.
+            if (($account[0] ?? null) === 'patient' && $event['event_source'] !== 'invoice_settlement') {
                 $event['reference'] = $row['invoice_transaction_id'] ?: lang('Finance.unknown');
             }
             if ($limit !== null) $event['operator'] = (int)($row['created_by'] ?? 0);

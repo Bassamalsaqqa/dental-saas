@@ -14,7 +14,11 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('calendar-fallback').hidden = true;
     document.getElementById('calendar-daily').hidden = true;
     document.querySelector('.calendar-workspace').classList.add('calendar-enhanced');
-    const isCompactViewport = calendarEl.getBoundingClientRect().width < 680;
+    // Seven days, the time gutter and two simultaneous bookings must fit.
+    // Measure the actual column, including a wide sidebar or enlarged type.
+    const useCalendarList = () => calendarEl.getBoundingClientRect().width
+        < 58 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const isCompactViewport = useCalendarList();
     let calendarLayoutCompact = isCompactViewport;
     const getCalendarHeight = function() {
         const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 720;
@@ -283,6 +287,7 @@ document.addEventListener('DOMContentLoaded', function() {
         aspectRatio: 1.45,
         dayMaxEvents: 5,
         eventMinHeight: 22,
+        slotEventOverlap: false,
         moreLinkClick: 'listDay',
         eventDisplay: 'block',
         nowIndicator: true,
@@ -335,7 +340,7 @@ document.addEventListener('DOMContentLoaded', function() {
         clearTimeout(calendarResizeTimer);
         calendarResizeTimer = setTimeout(function() {
             const nextHeight = getCalendarHeight();
-            const compact = calendarEl.getBoundingClientRect().width < 680;
+            const compact = useCalendarList();
             if (compact !== calendarLayoutCompact) {
                 calendar.setOption('headerToolbar',{left:'prev,next today',center:'title',right:modes(compact)});
                 calendarLayoutCompact=compact;
@@ -568,13 +573,20 @@ document.addEventListener('DOMContentLoaded', function() {
 
         const time = document.createElement('div');
         time.className = 'appointment-calendar-event__time';
-        time.textContent = info.timeText || formatEventTime(event.start);
+        time.textContent = info.view?.type === 'timeGridWeek'
+            ? formatEventTime(event.start) : info.timeText || formatEventTime(event.start);
         wrapper.appendChild(time);
 
         const title = document.createElement('div');
         title.className = 'appointment-calendar-event__title';
         title.textContent = event.title || '';
         wrapper.appendChild(title);
+        if (info.view?.type === 'timeGridWeek' && event.extendedProps.room_label) {
+            const room = document.createElement('bdi');
+            room.className = 'appointment-calendar-event__room';
+            room.textContent = event.extendedProps.room_label;
+            wrapper.appendChild(room);
+        }
 
         const meta = document.createElement('div');
         meta.className = 'appointment-calendar-event__meta';

@@ -2889,7 +2889,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'Studio.commandUnknown', 'alert', 'en', 'whatsapp');
 
         $denied = $this->assertClinicNotice($stale, 'UI.subscriptionCode_stale_state');
-        $extend = '//*[@id="clinic-subscription"]//details[@open]//form[contains(@action,"/subscription/extend")]';
+        $extend = '//*[@id="clinic-subscription" and @data-retry="extend"]//form[contains(@action,"/subscription/extend")]';
         $this->assertSame((string) $terms[1]['id'], $denied->evaluate("string($extend//input[@name='expected_subscription_id']/@value)"));
         $switch = $denied->evaluate('string(//a[@data-retry-language and @lang="ar"]/@href)');
         $this->assertSame($path, parse_url($switch, PHP_URL_PATH));
@@ -2941,7 +2941,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->assertSame('active', $current['status']);
         $this->assertNull($current['end_at']);
         $retry = $this->assertSubscriptionFeedback($submit($fields), $clinic, 'SubscriptionReview.retry', 'alert', 'ar');
-        $this->assertSame(1, $retry->query('//*[@id="clinic-subscription"]//details[@open]//input[@name="expected_subscription_review"]')->length);
+        $this->assertSame(1, $retry->query('//*[@id="clinic-subscription" and @data-retry="start"]//form[contains(@action,"/subscription/start")]//input[@name="expected_subscription_review"]')->length);
         $this->assertSame($service->replacementReview($clinic)['revision'],
             $retry->evaluate('string(//*[@id="clinic-subscription"]//input[@name="expected_subscription_review"]/@value)'));
         $this->assertSame($current, $service->replacementReview($clinic)['current']);

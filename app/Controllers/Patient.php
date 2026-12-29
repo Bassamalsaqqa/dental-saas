@@ -1098,7 +1098,7 @@ class Patient extends BaseController
         $access = $permissions->readPermissions($ledgerActor, [
             'remove'=>['patients','delete'], 'edit'=>['finance','edit'],
             'finance'=>['finance','view'], 'balance'=>['finance','patient_balance'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
-            'examine'=>['examinations','create'], 'book'=>['appointments','create'],
+            'examine'=>['examinations','create'], 'examHistory'=>['examinations','view'], 'book'=>['appointments','create'],
         ], patientFinance: true);
         $canViewFinance = $access['finance'];
         $canCreateFinance = $access['bill'];
@@ -1125,6 +1125,7 @@ class Patient extends BaseController
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
                 // The ledger has its own chronology. Load clinical pages when their tab opens.
                 if ($ledgerLoaded) break;
+                if ($section === 'examinations' && !$access['examHistory']) continue;
                 // A complete timeline already contains each section in its canonical order.
                 if ($type !== null && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null) {
                     $historyPages[$section] = [
@@ -1248,6 +1249,11 @@ class Patient extends BaseController
             if ($ledgerLoaded) $patientAccount['allocation_targets'] = $targets;
         }
         unset($moneyTrail['receipt_children']);
+        // The registry resolves the opaque selection under the current actor and clinic.
+        $listRef = $this->request->getGet('list_ref');
+        $listReturn = is_string($listRef) && preg_match('/^[a-f0-9]{32}$/D', $listRef)
+            ? 'patients?list_ref=' . $listRef . '&row=' . (int) $id
+            : null;
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
@@ -1322,7 +1328,7 @@ class Patient extends BaseController
                 (int) $id,
                 $whatsAppIdentity ?? []
             ),
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'patients')
+            'return_to' => $listReturn ?? \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'patients')
                 ?? $this->sanitizeInternalReturnTo(
                 $this->request->getGet('return_to'),
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']

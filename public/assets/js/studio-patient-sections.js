@@ -33,14 +33,25 @@ function rememberContext(tab){
  const ref = content?.dataset.historyRef || content?.querySelector('[data-history-ref]')?.dataset.historyRef;
  const history = /^[a-f0-9]{32}$/.test(ref || '') ? '&history_ref=' + ref : '';
  const target = ledger?.dataset?.ledgerReturn || returnBase + (tab === 'details' ? '' : '?tab=' + encodeURIComponent(tab) + history);
- for(const input of contextInputs)input.value=target;
- function contextual(value){
-  try{const url=new URL(value,location.href);if(url.origin!==location.origin)return value;const previous=url.searchParams.get('return_to');if(previous!==returnBase&&!previous?.startsWith(returnBase+'?tab='))return value;url.searchParams.set('return_to',target);return url.href;}catch(_){return value;}
+ const directory = root.dataset.directoryRef;
+ const editTarget = /^[a-f0-9]{32}$/.test(directory || '')
+  ? target + (target.includes('?') ? '&' : '?') + 'list_ref=' + directory : target;
+ for(const input of contextInputs)input.value=input.hasAttribute('data-profile-edit') ? editTarget : target;
+ function contextual(value, editing = false){
+  try {
+   const url = new URL(value, location.href);
+   if (url.origin !== location.origin) return value;
+   const previous = url.searchParams.get('return_to');
+   if (previous !== returnBase && !previous?.startsWith(returnBase+'?tab=')
+    && !(editing && previous === returnBase+'?list_ref='+directory)) return value;
+   url.searchParams.set('return_to', editing ? editTarget : target);
+   return url.href;
+  } catch { return value; }
  }
  for (const link of contextLinks) {
   // Keep in-page targets relative when switching tabs through history.replaceState().
   const href = link.getAttribute('href');
-  if (href && !href.startsWith('#') && href.includes('return_to=')) link.href = contextual(href);
+  if (href && !href.startsWith('#') && href.includes('return_to=')) link.href = contextual(href, link.hasAttribute('data-profile-edit'));
  }
  for(const row of contextRows)row.dataset.href=contextual(row.dataset.href);
 }

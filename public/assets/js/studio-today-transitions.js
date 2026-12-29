@@ -639,6 +639,13 @@
       }
       if (stage) {
         row.dataset.stage = stage;
+        const late = row.querySelector('.visit-late');
+        if (late && !['scheduled', 'confirmed'].includes(stage)) {
+          const link = late.closest('.visit-link');
+          const description = link.getAttribute('aria-describedby').split(/\s+/).filter(id => id !== late.id);
+          link.setAttribute('aria-describedby', description.join(' '));
+          late.remove();
+        }
         updateRowBadge(row, stage);
       }
       const cell = actionsFor(row);

@@ -448,7 +448,7 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         $db->method('table')->willReturnCallback(function (string $table) use ($opts, $log) {
             $where = [];
             $builder = $this->getMockBuilder(BaseBuilder::class)->disableOriginalConstructor()
-                ->onlyMethods(['select', 'join', 'where', 'groupStart', 'orWhere', 'groupEnd', 'orderBy', 'get', 'getCompiledSelect'])
+                ->onlyMethods(['select', 'join', 'where', 'whereIn', 'groupStart', 'orWhere', 'groupEnd', 'orderBy', 'get', 'getCompiledSelect'])
                 ->getMock();
 
             foreach (['select', 'join', 'groupStart', 'orWhere', 'groupEnd', 'orderBy'] as $chain) {
@@ -460,6 +460,10 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
                 } else {
                     $where[$k] = $v;
                 }
+                return $builder;
+            });
+            $builder->method('whereIn')->willReturnCallback(function ($key, $values) use ($table, $builder, $log) {
+                $log[] = ['table' => $table, 'whereIn' => [$key, $values]];
                 return $builder;
             });
             $builder->method('getCompiledSelect')->willReturn('SELECT compiled_providers FROM clinic_users');
@@ -548,7 +552,8 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
     {
         [$db, $log] = $this->providerDb([
             'settings' => [
-                'scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'clinic_only'],
+                'scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'advanced'],
+                'doctor_room_preferences' => ['setting_type' => 'json', 'setting_value' => '{"11":14,"12":15}'],
             ],
             'roomRows' => [
                 ['id' => 14, 'clinic_id' => 7, 'name' => 'Room A', 'is_active' => 1],
@@ -566,13 +571,17 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         self::assertCount(1, $ctx['rooms']);
         self::assertSame([11, 12], array_column($ctx['providers'], 'user_id'));
         self::assertSame(11, $ctx['providers'][0]['user_id']);
+        self::assertSame(14, $ctx['providers'][0]['preferred_room_id']);
+        self::assertArrayNotHasKey('preferred_room_id', $ctx['providers'][1]);
         self::assertSame([], $ctx['chair_options']);
 
         $events = $log->getArrayCopy();
         $resetCount = count(array_filter($events, static fn($e): bool => $e === 'resetDataCache'));
         self::assertSame(1, $resetCount, 'Room preflight must run at most once per getBookingContext.');
         $settingsReads = array_values(array_filter($events, static fn($e): bool => is_array($e) && ($e['table'] ?? '') === 'settings'));
-        self::assertCount(0, $settingsReads, 'Retired settings must not influence booking.');
+        self::assertSame([
+            ['table' => 'settings', 'where' => ['clinic_id' => 7, 'setting_key' => 'doctor_room_preferences']],
+        ], $settingsReads, 'Only current clinic room preferences may be read. Retired settings must not influence booking.');
         $metaQueries = array_values(array_filter($events, static fn($e): bool => is_array($e) && isset($e['query'])));
         self::assertCount(6, $metaQueries, 'Exactly 6 room preflight metadata queries.');
     }
@@ -709,6 +718,8 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         $locked = (new ProviderDirectoryService($forUpdateDb))->listForClinic(7, true, 19);
         self::assertCount(1, $locked);
         self::assertSame(19, $locked[0]['user_id']);
+        $filters = array_values(array_filter($log->getArrayCopy(), static fn($e): bool => isset($e['whereIn'])));
+        self::assertSame([['table' => 'clinic_users', 'whereIn' => ['users.id', [19]]]], $filters);
         $queries = array_values(array_filter($log->getArrayCopy(), static fn($e): bool => is_array($e) && isset($e['query'])));
         self::assertCount(1, $queries);
         self::assertStringEndsWith(' FOR UPDATE', $queries[0]['query']);
