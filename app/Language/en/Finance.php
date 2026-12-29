@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'multiple_methods' => 'Multiple methods',
+    'no_payment' => 'No active payment',
     'issueWithCredit' => 'Issue invoice and apply credit',
     'creditConfirm' => 'I checked the amounts. Use existing credit only. No new payment will be recorded.',
     'creditLoadFailed' => 'Could not load patient credit.',

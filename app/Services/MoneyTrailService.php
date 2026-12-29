@@ -349,7 +349,7 @@ class MoneyTrailService
         foreach ($rows as $key=>$row) {
             if (isset($ids[$row['id']])) $rows[$key] = self::concealDocument($row);
         }
-        return $rows;
+        return (new ExpenseCorrection($this->db))->withSettlementSources($clinic, $rows);
     }
 
     public static function concealDocument(array $row): array
@@ -595,6 +595,7 @@ class MoneyTrailService
             $model = new \App\Models\FinanceModel($this->db);
             $financeRows = $model->withInvoiceCorrectionBalances($financeRows, $clinicId);
             if ($clinicId > 0) {
+                $financeRows = (new ExpenseCorrection($this->db))->withSettlementSources($clinicId, $financeRows);
                 $children = [];
                 foreach ($paymentRows as $payment) {
                     $children[$payment['finance_id']][] = $payment;

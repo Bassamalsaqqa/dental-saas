@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'multiple_methods' => 'عدة طرق دفع',
+    'no_payment' => 'لا توجد دفعة سارية',
     'issueWithCredit' => 'إصدار الفاتورة واستخدام الرصيد',
     'creditConfirm' => 'راجعت المبالغ. استخدم الرصيد الموجود فقط دون تسجيل دفعة جديدة.',
     'creditLoadFailed' => 'تعذر تحميل رصيد المريض.',

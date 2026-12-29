@@ -131,7 +131,7 @@ $showAdjustments = $recovering || !$cleanZero($value('discount_amount', 0)) || !
         <bdi><?= esc($expense_category_options[$finance['expense_category'] ?? ''] ?? lang('Finance.unknown')) ?></bdi>
         <?php if (!empty($finance['counterparty_name'])): ?> · <bdi><?= esc($finance['counterparty_name']) ?></bdi><?php endif ?>
         · <bdi dir="ltr"><?= esc($finance['transaction_date'] ?? lang('Finance.unknown')) ?></bdi>
-        · <?= esc(\App\Services\FinanceDocumentSummary::method($finance['payment_method'] ?? null)) ?>
+        · <?= esc(\App\Services\FinanceDocumentSummary::method($finance['settlement_method'] ?? $finance['payment_method'] ?? null)) ?>
     </p>
     <?php foreach (['description'=>'description', 'service_details'=>'serviceDetails'] as $name=>$label): ?>
         <?php if (trim((string) ($finance[$name] ?? '')) !== ''): ?>

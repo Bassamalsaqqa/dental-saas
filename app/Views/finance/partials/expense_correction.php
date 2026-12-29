@@ -40,9 +40,10 @@ $plan = $expenseReview['plan'];
     <p><?= $label('reason') ?> · <?= esc($plan['input']['reason']) ?></p>
     <form method="post" action="<?= $endpoint ?>">
         <?php $identity() ?>
+        <input type="hidden" name="preview" value="<?= esc($expenseReview['token'],'attr') ?>">
         <input type="hidden" name="confirm" value="<?= esc($plan['revision'],'attr') ?>">
         <button type="submit" class="button primary"><?= $label($plan['after']?'confirm':'confirmReverse') ?></button>
-        <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id']),'attr') ?>#expense-correction"><?= $label('cancel') ?></a>
+        <button type="submit" class="button secondary" name="cancel" value="1"><?= $label('cancel') ?></button>
     </form>
 <?php else: ?>
     <?php if ($expenseReview['notice']): ?><p role="status"><?= $label($expenseReview['notice']) ?></p><?php endif ?>
@@ -94,7 +95,7 @@ $plan = $expenseReview['plan'];
         <p><?php $reference((int)$change['original_id'],(int)$change['collection_operator']) ?></p>
         <p><?= esc($change['at']) ?> · <?= esc($change['reason']) ?></p>
         <p><?= $label('before') ?> · <?= $summary($change['previous']) ?></p>
-        <p><?= $label('after') ?> · <?= $change['replacement'] ? $summary($change['replacement']) : $label('removed') ?></p>
+        <p><?= $label('after') ?> · <?= $change['replacement'] ? $summary($change['replacement']) : $label('reversed') ?></p>
     <?php endforeach ?>
     </details>
 <?php endif ?>

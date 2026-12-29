@@ -97,7 +97,7 @@ final class PatientLedgerActions
                     $service && $service !== 'other' ? self::label($service) : ''])),
                 'amount'=>(float)$amount * (in_array($type, ['refund','expense'], true) ? -1 : 1),
                 'booked_unit'=>$document['booked_currency'] ?? null,
-                'method_label'=>self::label($document['payment_method'] ?? null),
+                'method_label'=>self::label($document['settlement_method'] ?? $document['payment_method'] ?? null),
                 'status_label'=>!empty($projection['effective']) ? lang($projection['label_key']) : self::label($status),
                 'receipt_status'=>!empty($projection['effective']) ? $projection : null,
             ] + self::date($date);

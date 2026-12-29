@@ -4,7 +4,7 @@
 
 ## December 29 · Settled expense corrections ready for review
 
-The [expense correction evidence](ui-evidence/expense-correction/README.md) covers bilingual manager and platform-visit review, dated cash and supplier statements, unchanged stock, drawer custody, reversal and replay. Installed definitions passed 6 cases / 140 assertions. Expanded fixtures passed 13 cases / 355 assertions. Six standalone finance checks and SaaS guardrails passed. No deployment or migration. Separate future decisions cover vendor refunds, unsupported legacy or foreign amount changes, and release authorization.
+The [expense correction evidence](ui-evidence/expense-correction/README.md) covers bilingual manager and platform-visit review, dated cash and supplier statements, unchanged stock, drawer custody, reversal and replay. [PR #48](https://github.com/Bassamalsaqqa/dental-saas/pull/48) now isolates cancellation and outcomes by preview, derives payment methods from effective postings and verifies two simultaneous confirmations. Installed definitions passed 9 cases / 448 assertions. Expanded fixtures passed 17 cases / 684 assertions. The suites overlap. Chromium completed the English and Arabic manager journeys including Back and reopening. Independent review findings were addressed and rechecked. Six standalone finance checks and SaaS guardrails passed. No deployment or migration. Separate future decisions cover vendor refunds, unsupported legacy or foreign amount changes, and release authorization.
 
 ## December 29 · Desktop header alignment released
 

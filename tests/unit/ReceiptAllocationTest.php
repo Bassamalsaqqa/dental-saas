@@ -735,9 +735,25 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             'receipt_id'=>$source,'operation'=>'void'])->countAllResults());
     }
 
-    #[\PHPUnit\Framework\Attributes\TestWith([false])]
-    #[\PHPUnit\Framework\Attributes\TestWith([true])]
-    public function testExpenseCorrectionRoute(bool $platform): void
+    private function expensePreview(string $route, array $input): array
+    {
+        $url = $this->postFinance($route,$input)->getRedirectUrl();
+        self::assertSame(1,preg_match('/[?]expense_review=([a-f0-9]{32})#expense-correction$/D',$url,$token));
+        $path = dirname($route).'?expense_review='.$token[1];
+        $page = $this->withSession()->withHeaders([])->get($path);
+        $page->assertOK();
+        $html = (string)$page->response()->getBody();
+        self::assertStringContainsString('name="cancel" value="1"', $html);
+        self::assertStringContainsString('name="preview" value="'.$token[1].'"', $html);
+        self::assertSame(1,preg_match('/name="confirm" value="([a-f0-9]{64})"/',$html,$matches));
+        return [['preview'=>$token[1],'confirm'=>$matches[1]],$html,$path];
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false,'en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false,'ar'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true,'en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true,'ar'])]
+    public function testExpenseCorrectionRoute(bool $platform, string $locale): void
     {
         $db=$this->db;
         $day=$this->day();
@@ -753,23 +769,51 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             'amount'=>'75','day'=>$day,'reason'=>'Original slip checked'];
         self::assertFalse((new \App\Services\BookingEvidence($db))->authorized($this->clinic,$this->actor));
         $db->table('roles')->where('id',$this->role)->update(['slug'=>'practice_manager']);
-        foreach (['en','ar'] as $locale) {
-            $this->login($locale);
-            if ($platform && $locale==='ar') {
-                $this->openPlatformVisit($this->platformOperator());
-                session()->set('cp_ui_locale',$locale);
-            }
-            self::assertTrue((new \App\Services\BookingEvidence($db))->authorized($this->clinic,(int)session("user_id")));
-            $page=$this->withSession()->withHeaders(["Accept-Language"=>$locale])->get($path);
-            $page->assertOK();
-            $page->assertSee(lang('ExpenseCorrection.title',[],$locale));
+        $this->login($locale);
+        if ($platform) {
+            $this->openPlatformVisit($this->platformOperator());
+            session()->set('cp_ui_locale',$locale);
         }
-        $this->postFinance($route,$data)->assertRedirect();
-        $page=$this->withSession()->get($path);
-        $page->assertSee(lang('ExpenseCorrection.confirm'));
-        self::assertSame(1,preg_match('/name="confirm" value="([a-f0-9]{64})"/',(string)$page->response()->getBody(),$matches));
-        $this->postFinance($route,['confirm'=>$matches[1]])->assertRedirect();
-        $this->withSession()->get($path)->assertSee(lang('ExpenseCorrection.history'));
+        $label = fn($key)=>lang('ExpenseCorrection.'.$key,[],$locale);
+        $show = fn()=>$this->withSession()->withHeaders(['Accept-Language'=>$locale])->get($path);
+        $show()->assertSee($label('title'));
+        [$cancel,, $oldPath]=$this->expensePreview($route,$data);
+        [$confirm,$html,$confirmationPath]=$this->expensePreview($route,$data);
+        self::assertStringContainsString($label('confirm'),$html);
+        self::assertNotSame($cancel['preview'],$confirm['preview']);
+        $submit = function ($fields) use ($route) {
+            $response=$this->postFinance($route,$fields);
+            $response->assertRedirect();
+            // CI may reuse the response object. Capture each redirect before the next request.
+            return $response->getRedirectUrl();
+        };
+        $follow = function (string $url) {
+            return $this->withSession()->withHeaders([])->get(parse_url($url,PHP_URL_PATH).'?'.parse_url($url,PHP_URL_QUERY));
+        };
+        $follow($submit($cancel+['cancel'=>'1']))->assertSee($label('cancelled'));
+        $this->withSession()->get($oldPath)->assertDontSee($label('confirm'));
+        $follow($submit($cancel))->assertSee($label('cancelled'));
+        [$expired]=$this->expensePreview($route,$data);
+        $keys=array_filter(array_keys(session()->getTempdata()),fn($key)=>str_ends_with($key,$expired['preview']));
+        self::assertCount(1,$keys);
+        $key=reset($keys);
+        session()->setTempdata($key,['expires'=>time()-1]+session($key),900);
+        $follow($submit($expired))->assertSee($label('expired'));
+        $follow($submit($expired+['cancel'=>'1']))->assertSee($label('expired'));
+        self::assertSame(1,$db->table('finance_payments')->where('finance_id',$id)->countAllResults());
+        $this->withSession()->get($confirmationPath)->assertSee($label('confirm'));
+        [$otherTab]=$this->expensePreview($route,$data);
+        $saved=$submit($confirm);
+        $cancelled=$submit($otherTab+['cancel'=>'1']);
+        self::assertStringContainsString($otherTab['preview'],$cancelled);
+        self::assertStringContainsString($confirm['preview'],$saved);
+        foreach ([$saved,$submit($confirm)] as $result) {
+            $page=$follow($result);
+            $page->assertSee($label('saved'));
+            $page->assertSee($label('history'));
+        }
+        $follow($cancelled)->assertSee($label('cancelled'));
+        $this->withSession()->get($confirmationPath)->assertDontSee($label('confirm'));
         $doc=$db->table('finances')->where('id',$id)->get()->getRowArray();
         self::assertSame('25.00',$doc['balance_due']);
         self::assertSame('card',$doc['payment_method']);
@@ -782,6 +826,20 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertSame((int)session('user_id'),(int)$event['user_id']);
             self::assertSame($data['reason'],$proof['reason']);
         }
+        $replacement=$db->table('finance_payments')->where('finance_id',$id)->orderBy('id','DESC')->get()->getRow('id');
+        [$reverse,$preview]=$this->expensePreview($route,['operation'=>'reverse','receipt'=>(string)$replacement,'reason'=>'Duplicate payment']);
+        self::assertStringContainsString($label('confirmReverse'),$preview);
+        $follow($submit($reverse))->assertSee($label('reversed'));
+        $page=$show();
+        $page->assertSee($label('reversed'));
+        $page->assertDontSee($label('removed'));
+        $page->assertSee('Duplicate payment');
+        $page->assertSee(lang('Finance.no_payment',[],$locale));
+        $this->withSession()->get("$path/invoice")->assertSee(lang('Finance.no_payment',[],$locale));
+        $page->assertSee($label('history'));
+        $page->assertDontSee($label('confirmReverse'));
+        $doc=$db->table('finances')->where('id',$id)->get()->getRowArray();
+        self::assertSame(['100.00','0.00','pending'],[$doc['balance_due'],$doc['amount_paid'],$doc['payment_status']]);
     }
 
     public function testExpenseCorrectionPartialSupplierReversalAndRollback(): void
@@ -822,6 +880,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $db->table('finance_payments')->where('finance_id',$id)->orderBy('id')->get()->getResultArray(),
             $db->table('activity_logs')->where(['entity_type'=>'finance','entity_id'=>$id])->countAllResults()];
         $start=$snapshot();
+        $sources=function () use ($db,$clinic,$snapshot) {
+            $row=(new \App\Services\MoneyTrailService($db))->displayDocuments($clinic,[$snapshot()[0]])[0];
+            return [$row['settlement_method'],$row['settlement_account']];
+        };
+        self::assertSame(['cash','safe_cash'],$sources());
         foreach ([['amount'=>'120.01'],['day'=>'2026-02-30'],['reason'=>' '],['account'=>'unknown']] as $invalid) {
             try {$review($invalid+$input);self::fail('Invalid correction accepted');} catch (\DomainException) {}
         }
@@ -843,6 +906,12 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $review($input,$plan['revision']);
         try {$review($other['input'],$other['revision']);self::fail('Competing review accepted');} catch (\DomainException) {}
         self::assertSame('40.00',$snapshot()[0]['balance_due']);
+        self::assertSame(['multiple_methods','multiple_accounts'],$sources());
+        $list=(new \App\Models\FinanceModel($db))->getFinancesByClinic($clinic);
+        self::assertSame('multiple_methods',array_column($list,null,'id')[$id]['settlement_method']);
+        foreach (["finance/$id","finance/$id/invoice","finance/$id/edit"] as $url) {
+            $this->withSession()->get($url)->assertSee(lang('Finance.multiple_methods'));
+        }
         self::assertSame(1,$read($prior)['events_count']);
         self::assertEquals(120,$read($prior)['totals']['ILS']['closing']);
         self::assertEquals(40,$read($day)['totals']['ILS']['closing']);
@@ -850,12 +919,25 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $reverse=['receipt'=>(string)$replacement['id'],'operation'=>'reverse']+$input;
         $review($reverse,$review($reverse)['revision']);
         self::assertSame('120.00',$snapshot()[0]['balance_due']);
+        self::assertSame(['cash','safe_cash'],$sources());
         self::assertSame(1,$read($day)['events_count']);
         self::assertEquals(120,$read($day)['totals']['ILS']['closing']);
         self::assertSame($start[1],array_slice($snapshot()[1],0,2));
         self::assertSame($originalStock,$stock());
         self::assertSame($movement,(int)$snapshot()[0]['source_entity_id']);
         self::assertSame($supplier,(int)$snapshot()[0]['supplier_id']);
+        if ($db->tableExists('api_tokens')) {
+            $token=(new \App\Models\ApiTokenModel())->generateToken($this->actor,'expense-read');
+            foreach (['',"/$id"] as $suffix) {
+                $page=$this->withHeaders(['Authorization'=>'Bearer '.$token,'X-Clinic-Id'=>(string)$clinic])
+                    ->get('/api/v1/finances'.$suffix);
+                $page->assertOK();
+                $rows=json_decode($page->response()->getBody(),true,flags:JSON_THROW_ON_ERROR);
+                $row=$suffix ? $rows : array_column($rows,null,'id')[$id];
+                self::assertSame('cash',$row['settlement_method']);
+                self::assertArrayNotHasKey('settlement_account',$row);
+            }
+        }
     }
 
     public function testExpenseCorrectionSeparatesIdenticalPaymentsByCashier(): void
@@ -881,12 +963,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertStringContainsString("data-payment=\"$pid\" data-operator=\"$actor\"", $page->response()->getBody());
         }
         $pid=$ids[$other];
-        $this->postFinance("$path/expense-correction",['operation'=>'reverse','receipt'=>$pid,'reason'=>'Duplicate'])->assertRedirect();
-        $review=$this->withSession()->get($path)->response()->getBody();
+        [$confirm,$review]=$this->expensePreview("$path/expense-correction",['operation'=>'reverse','receipt'=>$pid,'reason'=>'Duplicate']);
         self::assertStringContainsString("data-payment=\"$pid\" data-operator=\"$other\"",$review);
         self::assertStringContainsString('SecondCashier',$review);
-        self::assertSame(1,preg_match('/name="confirm" value="([a-f0-9]{64})"/',$review,$match));
-        $this->postFinance("$path/expense-correction",['confirm'=>$match[1]])->assertRedirect();
+        $this->postFinance("$path/expense-correction",$confirm)->assertRedirect();
         $cash=new \App\Services\FinanceCashReadService($db);
         $drawer=fn($who)=>array_sum($cash->dailyOwnerReceipts($clinic,$day,drawer:$who)['day']['cash']);
         self::assertSame(-5000,$drawer($this->actor));
@@ -929,6 +1009,48 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0,$cash->ledger($clinic,$day,$day)['summary']['count']);
         self::assertFalse($service->allowed($clinic,$this->actor,['source_entity_type'=>'inventory_usage']+$doc));
         self::assertFalse($service->allowed($this->otherClinic,$this->actor,$doc));
+    }
+
+    public function testExpenseCorrectionCompetingConfirmations(): void
+    {
+        require_once dirname(__DIR__).'/_support/ReceiptAllocationRace.php';
+        $db=$this->db;
+        $clinic=$this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login();
+        $day=$this->day();
+        $id=$this->record(100,true,$day,['transaction_type'=>'expense','patient_id'=>null,
+            'liquidity_account'=>null,'expense_category'=>'miscellaneous']);
+        $source=['clinic_id'=>$clinic,'finance_id'=>$id];
+        $db->table('finance_payments')->insert($source+['created_by'=>$this->actor,
+            'amount'=>100,'currency'=>'ILS','amount_original'=>100,'exchange_rate'=>1,'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash','type'=>'payment','payment_date'=>$day,'created_at'=>$day.' 10:30:00']);
+        $receipt=(string)$db->insertID();
+        $service=new \App\Services\ExpenseCorrection($db);
+        $cash=new \App\Services\FinanceCashReadService($db);
+        $before=$cash->closingBalances($clinic,$day);
+        foreach (['75','90'] as $amount) {
+            $input=['receipt'=>$receipt,'operation'=>'replace','amount'=>$amount,'method'=>'card',
+                'account'=>'bank','day'=>$day,'reason'=>'Verify funding '.$amount];
+            $requests[]=[$input,$service->review($clinic,$this->actor,$id,$input)['revision']];
+        }
+        $results=\Tests\Support\ReceiptAllocationRace::race($db,$clinic,$this->actor,$id,$requests);
+        $winners=array_keys(array_filter($results,fn($r)=>isset($r['after'])));
+        self::assertCount(1,$winners);
+        [$winner]=$winners;
+        self::assertSame(['rejected'=>true],$results[1-$winner]);
+        [$input,$revision]=$requests[$winner];
+        self::assertTrue($service->review($clinic,$this->actor,$id,$input,$revision)['replayed']);
+        $rows=$db->table('finance_payments')->where($source)->orderBy('id')->get()->getResultArray();
+        self::assertSame(['payment','void','payment'],array_column($rows,'type'));
+        self::assertSame([$rows[2]],array_values($service::candidates($rows)));
+        self::assertSame($input['amount'].'.00',$rows[2]['amount']);
+        self::assertCount(1,$service->history($clinic,$id));
+        $after=$cash->closingBalances($clinic,$day);
+        self::assertEquals($before['safe_cash']+100,$after['safe_cash']);
+        self::assertEquals($before['bank']-$input['amount'],$after['bank']);
+        self::assertEquals($before['total_liquid_funds']+100-$input['amount'],$after['total_liquid_funds']);
+        self::assertEquals(100-$input['amount'],$db->table('finances')->where('id',$id)->get()->getRow('balance_due'));
     }
 
     public function testExpenseCorrectionsPreserveGrossAndRejectStaleReview(): void

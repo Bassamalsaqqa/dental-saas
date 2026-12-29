@@ -558,7 +558,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     <?php endif ?>
     <div>
         <dt><?= esc($isInvoice ? lang('Finance.invoicePaymentMethod') : $ui['method']) ?></dt>
-        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : (trim((string) ($finance['payment_method'] ?? '')) === '' ? lang('Finance.unknown') : FinanceDocumentSummary::method($finance['payment_method']))) ?></dd>
+        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : FinanceDocumentSummary::method($finance['settlement_method'] ?? (($finance['payment_method'] ?? '') ?: 'unknown'))) ?></dd>
     </div>
     <div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div>
 </dl>

@@ -34,6 +34,45 @@ final class ExpenseCorrection
                     AND JSON_EXTRACT(IF(JSON_VALID(proof.metadata),proof.metadata,'{}'),'$.receipt_id')=v.id)))";
     }
 
+    /** Presentation only. Keep the document's stored terms for legacy records and write revisions. */
+    public function withSettlementSources(int $clinic, array $rows): array
+    {
+        $expenses = array_filter($rows, static fn($r) => ($r['transaction_type'] ?? '') === 'expense'
+            && (int)($r['clinic_id'] ?? $clinic) === $clinic && ($r['source_entity_type'] ?? '') !== 'inventory_usage');
+        if (!$expenses) return $rows;
+
+        $sources = [];
+        foreach (array_chunk(array_unique(array_column($expenses, 'id')), 100) as $ids) {
+            $postings = $this->db->table('finance_payments fp')->distinct()
+                ->select('fp.finance_id, fp.type, fp.payment_method, fp.liquidity_account')
+                ->select(self::effectiveSql($this->db).' AS effective', false)
+                ->join('finances f', 'f.clinic_id=fp.clinic_id AND f.id=fp.finance_id')
+                ->where('fp.clinic_id', $clinic)->where('f.transaction_type', 'expense')
+                ->whereIn('fp.finance_id', $ids)->get()->getResultArray();
+            foreach ($postings as $posting) {
+                $id = $posting['finance_id'];
+                $sources[$id] ??= [];
+                if (!$posting['effective']) continue;
+                if ($posting['type'] !== 'payment') {
+                    $sources[$id]['uncertain'] = true;
+                    continue;
+                }
+                $sources[$id]['method'][$posting['payment_method'] ?: 'unknown'] = true;
+                $sources[$id]['account'][$posting['liquidity_account'] ?: 'unknown'] = true;
+            }
+        }
+        foreach ($expenses as $key=>$row) {
+            $source = $sources[$row['id']] ?? null;
+            if ($source === null && !FinanceSettlementService::openWithoutReceipts($row)) continue;
+            foreach (['method','account'] as $field) {
+                $values = $source[$field] ?? [];
+                $rows[$key]['settlement_'.$field] = !empty($source['uncertain']) || isset($values['unknown'])
+                    ? 'unknown' : (count($values) > 1 ? 'multiple_'.$field.'s' : (array_key_first($values) ?? 'no_payment'));
+            }
+        }
+        return $rows;
+    }
+
     public static function candidates(array $payments): array
     {
         $active = [];
