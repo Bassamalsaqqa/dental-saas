@@ -112,11 +112,29 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
     public function testPatientWorkspaceHidesRestrictedSectionsEvenOnDeepLink(): void
     {
         $path = '/patient/' . $this->patient;
+        $complaint = 'Private clinical narrative ZX4791';
+        $this->db->table('examinations')->insert([
+            'clinic_id' => $this->clinic, 'patient_id' => $this->patient,
+            'examination_id' => 'EXAM_' . bin2hex(random_bytes(4)),
+            'examination_date' => date('Y-m-d H:i:s'), 'examination_type' => 'routine',
+            'chief_complaint' => $complaint, 'status' => 'completed',
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $exam = (int) $this->db->insertID();
+        $restricted = new \App\Services\PatientWorkspaceHistoryService($this->db, includeExaminations: false);
+        self::assertSame(['items' => [], 'next' => null], $restricted->keys($this->clinic, $this->patient, section: 'examination'));
+        self::assertSame([], $restricted->clinicalRows($this->clinic, $this->patient, [
+            ['event_type' => 'examination', 'id' => $exam],
+        ])['examinations']);
+        self::assertSame(0, $restricted->summary($this->clinic, $this->patient, date('Y-m-d'))['counts']['examinations']);
+        $day = $restricted->sameDay($this->clinic, $this->patient, [date('Y-m-d')]);
+        self::assertSame([], $day[date('Y-m-d')]['examinations'] ?? []);
         foreach (['en', 'ar'] as $locale) {
             $this->login($locale);
-            foreach (['', '?tab=examinations', '?tab=finances'] as $query) {
+            foreach (['', '?tab=timeline', '?tab=timeline&history_q=ZX4791', '?tab=examinations', '?tab=finances'] as $query) {
                 $page = $this->withSession()->get($path . $query);
                 $page->assertOK();
+                self::assertStringNotContainsString($complaint, $page->getBody(), $locale . $query);
                 self::assertFalse(has_permission('examinations', 'view'));
                 self::assertFalse(has_permission('finance', 'view'));
                 $document = new \DOMDocument();
@@ -130,6 +148,12 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             }
         }
         $this->grantPermission('examinations', 'view');
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $timeline = $this->withSession()->get($path . '?tab=timeline&history_q=ZX4791');
+            $timeline->assertOK();
+            self::assertStringContainsString($complaint, $timeline->getBody(), $locale);
+        }
         $this->login();
         $page = $this->withSession()->get($path . '?tab=examinations');
         $page->assertOK();

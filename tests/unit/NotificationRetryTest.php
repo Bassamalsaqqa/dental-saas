@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\Libraries\DeliveryAwareEmail;
+use App\Models\ClinicNotificationChannelModel;
 use App\Services\NotificationDrivers\EmailDriver;
 use App\Services\NotificationService;
 use App\Services\DispatchService;
@@ -54,12 +56,12 @@ final class NotificationRetryTest extends PhaseBFixture
         $this->db->table('notifications')->insert([
             'clinic_id' => $this->clinic, 'channel_type' => 'email', 'recipient_type' => 'user',
             'recipient_id' => $this->providers[0], 'status' => 'failed', 'payload_json' => '{}',
-            'initiated_by_user_id' => $this->actor, 'failure_reason' => 'SMTP_SEND_FAILED',
+            'initiated_by_user_id' => $this->actor, 'failure_reason' => 'SMTP_REJECTED',
         ]);
         $id = (int) $this->db->insertID();
         $this->db->table('notification_attempts')->insert([
             'clinic_id' => $this->clinic, 'notification_id' => $id, 'channel_type' => 'email',
-            'status' => 'failed', 'error_code' => 'SMTP_SEND_FAILED', 'idempotency_key' => 'definite-' . $id,
+            'status' => 'failed', 'error_code' => 'SMTP_REJECTED', 'idempotency_key' => 'definite-' . $id,
         ]);
         $usage = fn() => (int) $this->db->table('plan_usage')
             ->where(['clinic_id' => $this->clinic, 'metric_key' => 'notifications_email'])->get()->getRow('metric_value');
@@ -80,9 +82,9 @@ final class NotificationRetryTest extends PhaseBFixture
             self::assertCount($ready, $children());
         }
         self::assertSame('pending', $children()[0]['status']);
-        self::assertSame('SMTP_SEND_FAILED', $this->db->table('notifications')->where('id', $id)->get()->getRow('failure_reason'));
+        self::assertSame('SMTP_REJECTED', $this->db->table('notifications')->where('id', $id)->get()->getRow('failure_reason'));
         foreach ([['whatsapp','user'], ['whatsapp','external'], ['sms','patient'], ['email','external']] as [$channel, $type]) {
-            self::assertFalse(NotificationService::supportsTenantRetry(['channel_type' => $channel, 'recipient_type' => $type]));
+            self::assertFalse(NotificationService::supportsTenantRetry(['status' => 'failed', 'channel_type' => $channel, 'recipient_type' => $type]));
         }
     }
 
@@ -90,12 +92,16 @@ final class NotificationRetryTest extends PhaseBFixture
     {
         $service = new NotificationService();
         foreach ([
+            ['SMTP_SEND_FAILED', null, null],
+            ['SMTP_SEND_FAILED: historical diagnostic', null, null],
+            ['SMTP_REJECTED', 'SMTP_SEND_FAILED', 'failed'],
+            ['SMTP_REJECTED', 'SMTP_OUTCOME_UNKNOWN', 'failed'],
             ['SMTP_EXCEPTION', null, null],
             ['SMTP_EXCEPTION: private diagnostic', null, null],
-            ['SMTP_SEND_FAILED', 'SMTP_EXCEPTION', 'failed'],
-            ['SMTP_SEND_FAILED', 'SMTP_EXCEPTION: provider details', 'failed'],
-            ['SMTP_SEND_FAILED', null, 'sending'],
-            ['SMTP_SEND_FAILED', null, 'sent'],
+            ['SMTP_REJECTED', 'SMTP_EXCEPTION', 'failed'],
+            ['SMTP_REJECTED', 'SMTP_EXCEPTION: provider details', 'failed'],
+            ['SMTP_REJECTED', null, 'sending'],
+            ['SMTP_REJECTED', null, 'sent'],
         ] as [$reason, $attemptCode, $status]) {
             $note = [
                 'clinic_id' => $this->clinic, 'channel_type' => 'email', 'recipient_type' => 'user',
@@ -111,7 +117,7 @@ final class NotificationRetryTest extends PhaseBFixture
                 ]);
                 $this->db->table('notification_attempts')->insert([
                     'clinic_id' => $this->clinic, 'notification_id' => $id, 'channel_type' => 'email',
-                    'status' => 'failed', 'error_code' => 'SMTP_SEND_FAILED', 'idempotency_key' => 'later-' . $id,
+                    'status' => 'failed', 'error_code' => 'SMTP_REJECTED', 'idempotency_key' => 'later-' . $id,
                 ]);
             }
             $attempts = (new NotificationAttemptModel())->deliveryHistory($this->clinic, [$id]);
@@ -162,6 +168,130 @@ final class NotificationRetryTest extends PhaseBFixture
         }
     }
 
+    private function queueMail(): int
+    {
+        $this->db->table('notifications')->insert([
+            'clinic_id' => $this->clinic, 'channel_type' => 'email', 'recipient_type' => 'user',
+            'recipient_id' => $this->providers[0], 'status' => 'pending', 'payload_json' => '{"message":"Synthetic message"}',
+            'initiated_by_user_id' => $this->actor,
+        ]);
+        return (int) $this->db->insertID();
+    }
+
+    private function worker(?\Closure $afterClaim = null): DispatchService
+    {
+        return new class($afterClaim) extends DispatchService {
+            public function __construct(private ?\Closure $afterClaim)
+            {
+                parent::__construct();
+                $this->channelModel = new class extends ClinicNotificationChannelModel {
+                    public function decodeConfigRow(array $row): ?array
+                    {
+                        return ['smtp_host' => 'local.invalid', 'smtp_crypto' => '', 'smtp_from_email' => 'local@example.test'];
+                    }
+                };
+            }
+
+            public function claimNotification(int $notificationId, int $clinicId, string $dispatcherId, string $channelType): bool
+            {
+                $claimed = parent::claimNotification($notificationId, $clinicId, $dispatcherId, $channelType);
+                if ($claimed && $this->afterClaim) {
+                    ($this->afterClaim)($notificationId);
+                }
+                return $claimed;
+            }
+        };
+    }
+
+    public function testPausedWorkerCannotSendOrReplaceTheNewOwnersReceipt(): void
+    {
+        $this->login();
+        $sink = new LocalMailSink();
+        Services::injectMock('email', $sink);
+        foreach ([false, true] as $disableAfterSend) {
+            $id = $this->queueMail();
+            $prior = $sink->messages;
+            $first = $this->worker(function (int $claimed) use ($id, $disableAfterSend) {
+                self::assertSame($id, $claimed);
+                $this->db->table('notifications')->where('id', $id)->update(['locked_at' => '2020-01-01 00:00:00']);
+                $second = $this->worker()->dispatchPendingForClinic($this->clinic, 'email', 1, 'same-worker');
+                self::assertSame(1, $second['sent']);
+                if ($disableAfterSend) {
+                    $this->db->table('clinic_notification_channels')->where('clinic_id', $this->clinic)->update(['validated' => 0]);
+                }
+            });
+            $result = $first->dispatchPendingForClinic($this->clinic, 'email', 1, 'same-worker');
+            self::assertSame(0, $result['attempts_created']);
+            self::assertSame($prior + 1, $sink->messages);
+            $parent = $this->db->table('notifications')->where('id', $id)->get()->getRowArray();
+            self::assertSame('sent', $parent['status']);
+            self::assertNull($parent['failure_reason']);
+            self::assertNull($parent['locked_by']);
+            $attempts = $this->db->table('notification_attempts')->where('notification_id', $id)->get()->getResultArray();
+            self::assertSame(['sent'], array_column($attempts, 'status'));
+        }
+    }
+
+    public function testOldLeaseCannotCreateAnAttemptWhileReplacementIsStillProcessing(): void
+    {
+        $this->login();
+        $sink = new LocalMailSink();
+        Services::injectMock('email', $sink);
+        $id = $this->queueMail();
+        $first = $this->worker(function (int $claimed) use ($id) {
+            self::assertSame($id, $claimed);
+            $this->db->table('notifications')->where('id', $id)->update(['locked_at' => '2020-01-01 00:00:00']);
+            self::assertTrue($this->worker()->claimNotification($id, $this->clinic, 'replacement', 'email'));
+        });
+        $result = $first->dispatchPendingForClinic($this->clinic, 'email', 1, 'original');
+        self::assertSame(1, $result['skipped_claim']);
+        self::assertSame(0, $sink->messages);
+        self::assertSame(0, $this->db->table('notification_attempts')->where('notification_id', $id)->countAllResults());
+        $parent = $this->db->table('notifications')->where('id', $id)->get()->getRowArray();
+        self::assertSame('processing', $parent['status']);
+        self::assertSame('replacement', $parent['locked_by']);
+    }
+
+    public function testDataAcknowledgementControlsLedgerAndRetry(): void
+    {
+        $this->login();
+        self::assertInstanceOf(DeliveryAwareEmail::class, Services::email(null, false));
+        $sink = new LocalMailSink();
+        Services::injectMock('email', $sink);
+        foreach ([
+            ["250 accepted\r\n", null],
+            ["550 rejected\r\n", 'SMTP_REJECTED'],
+            ["451 incomplete", 'SMTP_OUTCOME_UNKNOWN'],
+            ["250-incomplete\r\n", 'SMTP_OUTCOME_UNKNOWN'],
+            ['', 'SMTP_OUTCOME_UNKNOWN'],
+        ] as [$reply, $code]) {
+            $sink->reply = $reply;
+            $prior = $sink->messages;
+            $id = $this->queueMail();
+            $result = $this->worker()->dispatchPendingForClinic($this->clinic, 'email', 1, 'ack-test');
+            self::assertSame($prior + 1, $sink->messages);
+            self::assertSame(1, $result[$code === null ? 'sent' : 'failed']);
+            $note = $this->db->table('notifications')->where('id', $id)->get()->getRowArray();
+            self::assertSame($code, $note['failure_reason']);
+            $history = (new NotificationAttemptModel())->deliveryHistory($this->clinic, [$id])[$id]['email'];
+            self::assertCount(1, $history);
+            self::assertSame($code, $history[0]['error_code']);
+            self::assertSame($code === 'SMTP_REJECTED', NotificationService::supportsTenantRetry($note, $history));
+            self::assertSame($code === 'SMTP_OUTCOME_UNKNOWN', NotificationService::requiresDeliveryCheck($note, $history));
+            if ($code !== 'SMTP_OUTCOME_UNKNOWN') continue;
+            try {
+                (new NotificationService())->retryNotification($id, $this->actor, $this->clinic);
+                self::fail('Lost acknowledgement must require delivery review.');
+            } catch (\RuntimeException $error) {
+                self::assertSame('Check delivery before sending again.', $error->getMessage());
+            }
+            self::assertSame(0, $this->db->table('notifications')->where('parent_notification_id', $id)->countAllResults());
+            self::assertSame(0, $this->db->table('plan_usage')->where([
+                'clinic_id' => $this->clinic, 'metric_key' => 'notifications_email',
+            ])->countAllResults());
+        }
+    }
+
     public function testMailRechecksActiveStaffAndKeepsProviderDiagnosticsPrivate(): void
     {
         $sink = new class extends \CodeIgniter\Email\Email {
@@ -186,5 +316,46 @@ final class NotificationRetryTest extends PhaseBFixture
         $queued = (new NotificationService())->enqueue($this->clinic, 'email', [['type'=>'user', 'id'=>$staff]], [], $this->actor);
         self::assertSame(1, $queued['blocked']);
         self::assertSame(1, $sink->calls);
+    }
+}
+
+/** The real CI SMTP writer and reply parser run against a process-local socket pair, never a network. */
+final class LocalMailSink extends DeliveryAwareEmail
+{
+    public int $messages = 0;
+    public string $reply = "250 accepted\r\n";
+    private $peer;
+    private bool $inData = false;
+
+    protected function SMTPConnect()
+    {
+        [$this->SMTPConnect, $this->peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        stream_set_timeout($this->SMTPConnect, 1);
+        stream_set_timeout($this->peer, 1);
+        return true;
+    }
+
+    protected function sendData($data)
+    {
+        if (!parent::sendData($data)) return false;
+        $wire = stream_get_contents($this->peer, strlen($data . $this->newline));
+        if ($wire !== $data . $this->newline) throw new \RuntimeException('Incomplete SMTP write.');
+        if ($this->inData) {
+            if ($wire !== "\r\n.\r\n") return true;
+            $this->inData = false;
+            ++$this->messages;
+            if ($this->reply !== '') fwrite($this->peer, $this->reply);
+            if (!str_ends_with($this->reply, "\r\n") || str_starts_with($this->reply, '250-')) {
+                stream_socket_shutdown($this->peer, STREAM_SHUT_WR);
+            }
+            return true;
+        }
+        if ($wire === "QUIT\r\n") {
+            if (!feof($this->SMTPConnect)) fwrite($this->peer, "221 closing\r\n");
+            return true;
+        }
+        $this->inData = $wire === "DATA\r\n";
+        fwrite($this->peer, $this->inData ? "354 go\r\n" : "250 ok\r\n");
+        return true;
     }
 }

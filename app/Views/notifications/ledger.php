@@ -76,7 +76,7 @@ foreach ($notifications as $note) {
 </dl>
 <?php if (!empty($note['check_delivery'])): ?>
     <p role="status"><?= $nl('CheckDeliveryHelp') ?></p>
-<?php elseif($canRetry&&!isset($retried[$noteId])&&in_array($note['status'],['failed','blocked'],true)&&\App\Services\NotificationService::supportsTenantRetry($note)): ?><div class="delivery-retry"><p><?= $nl('RetryHelp') ?></p><button type="button" class="button primary" data-delivery-retry="<?= $noteId ?>"><?= $nl('Retry') ?></button></div><?php endif; ?><p class="delivery-feedback" role="status" hidden></p></div></dialog><?php endforeach; ?>
+<?php elseif($canRetry&&!isset($retried[$noteId])&&\App\Services\NotificationService::supportsTenantRetry($note)): ?><div class="delivery-retry"><p><?= $nl('RetryHelp') ?></p><button type="button" class="button primary" data-delivery-retry="<?= $noteId ?>"><?= $nl('Retry') ?></button></div><?php endif; ?><p class="delivery-feedback" role="status" hidden></p></div></dialog><?php endforeach; ?>
 <dialog id="delivery-confirm" class="delivery-dialog" aria-labelledby="delivery-confirm-title"><header><h2 id="delivery-confirm-title"><?= $nl('ConfirmTitle') ?></h2><button type="button" class="icon-button" data-delivery-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><form method="dialog" class="delivery-dialog-body"><p><?= $nl('ConfirmHelp') ?></p><footer><button class="button secondary" value="cancel"><?= esc(lang('Studio.cancel')) ?></button><button class="button primary" value="retry"><?= $nl('Retry') ?></button></footer></form></dialog>
 <script type="application/json" id="delivery-config"><?= json_encode(['retryUrl'=>base_url('notifications/ledger/retry/'),
     'failed'=>lang('Studio.nlFailedRequest'),

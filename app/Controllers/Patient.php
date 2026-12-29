@@ -1117,7 +1117,9 @@ class Patient extends BaseController
         }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $teamEarnings = $canViewFinance && ($access['teamView'] ?? $permissions->maySeeTeamEarnings($ledgerActor));
-        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance, $teamEarnings);
+        $historyService = new \App\Services\PatientWorkspaceHistoryService(
+            $historyDb, $canViewFinance, $teamEarnings, $access['examHistory']
+        );
         $historyLimit = 100;
         $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
         $historyPages = [];

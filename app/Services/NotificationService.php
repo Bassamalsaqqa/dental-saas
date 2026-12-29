@@ -95,7 +95,7 @@ class NotificationService
         $email = ($notification['channel_type'] ?? '') === 'email';
         $reason = (string) ($notification['failure_reason'] ?? '');
         $uncertain = static fn(string $code): bool =>
-            ($email && explode(':', $code, 2)[0] === 'SMTP_EXCEPTION')
+            ($email && in_array(explode(':', $code, 2)[0], ['SMTP_EXCEPTION', 'SMTP_SEND_FAILED', 'SMTP_OUTCOME_UNKNOWN'], true))
             || in_array($code, ['WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION', 'DISPATCH_OUTCOME_UNKNOWN'], true);
         if ($uncertain(str_starts_with($reason, 'WA_SEND_FAILED:') ? substr($reason, strlen('WA_SEND_FAILED:')) : $reason)) {
             return true;
@@ -116,7 +116,7 @@ class NotificationService
     /** A platform test requires its own operator review. SMS has no dispatcher. */
     public static function supportsTenantRetry(array $notification, array $history = []): bool
     {
-        if (self::requiresDeliveryCheck($notification, $history)) {
+        if (!self::retryableStatus($notification) || self::requiresDeliveryCheck($notification, $history)) {
             return false;
         }
         $channel = $notification['channel_type'] ?? '';
@@ -127,9 +127,14 @@ class NotificationService
             || ($channel === 'whatsapp' && $type === 'patient' && WhatsAppClient::PATIENT_TRANSPORT_ENABLED);
     }
 
+    private static function retryableStatus(array $notification): bool
+    {
+        return in_array($notification['status'] ?? '', ['failed', 'blocked'], true);
+    }
+
     private function assertRetryStatus(array $original): void
     {
-        if (!in_array($original['status'], ['failed', 'blocked'], true)) {
+        if (!self::retryableStatus($original)) {
             throw new \RuntimeException('Cannot retry notification with status: ' . $original['status']);
         }
     }

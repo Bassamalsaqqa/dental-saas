@@ -2,6 +2,7 @@
 
 namespace App\Services\NotificationDrivers;
 
+use App\Libraries\DeliveryAwareEmail;
 use App\Models\ClinicUserModel;
 use App\Models\PatientModel;
 
@@ -72,36 +73,39 @@ class EmailDriver
         $emailService->setSubject($payload['subject'] ?? 'Notification');
         $emailService->setMessage($payload['body'] ?? ($payload['message'] ?? ''));
 
+        $sent = false;
+        $error = 'SMTP_OUTCOME_UNKNOWN';
         try {
-            if ($emailService->send()) {
-                return [
-                    'notification_status' => 'sent',
-                    'failure_reason' => null,
-                    'attempt_status' => 'sent',
-                    'error_code' => null,
-                    'error_message' => null,
-                    'retryable' => false,
-                ];
+            $sent = $emailService->send();
+            if ($emailService instanceof DeliveryAwareEmail) {
+                $error = $emailService->dataOutcome() ?? 'SMTP_NOT_SUBMITTED';
             }
-
-            return [
-                'notification_status' => 'failed',
-                'failure_reason' => 'SMTP_SEND_FAILED',
-                'attempt_status' => 'failed',
-                'error_code' => 'SMTP_SEND_FAILED',
-                'error_message' => 'The mail service did not accept the message.',
-                'retryable' => false,
-            ];
         } catch (\Throwable) {
+            $error = $emailService instanceof DeliveryAwareEmail
+                ? ($emailService->dataOutcome() ?? 'SMTP_EXCEPTION') : 'SMTP_EXCEPTION';
+        }
+        // A successful DATA reply survives even if the connection fails during QUIT.
+        if ($error === 'SMTP_ACCEPTED' || ($sent && !$emailService instanceof DeliveryAwareEmail)) {
             return [
-                'notification_status' => 'failed',
-                'failure_reason' => 'SMTP_EXCEPTION',
-                'attempt_status' => 'failed',
-                'error_code' => 'SMTP_EXCEPTION',
-                'error_message' => 'The mail service could not confirm delivery.',
+                'notification_status' => 'sent',
+                'failure_reason' => null,
+                'attempt_status' => 'sent',
+                'error_code' => null,
+                'error_message' => null,
                 'retryable' => false,
             ];
         }
+
+        return [
+            'notification_status' => 'failed',
+            'failure_reason' => $error,
+            'attempt_status' => 'failed',
+            'error_code' => $error,
+            'error_message' => in_array($error, ['SMTP_NOT_SUBMITTED', 'SMTP_REJECTED'], true)
+                ? 'The mail service did not accept the message.'
+                : 'The mail service could not confirm delivery.',
+            'retryable' => false,
+        ];
     }
 
     private function resolveRecipientEmail(array $notification, int $clinicId): ?string

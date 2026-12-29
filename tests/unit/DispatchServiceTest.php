@@ -91,12 +91,7 @@ final class DispatchServiceTest extends CIUnitTestCase
             ]);
             $this->assertGreaterThan(0, $notificationId);
 
-            $service = new class extends DispatchService {
-                public function claimNotification(int $notificationId, int $clinicId, string $dispatcherId, string $channelType): bool
-                {
-                    return true;
-                }
-            };
+            $service = new DispatchService();
 
             $this->setProperty($service, 'planGuard', new class extends PlanGuard {
                 public function __construct()
