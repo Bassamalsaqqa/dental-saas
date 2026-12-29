@@ -701,6 +701,86 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame('300.00', (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding']);
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testHistoricalPaymentThroughAuthorizedClinicVisit(bool $platform): void
+    {
+        $this->ensureLinkSchema();
+        $this->db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login($platform ? 'ar' : 'en');
+        $source = $this->record(100, true, $this->shiftDay($this->day(), -40));
+        $first = $this->record(150);
+        $second = $this->record(150);
+        if ($platform) $this->openPlatformVisit($this->platformOperator());
+        $page = $this->withSession()->withHeaders([])->get("finance/$source?correct=1");
+        self::assertStringContainsString('data-rl-op="classify"', $page->response()->getBody());
+        $post = function (string $action, array $values) use ($source): void {
+            $wire = $this->linkRequest($action, $values);
+            $url = $this->submitLink($source, $wire)->getRedirectUrl();
+            self::assertStringContainsString('?review_link='.$wire['key'], $url, $action);
+            $this->withSession()->withHeaders([])->get("finance/$source?review_link=".$wire['key'])->assertOK();
+            $this->submitLink($source, ['confirm'=>'1','key'=>$wire['key']])->assertRedirect();
+        };
+        $due = fn($id)=>(string)$this->db->table('finances')->where('id',$id)->get()->getRow('balance_due');
+        $post('classify', ['classification'=>'patient_advance']);
+        $post('apply', ['amount'=>'60','target'=>(string)$first,'second'=>(string)$second,'split'=>'40']);
+        self::assertSame(['90.00','110.00'], [$due($first),$due($second)]);
+        $post('move', ['amount'=>'20','from'=>(string)$first,'target'=>(string)$second]);
+        self::assertSame(['110.00','90.00'], [$due($first),$due($second)]);
+        $post('release', ['amount'=>'60','from'=>(string)$second]);
+        self::assertSame(['110.00','150.00'], [$due($first),$due($second)]);
+        $post('replace', ['new_amount'=>'75.00','new_method'=>'cash','new_date'=>$this->day()]);
+        self::assertSame('100.00', $this->db->table('finances')->where('id',$source)->get()->getRow('amount'));
+        self::assertSame(1, $this->db->table('finance_receipt_links')->where(['clinic_id'=>$this->clinic,
+            'receipt_id'=>$source,'operation'=>'void'])->countAllResults());
+    }
+
+    public function testExpenseReviewRequiresPinnedSnapshotAndPreservesSettlement(): void
+    {
+        $db = $this->db;
+        $clinic = $this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login('en');
+        $id = $this->record(500, true, '2025-02-01', ['transaction_type'=>'expense',
+            'patient_id'=>null, 'expense_category'=>'salaries']);
+        $db->table('finance_payments')->insert(['clinic_id'=>$clinic,'finance_id'=>$id,'created_by'=>$this->actor,
+            'amount'=>500,'currency'=>'ILS','amount_original'=>500,'exchange_rate'=>1,'payment_method'=>'cash',
+            'type'=>'payment','payment_date'=>'2025-02-01','created_at'=>'2025-02-01 10:30:00']);
+        $snapshot = fn()=>[$db->table('finances')->where('id',$id)->get()->getRowArray(),
+            $db->table('finance_payments')->where('finance_id',$id)->get()->getResultArray(),
+            $db->table('settings')->where(['clinic_id'=>$clinic,'setting_key'=>'currency'])->get()->getResultArray()];
+        $before = $snapshot();
+        $review = new \App\Services\BookingEvidence($db);
+        $config = config('FinanceCheckout');
+        $prior = $config->bookingHistory;
+        try {
+            $config->bookingHistory = [$clinic=>['stored_zone'=>'UTC','clinic_zone'=>'Asia/Hebron','ranges'=>[
+                ['clinic_id'=>$clinic,'from'=>'2025-02-01','through'=>'2025-02-02','unit'=>'ILS','source'=>'Synthetic archive'],
+            ]]];
+            $preview = fn()=>$review->preview($clinic,$this->actor,$id);
+            self::assertSame('readOnly',$preview()['decision']);
+            $config->bookingHistory[$clinic]['documents'] = [$id=>str_repeat('0',64)];
+            self::assertSame('readOnly',$preview()['decision']);
+            $config->bookingHistory[$clinic]['documents'][$id] = $review::fingerprint(...[...$before, []]);
+            $proposal = $preview();
+            self::assertSame('inferable',$proposal['decision']);
+            $page = $this->withSession()->withHeaders([])->get("finance/$id");
+            $page->assertOK();
+            $page->assertSee(lang('Finance.expenseSettlement'));
+            $page->assertSee(lang('ReceiptLink.confirmEvidence'));
+            $wire = ['revision'=>$proposal['revision'],'reason'=>'Verified archive'];
+            $route = "finance/$id/booking-evidence";
+            foreach ([1,2] as $attempt) {
+                $this->postFinance($route,$wire)->assertRedirect();
+                self::assertSame(2,$db->table('activity_logs')->where(['clinic_id'=>$clinic,'entity_type'=>'finance',
+                    'entity_id'=>$id,'action'=>'currency_evidence'])->countAllResults());
+                self::assertSame($before,$snapshot());
+            }
+        } finally {
+            $config->bookingHistory = $prior;
+        }
+    }
+
     public function testHistoricalReviewBindsInvoiceAndReceiptAtomically(): void
     {
         $db = $this->db;

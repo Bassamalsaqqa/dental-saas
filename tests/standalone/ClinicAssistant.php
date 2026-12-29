@@ -54,6 +54,21 @@ foreach (['0.50'=>50,'٠٫٥٠'=>50,'٥٠'=>5000,'75.50'=>7550,'خمسة وسب�
             && $payment['method'] === (in_array($method, ['cash','كاش']) ? 'cash' : 'card'));
     }
 }
+// A second amount must never turn a fused first amount into a patient surname.
+foreach (['مية','مِـيّة','خمس','سبع','تسع','أربع','اتنين','خمسه','إثنين','اثنان','إحدى','ثلاثون','واحد','وألف','ميتين','تلاتمية','ثلاثطعش','خمسة','نص','مليون'] as $prefix) {
+    foreach (['عشرين','نص','ربع','واحد','ميتينوخمسين','غيرواضح'] as $rest) {
+        foreach (['مبلغ خمسين','50'] as $tail) {
+            verify('money', Language::parse("قبضت من سارة {$prefix}و{$rest} $tail شيكل كاش")['intent'] === 'clarify');
+        }
+    }
+}
+foreach (['غيرمعروفوعشرين','غيرمعروفونصف','غيرمعروفوخمسين','غيرمعروفوثلاثون'] as $ambiguous) {
+    verify('money', Language::parse("قبضت من سارة $ambiguous مبلغ خمسين شيكل كاش")['intent'] === 'clarify');
+}
+foreach (['وليد','مروة','داود','وائل'] as $name) {
+    $parsed = Language::parse("قبضت من $name مية و عشرين شيكل كاش");
+    verify('money', $parsed['intent'] === 'payment' && $parsed['name'] === $name && $parsed['cents'] === 12000);
+}
 foreach (['نور سالم','نور','Noor Salem','Noor','نور Salem','ليلى سالم'] as $name) {
     foreach (['ليلى','Layla','ليلى حمد','ليلى منصور'] as $doctor) {
         $q = Language::parse("احجز ل$name بكرا بعد العصر عند د. {$doctor}، نص ساعة.");

@@ -1,9 +1,10 @@
 <?php
 $evidenceLabel = static fn(string $key): string => esc(lang('ReceiptLink.'.$key));
-$entryLabel = static function (string $kind): string {
+$entryLabel = static function (string $kind) use ($isExpense): string {
+    if ($kind === 'document.expense') return esc(lang('Finance.expense'));
     if ($kind === 'document.invoice') return esc(lang('ReceiptLink.evidenceInvoice'));
     if ($kind === 'document.payment') return esc(lang('ReceiptLink.evidenceStandalone'));
-    [, $label] = \App\Services\FinanceDocumentSummary::receipt(substr($kind, 8), false);
+    [, $label] = \App\Services\FinanceDocumentSummary::receipt(substr($kind, 8), $isExpense);
     return esc(lang('Finance.'.$label));
 };
 $decision = $bookingEvidence['decision'] ?? 'readOnly';
@@ -12,7 +13,7 @@ if ($reviewReference !== '' && $selectedReceipt) $reviewReference .= ' / #'.(int
 ?>
 <strong><?= $evidenceLabel('reviewEvidence') ?> · <bdi dir="ltr"><?= esc($reviewReference) ?></bdi></strong>
 <p><?= $evidenceLabel($isPayment ? 'recordedUnknown' : 'groupUnknown') ?></p>
-<?php if (!$isInvoice && !$isPayment): ?>
+<?php if (!$isInvoice && !$isPayment && !$isExpense): ?>
     <p><?= $evidenceLabel('decision_readOnly') ?></p>
 <?php elseif (empty($bookingEvidence['manager'])): ?>
     <p><?= $evidenceLabel('shareReference') ?></p>

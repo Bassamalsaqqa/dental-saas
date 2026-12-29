@@ -2498,7 +2498,7 @@ class Finance extends BaseController
         $needsEvidence = !in_array($bookedUnit, \App\Services\FinanceBookedCurrency::UNITS, true)
             || ($receiptPanel['restricted_reason'] ?? '') === 'reasonCurrencyUnverified'
             || array_filter($payments, static fn($row) => !in_array($row['booked_unit'] ?? null, \App\Services\FinanceBookedCurrency::UNITS, true));
-        if ($needsEvidence && in_array($finance['transaction_type'], ['invoice','payment'], true)) {
+        if ($needsEvidence && in_array($finance['transaction_type'], ['invoice','payment','expense'], true)) {
             $review = new \App\Services\BookingEvidence($this->db);
             if ($review->authorized((int)$clinicId, $actor)) {
                 $evidence = ['manager'=>true];
