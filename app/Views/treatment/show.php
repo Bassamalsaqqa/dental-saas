@@ -271,6 +271,7 @@ $timeline = [
                     <?php if ($careMode === 'supplement' && $v4Can('appointments', 'create')): ?>
                         <a class="button secondary" href="<?= esc(workflow_context_url('appointment/create?' . http_build_query([
                             'patient_id' => (int) $treatment['patient_id'], 'appointment_type' => 'follow_up',
+                            'follow_up_treatment' => (int) $treatment['id'],
                         ]), $treatmentReturnTarget), 'attr') ?>"><?= esc(lang('ClinicalReview.followUp')) ?></a>
                     <?php endif ?>
                 </nav>

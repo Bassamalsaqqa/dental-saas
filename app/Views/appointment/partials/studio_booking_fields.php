@@ -92,6 +92,8 @@ if ($needsSetup):
             'provider_user_id' => $provider_id_prefill ?? null,
             'room_id' => $room_id_prefill ?? null,
             'examination_id' => $examination_id ?? null,
+            'follow_up_visit' => $follow_up_visit ?? null,
+            'follow_up_treatment' => $follow_up_treatment ?? null,
             'clinical_procedure_id' => $clinical_procedure_id ?? null,
             'return_to' => $bookingReturn ?? $return_to ?? null,
             'notes' => $notes_prefill ?? '',
@@ -167,10 +169,12 @@ $arrivalNotice = lang('Studio.'.($queueReady ? 'queue' : 'arrival').$noticeSuffi
 $patientLabel = '';
 if ($patientId !== '') {
     if ($selectedPatient && (string) $selectedPatient['id'] === $patientId) {
-        $patientLabel = trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? ''))
-            . ' · ' . ($selectedPatient['phone'] ?? lang('UI.patientNoPhone'));
-        $code = trim((string) ($selectedPatient['patient_id'] ?? ''));
-        if ($code !== '') $patientLabel .= " · \u{2066}" . $code . "\u{2069}";
+        $patientLabel = trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? ''));
+        if ($canFindPatient) {
+            $patientLabel .= ' · ' . ($selectedPatient['phone'] ?? lang('UI.patientNoPhone'));
+            $code = trim((string) ($selectedPatient['patient_id'] ?? ''));
+            if ($code !== '') $patientLabel .= " · \u{2066}" . $code . "\u{2069}";
+        }
     } else {
         $patientLabel = lang('Studio.patientNumber', ['id'=>$patientId]);
     }

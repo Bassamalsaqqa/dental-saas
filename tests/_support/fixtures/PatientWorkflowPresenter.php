@@ -71,6 +71,7 @@ function has_permission($module, $action) {
         'finance-editor' => $module === 'finance' && in_array($action, ['view', 'edit', 'create'], true),
         'finance-view' => $module === 'finance' && $action === 'view',
         'create-only' => $module === 'appointments' && $action === 'create',
+        'book-existing' => ($module === 'appointments' && $action === 'create') || ($module === 'patients' && $action === 'view'),
         'book-only' => $module === 'appointments',
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
         'treatment-with-stock' => ($module === 'treatments' && $action === 'create') || ($module === 'inventory' && $action === 'view'),

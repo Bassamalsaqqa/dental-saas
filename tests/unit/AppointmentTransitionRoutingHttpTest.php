@@ -1177,6 +1177,151 @@ PHP;
         $this->assertBookingWithoutEncounter($visits[1], $room, '11:30:00');
     }
 
+    #[TestWith(['en', 'directory'])]
+    #[TestWith(['ar', 'directory'])]
+    #[TestWith(['en', 'intake'])]
+    #[TestWith(['ar', 'intake'])]
+    #[TestWith(['en', 'revoked'])]
+    #[TestWith(['ar', 'freshSession'])]
+    #[TestWith(['en', 'differentActor'])]
+    #[TestWith(['ar', 'differentVisit'])]
+    #[TestWith(['en', 'expired'])]
+    public function testBookingIntakeSelection(string $locale, string $scenario): void
+    {
+        $room = $this->prepareReception($locale);
+        $this->db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"patients_active_max":10}']);
+        $permission = fn(string $module, string $action) => $this->db->table('permissions')
+            ->where(compact('module', 'action'))->get()->getRow('id');
+        $create = $permission('patients', 'create');
+        $temporary = !$create;
+        try {
+            if ($temporary) {
+                self::assertTrue($this->db->table('permissions')->insert([
+                    'module'=>'patients', 'action'=>'create', 'name'=>'Create patients',
+                ]));
+                $create = $this->db->insertID();
+            }
+            $grant = ['role_id'=>$this->role, 'permission_id'=>$create];
+            self::assertTrue($this->db->table('role_permissions')->insert($grant + ['granted'=>1]));
+            if ($scenario !== 'directory') {
+                $this->db->table('role_permissions')->where([
+                    'role_id'=>$this->role, 'permission_id'=>$permission('patients', 'view'),
+                ])->delete();
+                self::assertSame(1, $this->db->affectedRows());
+            }
+            // The fixture already contains a different patient created by this same actor.
+            $scope = ['clinic_id'=>$this->clinic];
+            $this->db->table('patients')->where($scope + ['id'=>$this->patient])->update([
+                'first_name'=>'OtherIntake', 'phone'=>'0598001234',
+            ]);
+            $hash = csrf_hash();
+            $save = $this->withSession()->withHeaders([
+                'Cookie'=>config('Security')->cookieName . '=' . $hash, 'X-CSRF-TOKEN'=>$hash,
+            ])->post('patient/store', [
+                csrf_token()=>$hash, 'rendered_context'=>\App\Libraries\StudioContext::marker(),
+                'first_name'=>'CurrentIntake', 'last_name'=>'Example', 'phone'=>'0598001235',
+                'date_of_birth'=>'1988-10-20', 'gender'=>'female', 'post_submit_action'=>'save_and_book',
+            ]);
+            $save->assertStatus(302);
+            $url = (string) $save->getRedirectUrl();
+            self::assertStringStartsWith(base_url('appointment/create') . '?', $url);
+            $path = 'appointment/create?' . parse_url($url, PHP_URL_QUERY);
+            $new = (int) $this->db->table('patients')->where($scope + ['first_name'=>'CurrentIntake'])->get()->getRow('id');
+            self::assertGreaterThan(0, $new);
+            self::assertSame(2, $this->db->table('patients')->where($scope)->countAllResults());
+            $selected = 'string(//select[@name="patient_id"]/option[@selected]/@value)';
+            $unrelated = "appointment/create?patient_id=$this->patient&return_to=dashboard";
+            if ($scenario === 'directory' || $scenario === 'intake') {
+                $page = $this->receptionPage($path);
+                self::assertSame((string) $new, $page->evaluate($selected));
+                self::assertCount($scenario === 'directory' ? 1 : 0, $page->query('//select[@data-studio-patient-picker]'));
+                if ($scenario === 'intake') {
+                    self::assertStringNotContainsString('0598001235', $page->document->textContent);
+                }
+            }
+            if ($scenario === 'directory') {
+                self::assertSame((string) $this->patient, $this->receptionPage($unrelated)->evaluate($selected));
+                return;
+            }
+            if ($scenario === 'revoked') {
+                $this->db->table('role_permissions')->where($grant)->delete();
+                self::assertSame(1, $this->db->affectedRows());
+            } elseif ($scenario === 'differentActor') {
+                $operator = $this->newUser('Second');
+                $this->membership($operator, $this->clinic, $this->role);
+                $email = $this->db->table('users')->where('id', $operator)->get()->getRow('email');
+                session()->remove(['active_clinic_membership_id', 'active_clinic_role_id', 'user_permissions']);
+                session()->set(['user_id'=>$operator, 'identity'=>$email]);
+            } elseif ($scenario === 'freshSession') {
+                $_SESSION = [];
+                $this->login($locale);
+            } elseif ($scenario === 'differentVisit') {
+                session()->set('clinic_visit_id', 'other-visit');
+            } elseif ($scenario === 'expired') {
+                session()->removeTempdata('booking_registered_' . $new);
+            }
+            // Losing the intake handoff must leave appointment creation itself available.
+            $this->receptionPage('appointment/create');
+            $other = $scenario === 'intake';
+            try {
+                $response = $this->withSession()->withHeaders([])->get($other ? $unrelated : $path);
+                $status = $response->response()->getStatusCode();
+                self::assertContains($status, [200, 403, 404]);
+                $body = (string) $response->getBody();
+                self::assertFalse(str_contains($body, $other ? 'OtherIntake' : 'CurrentIntake'), 'Unapproved patient name rendered');
+                self::assertFalse(str_contains($body, $other ? '0598001234' : '0598001235'), 'Unapproved patient phone rendered');
+                if ($status === 200) {
+                    $doc = new \DOMDocument();
+                    self::assertTrue($doc->loadHTML($body, LIBXML_NONET | LIBXML_NOERROR));
+                    $dom = new \DOMXPath($doc);
+                    self::assertSame('', $dom->evaluate($selected));
+                    self::assertSame('', $dom->evaluate('string(//input[@name="patient_id"]/@value)'));
+                }
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+            $submit = function (int $id, array $origin = []) use ($room) {
+                $hash = csrf_hash();
+                return $this->withSession()->withHeaders([
+                    'Cookie'=>config('Security')->cookieName . '=' . $hash, 'X-CSRF-TOKEN'=>$hash,
+                ])->post('appointment/store', $origin + [
+                    csrf_token()=>$hash, 'rendered_context'=>\App\Libraries\StudioContext::marker(),
+                    'patient_id'=>(string) $id, 'provider_user_id'=>(string) $this->providers[0], 'room_id'=>(string) $room,
+                    'appointment_date'=>self::VISIT_DAY, 'appointment_time'=>'11:30', 'duration'=>'30',
+                    'appointment_type'=>'consultation', 'return_to'=>'dashboard',
+                ]);
+            };
+            try {
+                $submit($other ? $this->patient : $new)->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+            self::assertSame([], $this->receptionVisits());
+            if ($other) {
+                $submit($new)->assertRedirectTo(base_url('dashboard'));
+                $visits = $this->receptionVisits();
+                self::assertCount(1, $visits);
+                self::assertSame($new, (int) $visits[0]['patient_id']);
+                session()->removeTempdata('booking_registered_' . $new);
+                try {
+                    $submit($this->patient, ['follow_up_visit'=>$visits[0]['id']])->assertStatus(404);
+                } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                    self::assertSame(404, $error->getCode());
+                }
+                self::assertCount(1, $this->receptionVisits());
+                $followUp = 'follow_up_visit=' . $visits[0]['id'];
+                $next = $this->receptionPage("appointment/create?patient_id=$new&$followUp");
+                self::assertSame((string) $visits[0]['id'], $next->evaluate('string(//input[@name="follow_up_visit"]/@value)'));
+                self::assertSame((string) $new, $next->evaluate($selected));
+            }
+        } finally {
+            if ($temporary && $create) {
+                $this->db->table('role_permissions')->where(['role_id'=>$this->role, 'permission_id'=>$create])->delete();
+                $this->db->table('permissions')->where('id', $create)->delete();
+            }
+        }
+    }
+
     #[TestWith(['en'])]
     #[TestWith(['ar'])]
     public function testBookingDialogBelongsOnlyToTheActiveSurface(string $locale): void

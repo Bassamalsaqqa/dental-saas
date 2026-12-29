@@ -419,6 +419,9 @@ class Patient extends BaseController
 
     private function registrationSaved(int $patientId)
     {
+        if (!$this->hasPermission('patients', 'view') && $this->hasPermission('appointments', 'create')) {
+            \App\Libraries\BookingPatient::rememberRegistration($patientId);
+        }
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success' => true,

@@ -390,6 +390,9 @@ async function check(browser,locale,width) {
     // Start after the calendar has supplied a slot. Count choices separately from typing or physical taps.
     const readsBeforeManual = slotReads;
     await load(visit(locale, 'visit-create', 'create-only'));
+    assert.equal(await page.locator('#patientSelect-search,[data-studio-patient-picker]').count(), 0);
+    assert(await page.locator('[data-booking-identity] + [role=status]').isVisible());
+    await load(visit(locale, 'visit-create', 'book-existing'));
     const url = origin + '/appointment/store';
     async function submitBooking(form, expected) {
         await page.route(url, route=>route.fulfill({status:204}), {times:1});

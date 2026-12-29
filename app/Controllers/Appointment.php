@@ -258,6 +258,35 @@ class Appointment extends BaseController
         }
     }
 
+    /** A booking grant alone never authorizes a patient directory lookup. */
+    private function canSelectPatient(int $clinicId, int $patientId, array $fields): bool
+    {
+        if ($this->hasPermission('patients', 'view')
+            || (\App\Libraries\BookingPatient::registeredHere($patientId) && $this->hasPermission('patients', 'create'))) {
+            return true;
+        }
+
+        // Follow-up links carry the originating record. Verify the relationship
+        // again on submit, including after a retry, setup or permission change.
+        foreach ([
+            'rebook_from' => ['appointments', AppointmentModel::class],
+            'follow_up_visit' => ['appointments', AppointmentModel::class],
+            'examination_id' => ['examinations', \App\Models\ExaminationModel::class],
+            'follow_up_treatment' => ['treatments', \App\Models\TreatmentModel::class],
+            'clinical_procedure_id' => ['treatments', \App\Models\ClinicalProcedureModel::class],
+        ] as $field => [$module, $model]) {
+            $id = ClinicSchedulingSettings::positiveInt($fields[$field] ?? null);
+            if (!$id || !$this->hasPermission($module, 'view')) {
+                continue;
+            }
+            $origin = (new $model($this->db))->select('patient_id')->findByClinic($clinicId, $id);
+            if ((int) ($origin['patient_id'] ?? 0) === $patientId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function create()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -326,7 +355,10 @@ class Appointment extends BaseController
 
         $patientId = ClinicSchedulingSettings::positiveInt($fields['patient_id'] ?? null);
         $selectedPatient = null;
-        if ($patientId) {
+        if ($patientId && $this->canSelectPatient((int) $clinicId, $patientId, $fields)) {
+            if (!$this->hasPermission('patients', 'view')) {
+                $this->patientModel->select('id, first_name, last_name, status, deleted_at');
+            }
             $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
         }
         if ($source && (($selectedPatient['status'] ?? null) !== 'active' || isset($selectedPatient['deleted_at']))) {
@@ -347,6 +379,7 @@ class Appointment extends BaseController
                 throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
             }
             $selectedPatient = null;
+            $retry['draft']['patient_id'] = '';
             $retry['errors']['patient_id'] = true;
         }
 
@@ -378,7 +411,7 @@ class Appointment extends BaseController
             if ($examinationId) {
                 $returnTo = 'examination/' . $examinationId;
             } elseif (!$pending && !empty($selectedPatient['id'])) {
-                $returnTo = 'patient/' . (int) $selectedPatient['id'];
+                $returnTo = $this->hasPermission('patients', 'view') ? 'patient/' . (int) $selectedPatient['id'] : 'dashboard';
             }
         }
 
@@ -405,6 +438,8 @@ class Appointment extends BaseController
             'patients' => [], // S4-02e-FIX: Do not preload patient list server-side. Autocomplete will handle it.
             'validation' => \Config\Services::validation(),
             'selected_patient' => $selectedPatient,
+            'follow_up_visit' => ClinicSchedulingSettings::positiveInt($fields['follow_up_visit'] ?? null),
+            'follow_up_treatment' => ClinicSchedulingSettings::positiveInt($fields['follow_up_treatment'] ?? null),
             'pending_patient' => $pending !== null && !$reviewIntake,
             'review_intake' => $reviewIntake ? $pending->reference : null,
             'rebook_source' => $source,
@@ -491,6 +526,11 @@ class Appointment extends BaseController
                 ]);
             }
             return $this->retryBooking($resume, 'UI.validationReviewHighlightedFields', $this->validator->getErrors());
+        }
+
+        $patientId = ClinicSchedulingSettings::positiveInt($reference);
+        if (!$pending && (!$patientId || !$this->canSelectPatient((int) $clinicId, $patientId, $this->request->getPost()))) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
         $currentUser = $this->getCurrentUser();
@@ -609,6 +649,8 @@ class Appointment extends BaseController
         $target = $this->request->getPost('return_to');
         $context = [
             'examination_id' => $exam,
+            'follow_up_visit' => ClinicSchedulingSettings::positiveInt($this->request->getPost('follow_up_visit')),
+            'follow_up_treatment' => ClinicSchedulingSettings::positiveInt($this->request->getPost('follow_up_treatment')),
             'clinical_procedure_id' => ClinicSchedulingSettings::positiveInt($this->request->getPost('clinical_procedure_id')),
             'return_to' => $this->resolveCreateReturnTo($patient ?? 0, $exam, is_string($target) ? $target : ''),
         ];
