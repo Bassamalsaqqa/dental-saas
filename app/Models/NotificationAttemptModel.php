@@ -45,7 +45,8 @@ class NotificationAttemptModel extends TenantAwareModel
                 notifications.recipient_address, notifications.payload_json, patients.first_name AS patient_first_name,
                 patients.last_name AS patient_last_name')
             ->join('clinics', 'clinics.id = notification_attempts.clinic_id', 'left')
-            ->join('notifications', 'notifications.id = notification_attempts.notification_id AND notifications.clinic_id = notification_attempts.clinic_id AND notifications.channel_type = notification_attempts.channel_type', 'left')
+            // Match each column to the same channel using its own table's collation.
+            ->join('notifications', "notifications.id = notification_attempts.notification_id AND notifications.clinic_id = notification_attempts.clinic_id AND notifications.channel_type = 'whatsapp'", 'left')
             ->join('patients', "patients.id = notifications.recipient_id AND notifications.recipient_type = 'patient' AND patients.clinic_id = notifications.clinic_id", 'left')
             ->where('notification_attempts.channel_type', 'whatsapp')
             ->orderBy('notification_attempts.id', 'DESC')

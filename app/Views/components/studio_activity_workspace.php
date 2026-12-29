@@ -73,6 +73,7 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
         <h2><?= esc(lang('ActivityLog.noActivitiesFound')) ?></h2>
         <p><?= esc(lang('ActivityLog.noActivitiesMatchFilters')) ?></p>
     </div>
+    <div class="activity-results" role="region" aria-label="<?= esc($title, 'attr') ?>" tabindex="0" hidden>
     <table id="activitiesTable" class="studio-grid platform-table" data-grid-widths="15,15,23,17,12,18" data-stack-records
            aria-label="<?= esc($title, 'attr') ?>" hidden>
         <thead>
@@ -84,6 +85,7 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
         </thead>
         <tbody id="activitiesTableBody"></tbody>
     </table>
+    </div>
     <footer class="staff-pagination" id="paginationContainer">
         <div>
             <button class="button secondary" id="prevPage" type="button" disabled><?= esc(lang('ActivityLog.previous')) ?></button>

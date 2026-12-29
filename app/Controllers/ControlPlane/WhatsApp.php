@@ -68,23 +68,41 @@ class WhatsApp extends BaseController
             $this->response->setHeader('Cache-Control', 'private, no-store');
         }
         $testId = ControlPlaneSubscriptionService::positiveId($this->request->getGet('test_id'));
-        $data = match ($requestedTab) {
-            'overview' => $this->overview(),
-            'activity' => PlatformWhatsAppActivity::summarize(
-                (new NotificationAttemptModel())->getControlPlaneRecentWhatsAppAttempts(50, $clinic['id'] ?? null)
-            ) + [
-                'test_id'=>$testId,
-                'test_status'=>PlatformWhatsAppActivity::testStatus($selection, (int) session('user_id'), $testId),
-            ],
-            'webhooks' => $this->buildWebhookConsole((new WhatsAppDeliveryEventModel())->getRecentEvents(50)),
-            'optouts' => ['rows'=>(new WhatsAppOptoutModel())->getControlPlaneRecentOptouts(50, $clinic['id'] ?? null)],
-            'send' => [
-                'test_send_clinics'=>$this->getTestSendClinics(),
-                'trigger_catalog'=>$this->triggerCatalog->all(),
-                'templates'=>(new WhatsAppTemplateRegistryService())->getGlobalConfig(),
-            ],
-            default => [],
-        };
+        try {
+            $data = match ($requestedTab) {
+                'overview' => $this->overview(),
+                'activity' => PlatformWhatsAppActivity::summarize(
+                    (new NotificationAttemptModel())->getControlPlaneRecentWhatsAppAttempts(50, $clinic['id'] ?? null)
+                ) + [
+                    'test_id'=>$testId,
+                    'test_status'=>PlatformWhatsAppActivity::testStatus($selection, (int) session('user_id'), $testId),
+                ],
+                'webhooks' => $this->buildWebhookConsole((new WhatsAppDeliveryEventModel())->getRecentEvents(50)),
+                'optouts' => ['rows'=>(new WhatsAppOptoutModel())->getControlPlaneRecentOptouts(50, $clinic['id'] ?? null)],
+                'send' => [
+                    'test_send_clinics'=>$this->getTestSendClinics(),
+                    'trigger_catalog'=>$this->triggerCatalog->all(),
+                    'templates'=>(new WhatsAppTemplateRegistryService())->getGlobalConfig(),
+                ],
+                default => [],
+            };
+        } catch (\CodeIgniter\Database\Exceptions\DatabaseException | \Error $error) {
+            // A failed read cannot establish zero deliveries or a successful test.
+            log_message('error', 'PLATFORM_WHATSAPP_READ_FAILED {area} {type}', [
+                'area'=>$requestedTab, 'type'=>get_class($error),
+            ]);
+            // Preserve the original review without consuming it on the failed read.
+            $retryPath = self::consolePath($requestedTab, $selection, $testId);
+            $result = $this->request->getGet('result');
+            if (is_string($result) && preg_match('/^[a-f0-9]{32}$/D', $result)) {
+                $retryPath .= '&result=' . $result;
+            }
+            $this->response->setStatusCode(503)->noCache();
+            return view('control_plane/whatsapp', [
+                'title'=>lang('Studio.woTitle'), 'active_tab'=>$requestedTab,
+                'selected_clinic'=>$clinic, 'retryPath'=>$retryPath, 'language_form'=>null,
+            ]);
+        }
         $feedback = $this->consoleFeedback($requestedTab, $selection, $testId, $data);
         return view('control_plane/whatsapp', $data + $feedback + [
             'language_form'=>null,

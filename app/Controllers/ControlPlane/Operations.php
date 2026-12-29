@@ -30,13 +30,12 @@ class Operations extends BaseController
         try {
             // Simple read to confirm DB connectivity without raw controller query.
             (new ClinicModel())
-                ->withoutTenantScope()
                 ->select('id')
                 ->orderBy('id', 'ASC')
                 ->first();
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             $dbOk = false;
-            $dbDetail = 'Error: ' . $e->getMessage();
+            $dbDetail = lang('Studio.platformProbeUnavailable');
         }
         $healthChecks[] = [
             'label' => 'Database',

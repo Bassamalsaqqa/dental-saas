@@ -218,6 +218,10 @@ async function check(browser, locale, width) {
     assert(await page.locator('#directory-options:focus').isVisible());
     await page.fill('#directory-search','denied');
     await page.locator('#directory-retry').waitFor();
+    assert.equal(await cards.locator('p').count(), 0, 'A failed read is not an empty list');
+    assert.equal(await table.locator('tbody').textContent(), '');
+    assert.equal(await page.locator('#directory-count').textContent(), '');
+    assert(await page.locator('#directory-next').isDisabled());
     assert.equal(await cards.locator('article').count(), 0);
     assert.equal(await table.locator('[data-record]').count(), 0);
     await resize(1366);

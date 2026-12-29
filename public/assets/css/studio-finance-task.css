@@ -17,15 +17,14 @@
 .finance-inline-modal-form:has(.receipt-preview:not([hidden])) { grid-template-rows: minmax(0,1fr) auto auto; }
 .receipt-preview {
     display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between;
-    background:var(--color-success-soft); color:var(--color-success); padding: 10px var(--ui-panel-space,20px);
+    background:var(--color-surface-raised); color:var(--color-ink); padding: 10px var(--ui-panel-space,20px);
     font-weight: 700; overflow-wrap: anywhere;
 }
-.receipt-preview small { display: block; color: var(--color-ink-muted); font-weight: 500; font-size: var(--studio-font-14,14px); }
+.receipt-preview small { display: block; color: inherit; font-weight: 700; font-size: var(--studio-font-14,14px); }
 .receipt-preview bdi { font-variant-numeric: tabular-nums; font-size: var(--studio-font-19,19px); }
 .fr-modal [data-receipt-amount] { font-size: var(--studio-font-19,19px); font-weight: 700; }
 @media (max-height: 620px), (max-width: 370px) {
     .receipt-preview { padding: 6px 14px; }
-    .receipt-preview small { display: none; }
 }
 
 /* A compact keyboard or enlarged type needs one scroll area through to Save. */

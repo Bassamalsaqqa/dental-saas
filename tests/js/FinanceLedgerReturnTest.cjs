@@ -155,14 +155,14 @@ function ledger({compact = false, stored = new Map(), ref = '', paged = false, d
         return row;
     });
     if (compact) ids['patient-section'] = Object.assign(new EventTarget(), {
-        id:'patient-section', parentElement:{hidden:true}, getClientRects:()=>[{}], options:[],
+        id:'patient-section', parentElement:{hidden:true,before(){}}, getClientRects:()=>[{}], options:[],
         add(option){this.options.push(option);}
     });
     const root = {dataset:{patientReturnBase:'patient/42'}, addEventListener:bind(listeners),
         querySelector(selector){return selector === '#patient-section' ? ids['patient-section'] : {};},
         querySelectorAll(selector){return selector==='.tab-button'?[{textContent:'Finances',dataset:{patientTab:'finances'},getAttribute:()=>'true'}]
             :selector==='[data-href]'?rows:rows.flatMap(r=>r.links);}};
-    const document = {body:{style:{}}, addEventListener:bind(listeners), dispatchEvent:e=>emit(listeners,e.type,e), getElementById:id=>ids[id],
+    const document = {createElement:()=>Object.assign(new EventTarget(),{dataset:{},append(){}}),body:{style:{}}, addEventListener:bind(listeners), dispatchEvent:e=>emit(listeners,e.type,e), getElementById:id=>ids[id],
         querySelector:selector=>selector==='.patient-workspace'?root:{content:context},querySelectorAll:()=>[]};
     document.activeElement=document.body;
     const window = {location,addEventListener:bind(windowEvents),scrollTo(){},scrollY:50,StudioHeaders:{'X-Studio-Context':context},

@@ -148,9 +148,9 @@
 .studio :is(.studio-date-trigger,.studio-time-trigger) { min-width:44px; min-height:44px }
 
 .studio select:not([multiple],[size],.select2-hidden-accessible){
-    appearance:none;padding-inline-end:36px;
-    --dot:radial-gradient(circle,currentColor 1.5px,transparent 2px);
-    background-image:var(--dot),var(--dot),var(--dot);background-size:5px 5px;background-repeat:no-repeat;
-    background-position:right 10px center,right 16px center,right 22px center
+    appearance:none;padding-inline-end:36px;cursor:pointer;
+    --row:linear-gradient(currentColor 0 0);
+    background:var(--row) right 12px top calc(50% - 5px),var(--row) right 12px center,var(--row) right 12px top calc(50% + 5px);
+    background-size:14px 2px;background-repeat:no-repeat;background-color:var(--color-control)
 }
-[dir=rtl] .studio select:not([multiple],[size],.select2-hidden-accessible){background-position:10px,16px,22px}
+[dir=rtl] .studio select:not([multiple],[size],.select2-hidden-accessible){background-position-x:12px}

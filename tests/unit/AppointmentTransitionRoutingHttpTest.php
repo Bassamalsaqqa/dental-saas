@@ -1181,7 +1181,11 @@ PHP;
     #[TestWith(['ar'])]
     public function testBookingDialogBelongsOnlyToTheActiveSurface(string $locale): void
     {
-        $this->prepareReception($locale);
+        $room = $this->prepareReception($locale);
+        $this->db->table('clinic_rooms')->insert(['clinic_id' => $this->clinic, 'name' => 'Room B', 'is_active' => 1]);
+        $selectedRoom = 'string(//select[@data-appointment-room]/option[@selected]/@value)';
+        self::assertSame((string) $room, $this->receptionPage('appointment/create?room_id=' . $room)->evaluate($selectedRoom));
+        self::assertSame('', $this->receptionPage('appointment/create?room_id=999999999')->evaluate($selectedRoom));
         // A bare synthetic database may lack this optional permission. Keep it local to the test role.
         $key = ['module'=>'appointments', 'action'=>'calendar'];
         $calendar = $this->db->table('permissions')->where($key)->get()->getRow('id');

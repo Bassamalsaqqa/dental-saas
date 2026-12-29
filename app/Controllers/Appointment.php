@@ -385,6 +385,13 @@ class Appointment extends BaseController
         $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
         $missingResources = empty($bookingContext['providers']) || empty($bookingContext['rooms']);
         $setupFields = $recovering || $missingResources || $source !== null ? $fields : [];
+        // A board selection may prefill a normal booking, never a retry or a referral.
+        if (!$recovering && !$missingResources && $source === null) {
+            $boardRoom = \App\Services\ClinicSchedulingSettings::positiveInt($fields['room_id'] ?? null);
+            if (in_array($boardRoom, array_map('intval', array_column($bookingContext['rooms'], 'id')), true)) {
+                $setupFields['room_id'] = $boardRoom;
+            }
+        }
         if ($resume !== null && ($retry === null || $missingResources)) {
             // A language change revisits this URL. Keep the original expiry and
             // retire the setup form as soon as the booking has a doctor.

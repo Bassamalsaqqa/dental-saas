@@ -16,7 +16,6 @@ $exitClinic = ($is_super_admin ?? false) === true && session('global_mode') === 
     ? \App\Services\PlatformClinicPreview::forSession()
     : null;
 [$primaryLinks, $moreLinks] = \App\Libraries\PlatformNavigation::menu($cpPath);
-$useDock = preg_match('~^controlplane/clinics/[0-9]+$~D', $cpPath) || in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 'controlplane/users', 'controlplane/plans', 'controlplane/plan-requests', 'controlplane/invoices', 'controlplane/roles', 'controlplane/operations', 'controlplane/whatsapp', 'controlplane/activity-log'], true);
 ?>
 <!doctype html>
 <html lang="<?= esc($cpLocale) ?>" dir="<?= $cpLocale==='ar'?'rtl':'ltr' ?>">
@@ -44,7 +43,7 @@ $useDock = preg_match('~^controlplane/clinics/[0-9]+$~D', $cpPath) || in_array($
 <a href="#main" class="skip">
 <?= esc(lang('Studio.skip')) ?>
 </a>
-<div class="application platform-shell<?= $useDock ? ' with-dock' : '' ?>" id="application">
+<div class="application platform-shell with-dock" id="application">
 <div class="workspace" id="studio-workspace">
 <?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>
 <main id="main" class="canvas">

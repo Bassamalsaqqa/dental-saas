@@ -171,6 +171,9 @@
             const rows = data.activities.map(rowFor);
             table.tBodies[0].replaceChildren(...rows);
             table.hidden = !rows.length;
+            const results = table.closest('.activity-results');
+            results.hidden = !rows.length;
+            results.scrollTop = 0;
             empty.hidden = !!rows.length;
             root.querySelector('#total-activities').textContent = String(all);
             root.querySelector('#filtered-activities').textContent = String(total);

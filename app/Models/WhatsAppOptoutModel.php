@@ -75,8 +75,14 @@ class WhatsAppOptoutModel extends TenantAwareModel
 
     public function countSince(string $since): int
     {
-        return (int) $this->withoutTenantScope()
+        $result = $this->withoutTenantScope()->selectCount('id', 'total')
             ->where('created_at >=', $since)
-            ->countAllResults();
+            ->get();
+        $row = $result ? $result->getRowArray() : null;
+        if (!isset($row['total'])) {
+            throw new \CodeIgniter\Database\Exceptions\DatabaseException('WhatsApp count unavailable');
+        }
+
+        return (int) $row['total'];
     }
 }

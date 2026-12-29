@@ -77,6 +77,15 @@ const node=document.getElementById('booking-config');if(!node)return;
 const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
 const booking = time.form;
+// Native reset restores values, but leaves disabled controls untouched.
+const walkInFields = new Map();
+function restoreSchedule() {
+    for (const [field, prior] of walkInFields) {
+        field.disabled = prior.disabled;
+        field.closest('.form-field').hidden = prior.hidden;
+    }
+    walkInFields.clear();
+}
 const walkIn = booking?.querySelector?.('[data-walk-in] input');
 const submit = walkIn && booking.querySelector('button[type="submit"]');
 const bookLabel = submit?.textContent;
@@ -226,11 +235,14 @@ async function load(event) {
     const heading = booking.querySelector('[data-booking-schedule]');
     if (heading) heading.hidden = now && walkIn.dataset.queueReady === '1';
     const fields = walkIn.dataset.queueReady === '1' ? [date, time, resource, room] : [date, time];
-    for (const field of fields) {
-        field.disabled = now;
-        field.closest('.form-field').hidden = now;
-    }
+    if (!now) restoreSchedule();
     if (now) {
+        for (const field of fields) {
+            const group = field.closest('.form-field');
+            if (!walkInFields.has(field)) walkInFields.set(field, {disabled: field.disabled, hidden: group.hidden});
+            field.disabled = true;
+            group.hidden = true;
+        }
         request++;
         abort?.abort();
         choices?.clear();
@@ -338,6 +350,7 @@ time.addEventListener('change',()=>{
  choices?.sync();
 });
 booking?.addEventListener?.('reset', () => {
+ restoreSchedule();
  request++;
  abort?.abort();
  choices?.clear();

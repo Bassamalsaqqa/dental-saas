@@ -1,5 +1,9 @@
 # DENTA+ Studio review
 
+**[Open the follow-up gallery, findings and retest results](follow-up/README.md)** · [Current acceptance register](journeys.csv)
+
+## Original comparison through 6b382afd
+
 These screenshots show the native CodeIgniter application after sign-in with synthetic data. Open an image to inspect the full resolution. The previous design is from `63f44263`, which includes PR #48.
 
 ## Desktop

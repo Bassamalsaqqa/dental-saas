@@ -7,6 +7,19 @@ if (section) {
   section.add(new Option(tab.textContent.trim().replace(/\s+/g, ' '), tab.dataset.patientTab));
  }
  section.addEventListener('change', event => window.showTab(section.value, event));
+ const shortcuts = document.createElement('div');
+ shortcuts.className = 'patient-shortcuts';
+ for (const tab of tabs) {
+  const name = tab.dataset.patientTab;
+  if (!['examinations', 'appointments', 'finances'].includes(name)) continue;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.patientTab = name;
+  button.className = 'button secondary';
+  button.textContent = tab.textContent.trim().replace(/\s+/g, ' ');
+  shortcuts.append(button);
+ }
+ section.parentElement.before(shortcuts);
  section.parentElement.hidden = false;
 }
 const returnBase=root.dataset.patientReturnBase;
@@ -263,6 +276,9 @@ window.addEventListener('pageshow', event => {
 function sync(){
  const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
  if (section) section.value = active.dataset.patientTab;
+ for (const button of root.querySelectorAll('.patient-shortcuts button')) {
+  button.setAttribute('aria-pressed', String(button.dataset.patientTab === active.dataset.patientTab));
+ }
  for (const quickPayment of root.querySelectorAll('[data-quick-payment]')) {
   quickPayment.hidden = active.dataset.patientTab === 'finances' && !!financePanel?.querySelector('#account-credit');
  }

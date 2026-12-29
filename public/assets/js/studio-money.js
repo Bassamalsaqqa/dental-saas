@@ -132,8 +132,33 @@ function prepareRows(rows){
     }
     return fragment;
 }
-function display(fragment){
+function display(fragment,index,query){
+    const results=document.querySelector('.money-results');
+    const top=results && page===index && displayedQuery===query ? results.scrollTop : 0;
+    page=requested=index;
+    displayedQuery=query;
+    hasLoaded=true;
     body.replaceChildren(fragment);
+    const saved=restoreRow;
+    restoreRow=null;
+    if(saved || top){
+        // Stack labels first. Before that layout, the browser can clamp a deep offset.
+        const rendered=version;
+        window.StudioGrid?.refresh(table);
+        window.requestAnimationFrame(()=>{
+            if(rendered!==version || retired || query!==queryKey())return;
+            if(!saved){
+                results.scrollTop=top;
+                return;
+            }
+            const button=body.querySelector((saved.action?'.money-row-review':'')+'[data-money-review="'+Number(saved.id)+'"]');
+            (button||search).focus({preventScroll:true});
+            if(button){
+                window.scrollTo(0,saved.top);
+                button.scrollIntoView({block:'nearest'});
+            }else search.scrollIntoView({block:'nearest'});
+        });
+    }else if(results)results.scrollTop=0;
     document.querySelector('[data-money-range]').textContent=`${L.showing} ${total? page*Number(length.value)+1:0}–${Math.min((page+1)*Number(length.value),total)} ${L.of} ${total}`;
     document.querySelector('[data-money-page]').textContent=String(page+1);
     navigation();
@@ -245,11 +270,8 @@ async function load(target=requested){
             return;
         }
         total=filtered.length;
-        page=requested=index;
         rows=batch;
-        displayedQuery=query;
-        hasLoaded=true;
-        display(fragment);
+        display(fragment,index,query);
         feedback.hidden=true;
         return;
     }
@@ -276,22 +298,9 @@ async function load(target=requested){
         const fragment=prepareRows(data.data);
         rows=data.data;
         total=count;
-        page=target;
         ledgerRef=data.ledger_ref||'';
-        displayedQuery=query;
-        hasLoaded=true;
-        display(fragment);
+        display(fragment,target,query);
         feedback.hidden=true;
-        if(restoreRow){
-            const saved=restoreRow;
-            restoreRow=null;
-            const button=body.querySelector((saved.action?'.money-row-review':'')+'[data-money-review="'+Number(saved.id)+'"]');
-            (button||search).focus({preventScroll:true});
-            if(button){
-                window.scrollTo(0,saved.top);
-                button.scrollIntoView({block:'nearest'});
-            }else search.scrollIntoView({block:'nearest'});
-        }
     }catch(error){
         if(requestVersion!==version)return;
         if(error.denied)return retire(true,error.message);

@@ -99,7 +99,7 @@ $reopen = $create && old('source_modal') === 'studio_role_create';
                 <a class="staff-primary" href="<?= esc($showUrl, 'attr') ?>" aria-label="<?= esc($label, 'attr') ?>" <?= !$reopen && ($record ?? 0) === $id ? 'autofocus' : '' ?>>
                     <bdi><?= esc(isset($roleLabels) ? $roleLabels->name($role, scopeVisible: true) : $role['name']) ?></bdi>
                 </a>
-                <?php if ($role['slug'] !== $role['name']): ?>
+                <?php if ($global_mode && !$systemRole && $role['slug'] !== $role['name']): ?>
                     <small><bdi dir="ltr"><?= esc($role['slug']) ?></bdi></small>
                 <?php endif ?>
                 <?php if (!empty($role['description'])): ?><small><bdi><?= esc($role['description']) ?></bdi></small><?php endif ?>

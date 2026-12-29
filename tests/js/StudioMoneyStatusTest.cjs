@@ -138,6 +138,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
     const workspace = makeNode('div');
     const queryMap = {
         '.money-ledger-panel>.money-feedback': feedback,
+        '.money-results': makeNode(),
         '.money-retry': makeNode('button'),
         '.money-stats-feedback': makeNode('p'),
         '.money-stats-retry': makeNode('button'),
@@ -157,7 +158,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
     };
 
     let notify, disconnected = false, debounce, reveal;
-    const calls = [];
+    const calls = [], frames = [];
     const sandbox = {
         console, URL, URLSearchParams, AbortSignal, DOMException, Promise, Set, Map, JSON, Number, String, Array, Object, Error, RegExp, Math,
         location: { href: 'https://clinic.test/finance?start_date=2026-12-01&end_date=2026-12-25&day_page=2' },
@@ -173,6 +174,8 @@ async function runLocale(locale, observe = false, focusDate = false) {
             async json() { return { draw: 1, recordsTotal: sampleRows.length, recordsFiltered: sampleRows.length, data: sampleRows }; },
         }),
         window: {
+            requestAnimationFrame(fn) { frames.push(fn); },
+            StudioGrid: {refresh() { frames.push(() => { queryMap['.money-results'].scrollTop = 600; }); }},
             StudioHeaders: { 'X-Studio-Context': 'synthetic-clinic' },
             StudioLoading: { begin: () => () => {} },
             addEventListener() {},
@@ -214,6 +217,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
         await new Promise(setImmediate);
         const rowsUrl = '/finance/getFinancesData';
         assert.deepEqual(calls, [rowsUrl]);
+        queryMap['.money-results'].scrollTop = 1800;
         const search = byId['money-search'];
         search.value = 'filtered';
         search.listeners.input[0]();
@@ -232,6 +236,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
         if (focusDate) notify(false);
         assert.deepEqual(calls, [rowsUrl, rowsUrl]);
         await filtered;
+        assert.equal(queryMap['.money-results'].scrollTop, 0, 'new filter starts at the first record');
         if (!focusDate) {
             assert.deepEqual(calls, [rowsUrl, rowsUrl]);
             reveal();
@@ -240,6 +245,13 @@ async function runLocale(locale, observe = false, focusDate = false) {
         assert.equal(disconnected, true);
         notify(true);
         assert.equal(calls.length, 3);
+        queryMap['.money-results'].scrollTop = 1800;
+        await queryMap['.money-retry'].listeners.click[0]();
+        assert.equal(frames.length, 2);
+        frames.shift()();
+        assert.equal(queryMap['.money-results'].scrollTop, 600);
+        frames.shift()();
+        assert.equal(queryMap['.money-results'].scrollTop, 1800, 'same-page refresh retains the mobile reading position');
     }
     await new Promise((resolve, reject) => {
         setImmediate(() => {

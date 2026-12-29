@@ -141,7 +141,7 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
                 }
             }
             if (shell === 'studio') {
-                assert.equal(await nav.isVisible(),false);
+                assert.equal(await nav.isVisible(),true,'Focusing a field must keep navigation available');
                 await page.locator('#check-text').blur();
                 assert.equal(await nav.isVisible(),true);
             }

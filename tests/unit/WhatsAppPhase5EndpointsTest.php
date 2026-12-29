@@ -423,6 +423,59 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         }
     }
 
+    public function testPlatformWhatsAppCountsDistinguishQuietFailureFromNoEvents(): void
+    {
+        $config = config('Database')->tests;
+        $config['DBDebug'] = false;
+        $quiet = \Config\Database::connect($config, false);
+        self::assertSame($this->db->getDatabase(), $quiet->getDatabase());
+        try {
+            foreach ([
+                \App\Models\WhatsAppDeliveryEventModel::class => 'countSinceProcessed',
+                \App\Models\WhatsAppOptoutModel::class => 'countSince',
+            ] as $model => $method) {
+                $since = '2037-12-31 23:59:59';
+                self::assertSame(0, (new $model($quiet))->$method($since));
+                try {
+                    (new $model($quiet))->setTable('missing_studio_count_fixture')->$method($since);
+                    self::fail('An unavailable count must not appear as zero.');
+                } catch (\CodeIgniter\Database\Exceptions\DatabaseException $error) {
+                    self::assertSame('WhatsApp count unavailable', $error->getMessage());
+                }
+            }
+        } finally {
+            $quiet->close();
+        }
+    }
+
+    public function testPlatformWhatsAppStatusOnSeparateChannelCollations(): void
+    {
+        $clinic = $this->findAnyClinicId();
+        $actor = $this->operatorSession()['user_id'];
+        self::assertTrue($this->db->transBegin());
+        try {
+            self::assertTrue($this->db->table('notifications')->insert([
+                'clinic_id' => $clinic, 'channel_type' => 'whatsapp', 'recipient_type' => 'external',
+                'initiated_by_user_id' => $actor, 'payload_json' => '{"control_plane_test":true}',
+                'status' => 'failed', 'created_at' => date('Y-m-d H:i:s'),
+            ]));
+            $id = (int) $this->db->insertID();
+            self::assertTrue($this->db->table('notification_attempts')->insert([
+                'notification_id' => $id, 'clinic_id' => $clinic, 'channel_type' => 'whatsapp',
+                'idempotency_key' => bin2hex(random_bytes(16)), 'status' => 'failed',
+                'error_code' => '131047', 'created_at' => date('Y-m-d H:i:s'),
+            ]));
+            $attempt = (int) $this->db->insertID();
+            $status = \App\Services\PlatformWhatsAppActivity::testStatus($clinic, $actor, $id);
+            self::assertSame($attempt, $status['attempt']);
+            self::assertSame('Outside', $status['failure']);
+            self::assertNull(\App\Services\PlatformWhatsAppActivity::testStatus($clinic, $actor + 1, $id));
+            self::assertNull(\App\Services\PlatformWhatsAppActivity::testStatus($clinic + 1, $actor, $id));
+        } finally {
+            self::assertTrue($this->db->transRollback());
+        }
+    }
+
     public function testControlPlaneReviewRequiresGlobalMode(): void
     {
         $operator = $this->operatorSession();

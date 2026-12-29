@@ -46,7 +46,6 @@ $otherLocale = $studioRtl ? 'en' : 'ar';
 $languageHref = base_url('language/switch/' . $otherLocale . '?return_to=' . urlencode($studioReturn));
 $hasSearch = $v4Can('patients', 'view');
 $platformShell = false;
-$useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments', 'patients', 'examinations', 'treatments', 'prescriptions', 'inventory', 'providers', 'finance', 'reports', 'users', 'roles', 'activity-log'], true);
 ?>
 <!doctype html>
 <html lang="<?= esc($studioLocale) ?>" dir="<?= $studioRtl?'rtl':'ltr' ?>">
@@ -76,7 +75,7 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 </head>
 <body class="studio">
 <a class="skip" href="#main"><?= esc(lang('Studio.skip')) ?></a>
-<div class="application clinic-shell<?= $useDock ? ' with-dock' : '' ?>" id="application">
+<div class="application clinic-shell with-dock" id="application">
 <div class="workspace" id="studio-workspace">
 <?= view('components/studio_impersonation_banner', ['studioImpersonating'=>$studioImpersonating, 'operatorName'=>$studioName, 'clinic'=>$clinic ?? []]) ?>
 <?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>

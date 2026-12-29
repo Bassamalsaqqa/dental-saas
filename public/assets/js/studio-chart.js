@@ -336,6 +336,34 @@ function setupSvgOdontogram() {
     svg.style.height = 'auto';
 
     cacheToothGroups(svg);
+    // Navigate the original evidence without opening an editor or changing a selection.
+    const viewport = wrapper.closest('.chart-svg-scroll');
+    if (!viewport || !toothHits.size) return;
+    const label = document.createElement('label');
+    label.className = 'chart-locator form-field';
+    label.textContent = labels.chartTooth;
+    const picker = document.createElement('select');
+    picker.dir = 'auto';
+    picker.add(new Option(labels.chartInteractive, ''));
+    for (const [index, position] of chart.positions.entries()) {
+        const group = document.createElement('optgroup');
+        group.label = position;
+        for (let key = index * 8 + 1; key <= (index + 1) * 8; key++) {
+            const hit = toothHits.get(key);
+            if (!hit) continue;
+            group.append(new Option(position + ' · ' + toothIdentity(key), String(key)));
+            hit.addEventListener('focus', () => { picker.value = String(key); });
+        }
+        if (group.childElementCount) picker.append(group);
+    }
+    picker.addEventListener('change', () => {
+        const hit = toothHits.get(Number(picker.value));
+        if (!hit) return;
+        hit.focus({preventScroll:true});
+        hit.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+    });
+    label.append(picker);
+    viewport.before(label);
 }
 
 function initializeOdontogram() {

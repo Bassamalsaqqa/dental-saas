@@ -313,7 +313,7 @@ foreach ([
     'chartBatchOn', 'chartBatchSelect', 'chartConflict', 'chartHideLegend', 'chartNoRecordedConditions',
     'chartOutputError', 'chartReadFailed', 'chartRejected', 'chartReloaded', 'chartSaving', 'chartSelected',
     'chartReload', 'chartDescription', 'chartTreatmentNotes', 'chartTreatmentStatus', 'chartRecordedDate',
-    'chartShowLegend', 'chartTooth', 'chartUnknown', 'editRecord', 'refreshingList', 'requestDenied', 'reviewRecord',
+    'chartShowLegend', 'chartInteractive', 'chartTooth', 'chartUnknown', 'editRecord', 'refreshingList', 'requestDenied', 'reviewRecord',
 ] as $label) {
     $chartLabels[$label] = lang('Studio.' . $label);
 }

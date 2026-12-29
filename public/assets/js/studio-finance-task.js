@@ -27,6 +27,9 @@
     }
   }
   function feedback(form, key, history = false) {
+    if (key === 'financeUnconfirmed' && form.id === 'invoicePaymentForm' && state(form).phase === 'uncertain') {
+      key = 'paymentUnconfirmed';
+    }
     if (history && form.dataset.invoiceRecord) {
       clearReceiptFacts(form, 'review');
       if (['uncertain', 'conflict', 'denied'].includes(state(form).phase)) {

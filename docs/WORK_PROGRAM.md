@@ -2,7 +2,13 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
-## December 29 · Studio redesign for external review
+## December 29 · Draft PR #50 follow-up
+
+[Current gallery and test results](ui-evidence/studio-redesign/follow-up/README.md) and [58 acceptance journeys](ui-evidence/studio-redesign/journeys.csv) supersede the earlier evidence below. This pass changes native views, controllers and models. It repairs room retention, medical text preservation, payment feedback, Operations and messaging reads. Read-only POSTs now reach the signed-in capture runner. No route, schema or activation changes.
+
+The custom 37-minute booking was verified after restart. The remaining 57 of 58 journeys have partial evidence, including routed clinic switch, credit replay and tenant messaging denials. Keep the PR in draft. Next, complete clinic switching, credit allocation and channel policy checks on compatible isolated fixtures, profile the five increased browser medians, and verify versioned clinical history and grace-period behavior. Device review and clinical approval remain open. No release authorized.
+
+## December 29 · Original Studio redesign for external review at 6b382afd
 
 The working copy is based on `63f44263`, including [PR #48](https://github.com/Bassamalsaqqa/dental-saas/pull/48). Its expense correction POST is the additional route relative to the supplied 588 entries. Local route comparison matched 615 registered method and handler pairs. Three synthetic and three test entries were inactive. No controller, route, model, schema or activation changes.
 

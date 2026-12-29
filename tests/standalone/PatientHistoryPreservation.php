@@ -75,15 +75,20 @@ namespace {
     $cleared = $disable + $step;
     checkHistory($cleared['medical_history'] === $label, 'A later answer matching the narrative erased it');
     checkHistory($patch($empty, $active) === ['health_update_medication_changes' => 1, 'health_update_details' => "first\nsecond"], 'Flag update failed');
-    checkHistory($patch($active, $empty) === ['health_update_medication_changes' => 0, 'health_update_details' => null], 'Explicit clear failed');
+    checkHistory($patch($active, ['health_update_details' => ''] + $empty) === ['health_update_medication_changes' => 0, 'health_update_details' => null], 'Explicit clear failed');
     $edited = ['health_update_details' => 'changed'] + $active;
     checkHistory($patch($active, $edited) === ['health_update_details' => 'changed'], 'Details update failed');
     checkHistory($patch([], $active) === array_replace($empty, ['health_update_medication_changes'=>1, 'health_update_details'=>"first\nsecond"]), 'New notes should not duplicate their answers');
     $hidden = ['health_update_pregnancy' => 1, 'health_update_details' => 'original detail'] + $original;
     checkHistory($patch($hidden, ['health_update_current_symptoms' => '0']) === [], 'Omitted history was cleared');
     checkHistory($patch($hidden, ['health_update_pregnancy' => '0']) === [
-        'health_update_pregnancy' => 0, 'health_update_details' => null,
+        'health_update_pregnancy' => 0,
     ], 'Clearing the final answer must preserve independent history');
+    foreach (['0', 'ملاحظة مستقلة', 'Only text'] as $detail) {
+        $textOnly = ['health_update_details' => $detail];
+        checkHistory($patch([], $textOnly) === array_replace($empty, $textOnly), 'Text-only creation failed');
+        checkHistory($patch($empty, $textOnly) === $textOnly, 'Text-only edit failed');
+    }
     foreach ([$original['medical_history'], "$label\nDetails: first\nsecond", "$label\nDetails: first\nsecond ", '0'] as $text) {
         $note = ['medical_history' => $text] + $active;
         foreach ([$edited, $empty, $hidden] as $change) {

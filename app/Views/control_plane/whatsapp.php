@@ -50,6 +50,12 @@ $selected = isset($selected_clinic['id']) ? (int) $selected_clinic['id'] : null;
         <a class="button secondary" href="<?= esc($console($active_tab), 'attr') ?>"><?= $wm('AllClinics') ?></a>
     </div>
 <?php endif ?>
+<?php if (!empty($retryPath)): ?>
+    <section id="pane-<?= esc($active_tab, 'attr') ?>" class="form-notice form-notice--error" role="alert">
+        <p><?= $wm('ReadUnavailable') ?></p>
+        <a class="button secondary" href="<?= esc(base_url($retryPath), 'attr') ?>"><?= esc(lang('Studio.retry')) ?></a>
+    </section>
+<?php else: ?>
 <?php
 $partial = match ($active_tab) {
     'overview'=>'overview', 'activity'=>'activity', 'webhooks'=>'events', 'optouts'=>'optouts',
@@ -63,5 +69,6 @@ require __DIR__ . '/whatsapp/' . $partial . '.php';
         'copied'=>lang('Studio.woCopied'), 'copyFailed'=>lang('Studio.woCopyFailed'),
     ], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
     <script src="<?= base_url('assets/js/studio-whatsapp-ops.js') ?>?v=<?= esc(asset_version('assets/js/studio-whatsapp-ops.js')) ?>" defer></script>
+<?php endif ?>
 <?php endif ?>
 <?= $this->endSection() ?>

@@ -14,6 +14,18 @@
  let original=snapshot(),busy=false,uncertain=false,denied=false,opener=null,lastFocused=null,disabled=[];
  const controls=()=>form.querySelectorAll('button[type=submit]');
  const recovery=feedback.querySelector('[data-create-reconcile]'),fallback=form.querySelector('footer>a');
+ const defaultFullPage = !patient && fallback?.href;
+ function syncRoomLink() {
+    if (!defaultFullPage) return;
+    const room = form.querySelector('[data-appointment-room]');
+    const url = new URL(defaultFullPage, location.href);
+    const option = room?.selectedOptions?.[0];
+    if (option && !room.disabled && !option.disabled && !option.hasAttribute('data-picker-retired') && option.value) {
+        url.searchParams.set('room_id', option.value);
+    } else url.searchParams.delete('room_id');
+    fallback.href = url.href;
+ }
+ if (defaultFullPage) form.addEventListener('change', syncRoomLink);
  const isValidIsoDate=value=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const[y,m,d]=value.split('-').map(Number);const dt=new Date(Date.UTC(y,m-1,d));return dt.getUTCFullYear()===y&&dt.getUTCMonth()===m-1&&dt.getUTCDate()===d;};
  const defaultReconcileHref=(!patient&&recovery)?(recovery.getAttribute('href')||recovery.href||''):'';
  const syncReconcileDate=submittedDate=>{if(patient||!recovery||recovery.dataset?.noDirectory!==undefined)return;const base=recovery.dataset?.reconcileBase||defaultReconcileHref||recovery.getAttribute('href')||recovery.href||'';if(!base)return;try{const url=new URL(base,location.origin);if(isValidIsoDate(submittedDate)){url.searchParams.set('date',submittedDate);recovery.href=url.href;recovery.setAttribute('href',url.href);}else if(defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}}catch(_){}};
@@ -178,6 +190,7 @@
     if (nextField) nextField.focus();
     else focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
+    syncRoomLink();
     if (review) restoreIntake(review);
  });
  let selectPatient;
@@ -251,6 +264,7 @@
     }
     focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
+    syncRoomLink();
  });
 
  window.addEventListener('beforeunload',event=>{if(busy||uncertain||(dialog.open&&!form.hidden&&snapshot()!==original)){event.preventDefault();event.returnValue='';}});

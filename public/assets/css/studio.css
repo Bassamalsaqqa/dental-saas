@@ -212,6 +212,3 @@ kbd{font:var(--studio-font-14,14px) var(--font);background:var(--color-surface);
  .sidebar.compact .nav-link{justify-content:center}
  .sidebar.compact .nav-link span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  .studio .sidebar .nav-link:focus-visible{outline:3px solid var(--caret);outline-offset:1px;box-shadow:none}}
-@media (max-width:1050px){
- .with-dock:has(.canvas :is(input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea,[contenteditable]):focus)
- .navigation{visibility:hidden}}

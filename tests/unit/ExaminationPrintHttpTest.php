@@ -112,15 +112,25 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
             ];
         };
 
-        $change(['status'=>'pending', 'treating_user_id'=>$this->providers[0]]);
+        $details = 'تحديث مستقل · No checkbox needed';
+        $change(['status'=>'pending', 'treating_user_id'=>$this->providers[0],
+            'health_update_medical_changes'=>1, 'health_update_details'=>'Existing history']);
         $draft = $revision($read("$path/edit"), 'update');
         self::assertSame($draft, $revision($read($path), 'complete'));
         $edit = ['record_revision'=>$draft, 'patient_id'=>(string)$this->patient, 'examination_type'=>'initial',
             'examination_date'=>'2026-01-01', 'original_treating_user_id'=>(string)$this->providers[0],
             'treating_user_id'=>(string)$this->providers[1]];
+        $edit += ['health_update_medical_changes'=>'0', 'health_update_details'=>$details];
         $invalid = $post('update', ['chief_complaint'=>'Short'] + $edit);
         $invalid->assertRedirect();
         $query = parse_url($invalid->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertStringContainsString('retry=', $query);
+        $retained = $read("$path/edit?$query");
+        self::assertSame($details, $retained->evaluate('string(//textarea[@name="health_update_details"])'));
+        self::assertSame('Existing history', $this->db->table('examinations')->where('id',$this->id)->get()->getRow('health_update_details'));
+        // The retry link is consumed on read. Obtain a separate draft for the stale-edit case.
+        $stale = $post('update', ['chief_complaint'=>'Short'] + $edit);
+        $query = parse_url($stale->getRedirectUrl(), PHP_URL_QUERY);
         self::assertStringContainsString('retry=', $query);
         $change(['chief_complaint'=>'Updated by another clinician']);
         $before = $evidence();
@@ -141,10 +151,14 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
                 'clinic_id'=>$this->clinic,'record_kind'=>'examination','record_id'=>$this->id,
             ])->countAllResults();
             self::assertSame(0, $versions());
-            $post('update', ['record_revision'=>$this->examRevision(), 'chief_complaint'=>'Revised complaint after review',
-                'treating_user_id'=>(string)$this->providers[0]] + $edit)->assertRedirect();
+        }
+        $post('update', ['record_revision'=>$this->examRevision(), 'chief_complaint'=>'Revised complaint after review',
+            'treating_user_id'=>(string)$this->providers[0]] + $edit)->assertRedirect();
+        self::assertSame($details, $read("$path/edit")->evaluate('string(//textarea[@name="health_update_details"])'));
+        if (isset($versions)) {
             self::assertSame(1, $versions(), (string)session()->getFlashdata('error'));
             $earlier = $read($path.'?versions=1');
+            self::assertStringContainsString('Existing history', $earlier->evaluate('string(//*[@id="versions"])'));
             self::assertStringContainsString('Updated by another clinician', $earlier->evaluate('string(//*[@id="versions"])'));
             self::assertSame(0,$read($path)->query('//*[@id="versions"]')->length);
             $post('complete', ['record_revision'=>$this->examRevision(), 'examination_notes'=>'Reviewed at completion'])->assertRedirect();
@@ -166,7 +180,10 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         $reviewed = $revision($read($path), 'clinical-note/sign');
         $post('clinical-note/sign', ['attest'=>'1','record_revision'=>$reviewed])->assertSessionHas('success', lang('Examination.sign_success'));
         $signature = $this->db->table('examination_note_signatures')->where('clinic_id', $this->clinic)->get()->getRowArray();
-        self::assertSame('New diagnosis after review', json_decode($signature['snapshot_json'], true)['diagnosis']);
+        $snapshot = json_decode($signature['snapshot_json'], true);
+        self::assertSame('New diagnosis after review', $snapshot['diagnosis']);
+        self::assertSame($details, $snapshot['health_update_details']);
+        self::assertSame(0, (int)$snapshot['health_update_medical_changes']);
     }
 
     public function testMovedFinalCorrectionAndUnsignedNames(): void

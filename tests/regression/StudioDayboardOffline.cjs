@@ -42,9 +42,18 @@ async function check(browser, locale, width) {
     await page.locator('[data-group=doctor]').click();
     assert.equal(await page.locator('[data-provider-user-id] article:visible').count(),4);
     await page.locator('[data-group=room]').click();
+    await page.locator('[data-board-room="7"] button').click();
+    assert.equal(await page.locator('#roomSelect').inputValue(),'7');
+    await page.locator('#bookingWalkIn').check();
+    assert(await page.locator('#roomSelect').isDisabled());
+    await page.keyboard.press('Escape');
+    await page.locator('[data-create-discard] [data-intake-discard]').click();
     const opener = page.locator('[data-board-room="8"] button');
     await opener.click();
     assert.equal(await page.locator('#roomSelect').inputValue(),'8');
+    assert(await page.locator('#roomSelect').isEnabled());
+    const fullPage = await page.locator('#booking-create-dialog form footer>a').evaluate(link=>link.href);
+    assert.equal(new URL(fullPage).searchParams.get('room_id'),'8');
     assert.equal(await page.locator('#providerSelect').inputValue(),'');
     await page.keyboard.press('Escape');
     await page.locator('#booking-create-dialog').waitFor({state:'hidden'});

@@ -6,12 +6,13 @@ ob_start();
 require __DIR__ . '/BookingPresenter.php';
 ob_end_clean();
 $booking_context = [
+    'queue_ready' => true,
     'rooms' => [['id'=>7, 'name'=>'A'], ['id'=>8, 'name'=>'A']],
     'providers' => [['user_id'=>11, 'name'=>'Clinician']],
 ];
 $selected_date = '2026-12-30';
 $allow_room_view = true;
-$v4Can = static fn($module, $action) => in_array($action, ['view','create'], true);
+$v4Can = static fn($module, $action) => in_array($action, ['view','create','edit'], true);
 $appointments = [];
 foreach ([7,8,99,0] as $id) {
     $appointments[] = [

@@ -65,8 +65,11 @@
 .patient-command-workspace>div>div:last-child{display:flex;gap:10px;flex-wrap:wrap}
 .patient-shell{display:grid;grid-template-columns:minmax(0,1fr);gap:22px;min-width:0}
 .patient-shell-nav{background:var(--color-surface);padding:8px;border-radius:var(--radius-panel);min-width:0;box-shadow:var(--elevation-panel)}
-.patient-workspace .patient-section-choice { display:none }
+.patient-workspace .patient-section-choice, .patient-shortcuts { display:none }
 @media(max-width:44rem) {
+    .patient-shortcuts { display:flex;flex-wrap:wrap;gap:6px }
+    .patient-shortcuts button { flex:1 1 auto;min-height:44px }
+    .patient-shortcuts [aria-pressed=true] { background:var(--color-selected);color:var(--color-on-selected) }
     .patient-section-choice:not([hidden]) { display:grid; gap:6px; padding:4px; font-weight:700; min-width:0 }
     .patient-section-choice select { min-width:0; width:100%; min-height:48px; padding:8px 12px; border-radius:var(--radius-control); background-color:var(--color-control); color:var(--color-ink); font:inherit }
     .patient-section-choice:not([hidden]) + nav[role=tablist] { display:none }

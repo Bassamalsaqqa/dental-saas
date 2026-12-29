@@ -34,6 +34,12 @@
 .chart-swatch-partial_denture{background:#f97316}
 .chart-swatch-full_denture{background:#f59e0b}
 .chart-swatch-other{background:#6b7280}
+.chart-locator.form-field{display:none}
+@media(max-width:50rem){
+    .chart-locator.form-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 14px;margin-block:10px;font-weight:700}
+    .chart-locator select{width:100%;min-height:48px;min-width:0;font:inherit}
+    .chart-svg-scroll [data-tooth]:focus-within{outline:3px solid var(--color-focus);outline-offset:3px}
+}
 .chart-svg-scroll{overflow:auto;padding:24px;background:var(--color-surface-raised)}
 #odontogramSvgWrapper{min-width:670px;direction:ltr}
 .chart-summary{display:grid;gap:20px}

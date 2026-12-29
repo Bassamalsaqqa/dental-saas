@@ -77,3 +77,13 @@
     cursor: pointer;
     font-weight: 600;
 }
+
+/* Keep the current page and its actions within reach on small screens. */
+@media screen and (max-width: 64rem) {
+    .activity-results {
+        max-height: 62dvh;
+        overflow: auto;
+        scroll-padding: 8px;
+        scrollbar-gutter: stable;
+    }
+}

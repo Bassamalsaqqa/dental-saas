@@ -381,7 +381,12 @@ async function load(move = false) {
         if (version !== requestVersion) return;
         error(err.message === 'access' ? c.requestDenied : L.listFailed + (lastPage ? ' ' + c.previousResults : ''));
         stopLoading();
-        if (!lastPage) render({data:[], recordsFiltered:0});
+        if (!lastPage) {
+            table.tBodies[0].replaceChildren();
+            cards.replaceChildren();
+            $('#directory-count').textContent = '';
+            prev.disabled = next.disabled = true;
+        }
         if (follow()) $('#directory-retry').focus();
     } finally {
         clearTimeout(expiry);
