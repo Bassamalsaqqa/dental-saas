@@ -7,7 +7,7 @@ Verified December 29, 2026. Owns the installed baseline. Product decisions: [PRO
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 44](https://github.com/Bassamalsaqqa/dental-saas/pull/44) at [`738c7cd7d1082a04276920aa9d579e913999c1c8`](https://github.com/Bassamalsaqqa/dental-saas/commit/738c7cd7d1082a04276920aa9d579e913999c1c8), tree `5d1cc2983f5f557b8ecccab75d33a5c69e9c0f92` (identical to reviewed head `300f8f93`). |
+| Installed source | [PR 46](https://github.com/Bassamalsaqqa/dental-saas/pull/46) at [`87a5c862cec39d00d16527e02fba28bdaa5a7f33`](https://github.com/Bassamalsaqqa/dental-saas/commit/87a5c862cec39d00d16527e02fba28bdaa5a7f33), tree `1c719a689ae84deb9481f37c482461506ba8bb43` (identical to reviewed head `7f9933ff`). |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git tracks historical `origin/main` with only the expected root `.htaccess` overlay modified; never pull, reset, rename or reconfigure it. |
 | Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; all unapplied migrations deferred). |
 | Feature flags | ON: `linkedScheduleAmendments`, `employeeSalaryPayees`, `financecheckout.receiptLinksEnabled`. OFF: `manualAppointmentContacts`, `financecheckout.enabled`, `invoicecorrections.enabled`, theme persistence, outbound WhatsApp. All clinics use clinic hours, qualified doctors and named rooms. |
@@ -25,6 +25,10 @@ Compare future releases against the **installed commit**. Preserve archive/produ
 - [Messaging](WHATSAPP_CURRENT_STATE.md): settings separate from delivery; live staff WhatsApp stays disabled.
 
 ## Recovery and evidence
+
+### December 29 header release 87a5c862
+
+The shared Studio stylesheet was the only runtime change. Maintenance ran from 05:27:39 to 05:30:05 UTC (146 seconds). The fresh encrypted backup passed isolated restoration. All 75 database fingerprints and protected non-session files matched the post-login checkpoint after verification. Both assets, 14 authenticated English and Arabic demo checks, logout, the JSON 401 response and retired routes passed. No migration, feature activation or financial posting was part of this release.
 
 ### December 29 review release 738c7cd7
 
