@@ -91,6 +91,7 @@ async function offlineContext(browser, errors, name, javaScriptEnabled = true) {
         if (url.origin === origin && !url.username && !url.password) {
             if (method === 'GET') {
                 if (fixtures.has(path)) return route.fulfill({contentType:'text/html;charset=utf-8', body:render(path)});
+                if (/^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
                 if (assets.has(path)) return route.fulfill({path:'public' + url.pathname});
                 if (allowPayouts && contexts.has(path)) return route.fulfill({json:{success:true, context:contexts.get(path)}});
                 if (url.pathname === '/assets/images/favicon.png') return route.abort();

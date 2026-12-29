@@ -322,7 +322,7 @@ function addInspector(container) {
     get: () => names.at(-1) || '',
     set: name => names.push(name),
   });
-  for (const key of ['visit-tools', 'visit-more', 'dismiss-visit', 'status', 'time', 'date', 'duration', 'type',
+  for (const key of ['visit-tools', 'dismiss-visit', 'status', 'time', 'date', 'duration', 'type',
     'code', 'phone', 'doctor', 'room', 'details-link', 'encounter-link']) {
     const field = pane.appendChild(createElement(key.endsWith('-link') ? 'A' : 'DIV'));
     field.setAttribute('data-' + key, '');

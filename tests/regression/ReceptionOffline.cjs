@@ -77,12 +77,14 @@ function parity(locale) {
 function keyboardControls(page,locale) {
     const focused = async selector => {
         assert(await page.locator(selector).evaluate(el => {
-            const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+            const field = el.closest('.studio-date-field,.studio-time-field,.studio-password') || el;
+            const r = field.getBoundingClientRect(), style = getComputedStyle(field);
+            const input = el.getBoundingClientRect();
             const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
-            const x = r.left + r.width / 2;
-            return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0 &&
+            const x = input.left + input.width / 2;
+            return el.matches(':focus-visible') && input.width > 0 && input.height > 0 && style.outlineStyle === 'solid'  && parseFloat(style.outlineWidth) > 0 &&
                 r.left >= ring && r.right <= innerWidth - ring && r.top >= ring && r.bottom <= innerHeight - ring &&
-                [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y))) &&
+                [input.top + 1, input.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y))) &&
                 (!el.matches('.button') || el.scrollWidth <= el.clientWidth + 1);
         }), locale + ' focus or clipping on ' + selector + ' ' + JSON.stringify(await page.evaluate(
             () => [document.activeElement.id || document.activeElement.className, document.activeElement.getBoundingClientRect()])));
@@ -193,7 +195,7 @@ async function enlargedControls(page,locale,anchor,scope) {
 }
 
 async function enlargedIntake(page,locale,respond) {
-    const open = '[data-booking-create-open]';
+    const open = '[data-booking-create-open]:not([data-prefill-room])';
     const {viewport,fits,focused,tabTo,fillPatient} = await enlargedControls(page,locale,open,
         'html, dialog[open], dialog[open] :is(.studio-create-dialog-body, [data-create-success])');
     await fits();
@@ -474,7 +476,7 @@ async function check(browser,locale,width) {
     };
     for (const queued of [true, false]) {
         await loadBooking(visit(locale,'visit-empty','book-only',queued ? 'queue' : 'direct'));
-        await page.locator('[data-booking-create-open]').press('Enter');
+        await page.locator('[data-booking-create-open]:not([data-prefill-room])').press('Enter');
         const dialog = page.locator('#booking-create-dialog');
         const labels = dialog.locator('#booking-create-title,button[type=submit]');
         const original = await labels.allTextContents();
@@ -520,7 +522,7 @@ async function check(browser,locale,width) {
             assert.deepEqual(actions.map(match => match[1]), [action]);
             assert.equal(posts, count + 1);
         };
-        const open = page.locator('[data-booking-create-open]');
+        const open = page.locator('[data-booking-create-open]:not([data-prefill-room])');
         const direct = page.locator('a[data-patient-create-open]');
         const checkDirect = async () => {
             assert.equal(await intake.locator('button[type=submit]').first().getAttribute('value'), 'save_and_book');
@@ -785,13 +787,13 @@ async function check(browser,locale,width) {
         assert.equal(params.get('search_ref'),'e'.repeat(32));
         assert.equal(params.get('status'),'confirmed');
         assert.equal(params.get('page'),all?'2':null);
-        for(const href of await page.locator('.visit-card,[data-record-link],a[href*="/301/edit"],[data-booking-create-open]').evaluateAll(a=>a.map(e=>e.href)))
+        for(const href of await page.locator('.visit-card,[data-record-link],a[href*="/301/edit"],a[data-booking-create-open]').evaluateAll(a=>a.map(e=>e.href)))
             assert.equal(new URL(href).searchParams.get('return_to'),target);
         await reset.focus();
         await page.keyboard.press('Tab');
         if(all && await page.locator('.grid-scroll:focus').count()) await page.keyboard.press('Tab');
         await focus(link);
-        await page.locator('[data-booking-create-open]').press('Enter');
+        await page.locator('[data-booking-create-open]:not([data-prefill-room])').press('Enter');
         await page.waitForSelector('#booking-create-dialog[open]');
         if (!all) {
             const input=page.locator('#patientSelect-search');
@@ -851,7 +853,7 @@ async function check(browser,locale,width) {
         }
         await page.keyboard.press('Escape');
         await page.waitForSelector('#booking-create-dialog:not([open])',{state:'attached'});
-        await focus('[data-booking-create-open]');
+        await focus('[data-booking-create-open]:not([data-prefill-room])');
         if (!all && width === 320) {
             const start = writes.length;
             await enlargedIntake(page,locale,json => { response = {json}; });

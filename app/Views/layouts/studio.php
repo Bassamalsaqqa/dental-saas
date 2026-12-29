@@ -61,7 +61,7 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
       data-context="<?= esc(lang('Studio.contextChanged'), 'attr') ?>"
       data-reload="<?= esc(lang('Studio.reloadPage'), 'attr') ?>">
 <link rel="icon" href="<?= base_url('assets/images/favicon.png') ?>">
-<?php $studioFontWeights = '400;500;600;650;700;750;800'; include APPPATH . 'Views/layouts/partials/studio_fonts.php'; ?>
+<?php include APPPATH . 'Views/layouts/partials/studio_fonts.php'; ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio.css') ?>?v=<?= esc(asset_version('assets/css/studio.css')) ?>">
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-theme.css') ?>?v=<?= esc(asset_version('assets/css/studio-theme.css')) ?>">
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-workspace.css') ?>?v=<?= esc(asset_version('assets/css/studio-workspace.css')) ?>">

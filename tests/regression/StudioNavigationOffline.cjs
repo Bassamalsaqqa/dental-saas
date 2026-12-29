@@ -39,11 +39,13 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
             async function geometry() {
                 await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
                 if (await toggle.getAttribute('aria-expanded') === 'true' && await toggle.isVisible()) {
-                    const cap = await toggle.boundingBox(), rail = await nav.boundingBox();
+                    const cap = await page.locator('.brand').boundingBox(), rail = await nav.boundingBox();
                     assert.equal(cap.x,rail.x);
                     assert.equal(cap.width,rail.width);
                     assert.equal(cap.y + cap.height,rail.y);
-                    assert(await toggle.evaluate(el => el.scrollHeight <= el.clientHeight));
+                    assert(await page.locator('.brand').evaluate(el => el.scrollHeight <= el.clientHeight && !!el.querySelector('svg')));
+                    const control = await toggle.boundingBox();
+                    assert(control.width >= 44 && control.height >= 44 && (control.x >= rail.x + rail.width || control.x + control.width <= rail.x));
                 }
                 const result = await page.evaluate(workflow);
                 // The fixture renders the toolbar only. Module-specific controls are absent.
@@ -60,35 +62,40 @@ const workflow = readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8
             const palette = await nav.evaluate(el => [getComputedStyle(el).backgroundColor,
                 getComputedStyle(el.querySelector('a:not([aria-current])')).color,
                 getComputedStyle(el.querySelector('[aria-current]')).backgroundColor]);
-            assert.deepEqual(palette, ['rgb(16, 62, 54)','rgb(255, 255, 255)','rgb(201, 237, 165)']);
+            assert.deepEqual(palette, ['rgb(16, 62, 54)','rgb(255, 255, 255)','rgb(201, 244, 167)']);
             await page.mouse.move(700,300);
-            await page.waitForFunction(bg => getComputedStyle(document.querySelector("[data-sidebar-toggle]")).backgroundColor === bg, palette[0]);
-            assert.equal(await toggle.evaluate(el=>getComputedStyle(el).backgroundColor),palette[0]);
+            await page.waitForFunction(bg => getComputedStyle(document.querySelector(".brand")).backgroundColor === bg, palette[0]);
+            assert.equal(await page.locator(".brand").evaluate(el=>getComputedStyle(el).backgroundColor),palette[0]);
             await page.evaluate(() => {
                 document.getElementById('main').style.minHeight = '200vh';
                 document.querySelector('.toolbar').style.minHeight = '120px';
             });
-            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 120);
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 80);
             await page.evaluate(() => scrollTo(0, 200));
-            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 0);
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 80);
             await page.evaluate(() => scrollTo(0, 0));
-            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 120);
+            await page.waitForFunction(() => document.querySelector('#studio-nav').getBoundingClientRect().top === 80);
             await current.click();
             assert.equal(page.url(),origin + path + '?page=2');
             await toggle.press('Enter');
             await page.reload();
             assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+            assert.equal((await nav.boundingBox()).width,84);
+            assert.equal(await nav.locator('a:visible').count(),initial.length);
+            assert(await page.locator('.brand svg').isVisible());
+            assert(!await page.locator('.brand>span').isVisible());
+            await geometry();
             await toggle.click();
-            for (const width of [1280,1366,1024,390,320,1536]) {
+            for (const width of [1280,1366,1100,1051,1050,1024,390,320,1536]) {
                 await page.setViewportSize({width,height:720});
-                if (width >= 1280) {
+                if (width >= 1051) {
                     await nav.locator('section').first().waitFor();
                     assert.equal(await nav.locator('a:visible').count(),initial.length);
                 } else {
                     await menu.waitFor();
-                    await page.waitForFunction(n=>document.querySelectorAll('.studio-nav-list a').length === n,width>800?0:4);
+                    await page.waitForFunction(n=>document.querySelectorAll('.studio-nav-list a').length === n,4);
                     assert.equal(await toggle.isVisible(),false);
-                    if (shell !== 'studio') assert((await menu.textContent()).includes((await current.textContent()).trim()));
+                    if (shell !== 'studio') assert((await menu.getAttribute('aria-label')).includes((await current.textContent()).trim()));
                     if (width === 390) await menu.tap();
                     else await menu.press('Enter');
                     await page.locator('#more-clinic-links:popover-open').waitFor();

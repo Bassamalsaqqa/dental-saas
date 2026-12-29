@@ -160,7 +160,8 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
             assert.notEqual(await row.locator('.patient-code').textContent(), await other.locator('.patient-code').textContent());
             await page.locator('[data-filter=in_chair]').click();
             await page.setViewportSize({width:1366,height:850});
-            await page.locator('[data-stage-filter]').waitFor();
+            await page.locator('[data-filter=in_chair][aria-checked=true]:visible').waitFor();
+            assert(await page.locator('[data-stage-filter]').isHidden());
             assert.equal(await page.locator('.filter-btn[tabindex="0"]:visible').count(),1);
             assert.equal(await page.locator('#visit-filter').inputValue(), 'in_chair');
             await waiting.press('Enter');
@@ -190,12 +191,13 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
             await dismiss.evaluate(node => node.style.removeProperty('display'));
             assert.equal(await rejected(), false);
         }
-        const more = pane.locator('[data-visit-more] summary');
-        assert(await pane.locator('[data-details-link]').isHidden());
-        await more.press('Enter');
-        assert(await pane.locator('[data-details-link]').isVisible());
+        const details = pane.locator('.visit-focus-links > [data-details-link]');
+        assert.equal(await pane.locator('.visit-focus-links details').count(), 0);
+        assert(await details.isVisible());
+        assert.equal(await details.getAttribute('href'), origin + '/appointment/104?return_to=dashboard');
+        await details.focus();
+        assert(await details.evaluate(node => node.matches(':focus') && node.tabIndex === 0));
         assert(await pane.locator('.transition-btn').isVisible());
-        await more.press('Enter');
         await page.keyboard.press('Escape');
         await row.locator('.visit-person:focus').waitFor();
         assert.equal(await sheet.isVisible(), false);

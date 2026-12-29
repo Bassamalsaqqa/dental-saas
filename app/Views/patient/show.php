@@ -419,6 +419,10 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <!-- Tab Navigation -->
             <div class="patient-shell-nav">
                 <div>
+                    <label class="patient-section-choice" hidden>
+                        <?= esc(lang('PatientHistory.sections')) ?>
+                        <select id="patient-section"></select>
+                    </label>
                     <nav aria-label="<?= esc(lang('UI.patientProfileWorkspace')) ?>" role="tablist">
                         <button type="button" data-patient-tab="details"
                                 id="details-tab"

@@ -4,7 +4,7 @@ const {execFileSync} = require('node:child_process');
 const {chromium} = require('playwright-core');
 
 const origin = 'https://desk.invalid';
-const assets = new Map(['css/studio-theme.css', 'css/studio-access.css', 'css/studio-scale.css', 'js/studio-access.js']
+const assets = new Map(['css/studio-fonts.css', 'css/studio-theme.css', 'css/studio-access.css', 'css/studio-scale.css', 'js/studio-access.js']
     .map(path => [origin + '/assets/' + path + '?v=test', 'public/assets/' + path]));
 
 async function checkLayout(page, label) {
@@ -67,6 +67,10 @@ async function checkScreen(browser, locale, view, error) {
         if (request.method() === 'GET') {
             if (url === origin + '/' && request.isNavigationRequest()) {
                 return route.fulfill({contentType:'text/html; charset=utf-8', body:html});
+            }
+            const asset = new URL(url);
+            if (asset.origin === origin && /^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(asset.pathname)) {
+                return route.fulfill({path:'public'+asset.pathname});
             }
             if (assets.has(url)) {
                 missing.delete(url);

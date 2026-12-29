@@ -1,0 +1,11 @@
+route,revision,post-preflight PHP p50 ms,PHP p95 ms,queries p50,DB p50 ms,responseStart p50 ms,loadEventEnd p50 ms,local transfer p50 bytes
+clinic,base,30.37,32.1,47,10.81,40.9,130.5,255798
+clinic,new,32.03,34.24,47,11.31,43.1,150.6,596988
+today,base,44.5,46.1,51,18.05,57.2,144.4,410067
+today,new,45.65,49.64,51,18.1,57.8,181.8,744040
+booking,base,30.7,33.37,30,8.28,44.6,130.1,352610
+booking,new,29.02,30.61,30,8.59,41,167.1,625627
+patient,base,40.88,42.34,56,16.3,52.5,127.2,360959
+patient,new,41,50.15,56,16.28,52.3,153.3,619747
+invoice,base,58.22,75.28,59,28.55,70.6,144.3,368447
+invoice,new,57.21,60.35,59,28.33,70.9,174.8,624825

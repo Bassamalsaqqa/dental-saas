@@ -1,51 +1,49 @@
-/* Authoritative application color roles. A future theme overrides these roles, never component selectors. */
 :root{
-  --color-ink:#142f2b;
-  --color-ink-muted:#425f55;
+  --color-ink:#132f2b;
+  --color-ink-muted:#4b645e;
   --color-frame:#103e36;
-  --color-frame-deep:#0b322d;
-  --color-frame-raised:#255044;
-  --color-frame-hover:#265748;
+  --color-frame-deep:#0c342e;
+  --color-frame-raised:#235449;
+  --color-frame-hover:#235449;
   --color-on-frame:#ffffff;
-  --color-on-frame-muted:#d2e6dd;
-  --color-action:#12654e;
-  --color-action-hover:#0d533f;
-  --color-action-secondary:#bddacb;
-  --color-action-secondary-hover:#93b9a4;
-  --color-focus:#39794f;
-  --color-selected:#c9eda5;
-  --color-selected-soft:#e2f2d7;
-  --color-canvas:#f3f5ef;
-  --color-outer:#e9eee7;
+  --color-on-frame-muted:#add0c4;
+  --color-action:#10634f;
+  --color-action-hover:#074c3c;
+  --color-action-secondary:#cbded4;
+  --color-action-secondary-hover:#c8e1d5;
+  --color-focus:#146cbb;
+  --color-selected:#c9f4a7;
+  --color-selected-soft:#e3f3eb;
+  --color-canvas:#ebf1ee;
+  --color-outer:#e6efeb;
   --color-surface:#ffffff;
-  --color-surface-raised:#f6f8f5;
-  --color-surface-tonal:#edf5ee;
-  --color-surface-heading:#e2eee6;
-  --color-surface-strong:#dcebe1;
-  --color-surface-hover:#eaf4ee;
-  --color-surface-active:#dff1e8;
-  --color-control:#f1f5f0;
-  --color-line:#dfe8e1;
+  --color-surface-raised:#f3f7f5;
+  --color-surface-tonal:#e6efeb;
+  --color-surface-heading:#f3f7f5;
+  --color-surface-strong:#dae8e1;
+  --color-surface-hover:#e6efeb;
+  --color-surface-active:#e3f3eb;
+  --color-control:#e6efeb;
+  --color-line:#e1eae6;
   --color-line-strong:#becfc3;
-  --color-success:#11634b;
-  --color-success-soft:#d5efdf;
-  --color-warning:#79480b;
-  --color-warning-soft:#fff1d2;
-  --color-danger:#982e20;
-  --color-danger-soft:#fae3db;
-  --color-info:#254f79;
-  --color-info-soft:#e2edfc;
+  --color-success:#075945;
+  --color-success-soft:#d5f2e3;
+  --color-warning:#7b4708;
+  --color-warning-soft:#ffedc9;
+  --color-danger:#9b2e37;
+  --color-danger-soft:#ffe4e3;
+  --color-info:#235580;
+  --color-info-soft:#e1eefc;
   --color-avatar-olive:#dde2b4;
   --color-avatar-olive-ink:#485523;
   --color-avatar-copper:#ecd4be;
   --color-avatar-copper-ink:#785035;
   --color-on-action:#ffffff;
   --color-on-selected:#103e36;
-  --color-link:#12654e;
+  --color-link:#10634f;
   --color-control-border:#5d7063;
   --color-on-info:#f3f7ef;
-  /* shadcn semantic vocabulary: aliases to the existing validated color contract, never a parallel palette. */
-  --background:var(--color-canvas);--foreground:var(--color-ink);
+    --background:var(--color-canvas);--foreground:var(--color-ink);
   --card:var(--color-surface);--card-foreground:var(--color-ink);
   --popover:var(--color-surface);--popover-foreground:var(--color-ink);
   --primary:var(--color-action);--primary-foreground:var(--color-on-action);
@@ -60,13 +58,12 @@
   --sidebar-border:var(--color-frame-raised);--sidebar-ring:var(--color-focus);
   --chart-1:var(--color-action);--chart-2:var(--color-avatar-copper-ink);--chart-3:var(--color-info);
   --chart-4:var(--color-warning);--chart-5:var(--color-ink-muted);
-  /* Foundation categories; existing route skins adopt these incrementally. */
-  --font-body:Manrope,"Noto Sans Arabic",sans-serif;
-  --font-arabic:"Noto Sans Arabic",Manrope,sans-serif;
-  --text-caption:.875rem;--text-body:1.125rem;--text-section:1.5rem;--text-page:clamp(1.6875rem,2.45vw,2.25rem);
-  --leading-body:1.65;--weight-label:700;--weight-title:800;
+    --font-body:Manrope,"IBM Plex Sans Arabic",sans-serif;
+  --font-arabic:"IBM Plex Sans Arabic",Manrope,sans-serif;
+  --text-caption:.875rem;--text-body:1rem;--text-section:1.34rem;--text-page:clamp(1.75rem,2.15vw,2.25rem);
+  --leading-body:1.5;--weight-label:700;--weight-title:700;
   --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
-  --radius-control:11px;--radius-panel:18px;--radius-dialog:18px;
+  --radius-control:12px;--radius-panel:20px;--radius-dialog:24px;--caret:#ffdf87;
   --elevation-panel:0 2px 4px color-mix(in srgb,var(--color-frame) 4%,transparent);
   --motion-short:120ms;--motion-panel:230ms;--ease-panel:cubic-bezier(.22,1,.36,1);
   --layer-toolbar:10;--layer-menu:30;--layer-dialog:50;
@@ -75,14 +72,12 @@
   --grid-heading-height:52px;
 }
 
-/* Integrated password input: shared across access, clinic and platform forms. */
-.studio-password{overflow:hidden;display:flex;align-items:stretch;min-width:0;width:100%;background:var(--color-control);border-radius:9px}
+.studio-password{overflow:hidden;display:flex;align-items:stretch;min-width:0;width:100%;background:var(--color-control);border-radius:var(--radius-control)}
 .studio-password>input[id]{flex:1;min-width:0!important;width:0!important;border-radius:0;outline-offset:-3px}
-.studio-password>.studio-password-toggle{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;min-width:44px;min-height:44px;padding:8px 12px;border:0;border-radius:9px;background:transparent;color:var(--color-frame);font:inherit;font-size:14px;font-weight:750;cursor:pointer}
+.studio-password>.studio-password-toggle{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;min-width:44px;min-height:44px;padding:8px 12px;border:0;border-radius:var(--radius-control);background:transparent;color:var(--color-frame);font:inherit;font-size:14px;font-weight:750;cursor:pointer}
 .studio-password-toggle svg{width:21px;height:21px;flex:none}.studio-password-toggle:hover{background:var(--color-surface-strong)}
 .studio-password-toggle:focus-visible{outline:3px solid var(--color-focus);outline-offset:-3px}
-/* Original static architectural contours, confined to non-data headings. No additional asset request. */
-.studio-contour{position:relative;isolation:isolate;overflow:hidden;border-radius:16px;padding:22px;background:var(--color-surface-strong)}
+.studio-contour{position:relative;isolation:isolate;overflow:hidden;border-radius:var(--radius-panel);padding:22px;background:var(--color-surface-strong)}
 .studio-contour::before{content:"";position:absolute;z-index:-1;pointer-events:none;inset-block:-100px;inset-inline-end:-155px;width:480px;opacity:.08;background:var(--color-frame);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 440' fill='none' stroke='black' stroke-width='1.2'%3E%3Cpath d='M450 430C50 430 50 10 450 10M450 390C105 390 105 50 450 50M450 350C160 350 160 90 450 90M450 310C215 310 215 130 450 130M450 270C270 270 270 170 450 170'/%3E%3C/svg%3E") center/contain no-repeat}
 .access-introduction.studio-contour{background:var(--color-frame)}.access-introduction.studio-contour::before{opacity:.17;background:var(--color-on-frame);inset-inline-end:-170px;inset-block-start:auto;height:420px;inset-block-end:-70px}
 :dir(rtl) .studio-contour::before{transform:scaleX(-1)}
@@ -97,9 +92,14 @@ tr.studio-skeleton{display:table-row;height:var(--grid-row-height,96px)}.studio-
 
 .studio-request-status{font-size:15px;line-height:1.6;color:var(--color-ink-muted);padding:0 22px;margin:8px 0}.studio-request-status:empty{display:none}
 
-/* Native select keeps its platform arrow and keyboard model; no duplicate combobox. */
-select:not([multiple]):not([size]):not(.select2-hidden-accessible){appearance:auto}
 .studio-password-toggle{font-variant-numeric:tabular-nums}.studio-password-toggle span{white-space:nowrap}
 
-/* Recorded flags are not evidence of a completed clinical assessment. */
 .medical-assessment-note{background:var(--color-surface);color:var(--color-ink-muted);padding:14px 18px;border-radius:var(--radius-control);font-size:16px;line-height:1.7;max-inline-size:var(--content-reading)}
+
+details>summary{list-style:none;cursor:pointer;min-block-size:44px;padding:10px 14px;color:var(--color-frame);background:var(--color-control);border-radius:var(--radius-control);font-weight:700}
+details>summary::marker{content:""}
+details>summary::-webkit-details-marker{display:none}
+details[open]>summary{background:var(--color-surface-strong)}
+details>summary:focus-visible{outline:3px solid var(--color-focus);outline-offset:2px}
+:where(details)>summary::after{content:"+" / "";margin-inline-start:.5em}
+:where(details[open])>summary::after{content:"−" / ""}

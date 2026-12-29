@@ -146,8 +146,7 @@ $quickBooking = !$showGrid || (!empty($bookingContext['providers']) && !empty($b
                 <a class="button secondary" href="<?= $calendarUrl(['date'=>$clinic_today]) ?>"><?= esc(lang('Studio.today')) ?></a>
             <?php endif ?>
         </div>
-        <details id="calendar-filter-panel" <?= $hasFilters ? 'open' : '' ?>>
-            <summary><?= $studioIcon('filter') ?><?= esc(lang('Studio.calendarFilterShort')) ?></summary>
+        <div id="calendar-filter-panel" role="group" aria-label="<?= esc(lang('Studio.calendarFilterShort'), 'attr') ?>">
             <div class="calendar-filters">
                 <div class="form-field">
                     <label for="calendarSearchFilter"><?= esc(lang($showGrid ? 'Studio.calendarGridSearch' : 'Studio.calendarSearchBy')) ?></label>
@@ -176,7 +175,7 @@ $quickBooking = !$showGrid || (!empty($bookingContext['providers']) && !empty($b
                     <a id="calendarClearFilters" class="button secondary" href="<?= $calendarUrl(['search_ref'=>'', 'status'=>'', 'type'=>'']) ?>"><?= esc(lang('UI.appointmentClearAction')) ?></a>
                 </div>
             </div>
-        </details>
+        </div>
     </form>
     <?php if ($showGrid): ?>
         <p id="calendar-search-warning" role="status" class="form-notice" hidden><?= esc(lang('Studio.visitSearchUnsaved')) ?></p>
@@ -201,7 +200,7 @@ $quickBooking = !$showGrid || (!empty($bookingContext['providers']) && !empty($b
     <?= view('appointment/partials/doctor_dayboard', [
         'appointments'=>$dayboard_appointments ?? $appointments ?? [], 'selected_date'=>$chosenDate,
         'booking_context'=>$bookingContext, 'calendar_return'=>$returnToContext,
-        'calendar_filtered'=>$hasFilters,
+        'calendar_filtered'=>$hasFilters, 'allow_room_view'=>true,
     ]) ?>
 </div>
 <details id="calendar-context-panel" class="calendar-context-disclosure">
@@ -225,6 +224,7 @@ $quickBooking = !$showGrid || (!empty($bookingContext['providers']) && !empty($b
 <?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/studio-dayboard.js') ?>?v=<?= esc(asset_version('assets/js/studio-dayboard.js')) ?>" defer></script>
 <?php if ($showGrid): ?>
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/locales-all.min.js"></script><?php include APPPATH.'Views/appointment/partials/calendar_runtime.php'; ?>
 <?php endif ?>

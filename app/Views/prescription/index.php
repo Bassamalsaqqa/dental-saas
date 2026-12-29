@@ -1,10 +1,12 @@
 <?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$tr=static fn(string $key,array $params=[])=>lang('Prescription.'.$key,$params); ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-directory.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-records.css') ?>?v=<?= esc(asset_version('assets/css/studio-records.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-clinical-form.css') ?>?v=<?= esc(asset_version('assets/css/studio-clinical-form.css')) ?>">
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-clinical-registry.css') ?>?v=<?= esc(asset_version('assets/css/studio-clinical-registry.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php $canCreate = $v4Can('prescriptions', 'create'); ?>
 <header class="page-title-row registration-heading"><h1><?= esc($tr('management_title')) ?></h1><?php if ($canCreate && ($treatingDoctors ?? null) !== []): ?><a class="button primary" data-native-create="prescription-create-dialog" href="<?= base_url('prescription/create?return_to=prescriptions') ?>"><?= $studioIcon('plus') ?><?= esc($tr('new_prescription')) ?></a><?php endif; ?></header>
+<?php $currentRegister = 'prescriptions'; require APPPATH.'Views/components/clinical_register_links.php'; ?>
 <?php $retryModal = old('source_modal') === 'studio_prescription_create'; ?>
 <?php if ($canCreate && (($treatingDoctors ?? null) === [] || (!isset($treatingDoctors) && $retryModal))): ?>
     <?= view('prescription/partials/studio_form_fields', array_merge($this->getData(), [

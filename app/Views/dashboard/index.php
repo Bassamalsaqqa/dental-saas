@@ -47,7 +47,6 @@ $nextActions = [
 $day = new DateTimeImmutable($clinic_today ?? 'today');
 $arabic = ($locale ?? '') === 'ar';
 $dayLocale = $arabic ? 'ar_PS@numbers=latn' : 'en';
-$monthName = IntlDateFormatter::formatObject($day, 'MMMM', $dayLocale);
 $dayHeading = IntlDateFormatter::formatObject($day, $arabic ? 'EEEE، d MMMM y' : 'EEEE, d MMMM y', $dayLocale);
 $visitTypes = [];
 $waitingStages = ['arrived', 'ready'];
@@ -67,20 +66,19 @@ $renderUnavailable = static function (): void { ?>
 <div class="dashboard-workspace">
   <header class="dashboard-header page-title-row">
     <div class="dashboard-title-group">
-      <div class="dashboard-date-chip" aria-hidden="true">
-        <?= esc($monthName) ?><strong><?= esc($day->format('j')) ?></strong>
-      </div>
       <div>
         <h1><?= esc(lang('Studio.clinicWork')) ?></h1>
         <div class="dashboard-date">
           <time datetime="<?= $day->format('Y-m-d') ?>"><?= esc($dayHeading) ?></time>
-          <?php if (!empty($clinic['name'])): ?> · <bdi><?= esc($clinic['name']) ?></bdi><?php endif ?>
         </div>
       </div>
     </div>
     <div class="dashboard-actions-group heading-actions">
-      <?php if (\App\Services\ClinicAssistantSession::enabled()): ?>
-        <a class="button secondary" href="<?= base_url('assistant') ?>"><?= esc(lang('Assistant.title')) ?></a>
+      <?php if ($openBooking): ?>
+        <a class="dashboard-btn-primary button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=dashboard') ?>">
+          <?= $studioIcon('plus') ?>
+          <span><?= esc(lang('Studio.deskBook')) ?></span>
+        </a>
       <?php endif ?>
       <?php if ($v4Can('patients', 'create')): ?>
         <a class="dashboard-btn-secondary button secondary" data-patient-create-open href="<?= base_url('patient/create?return_to=dashboard') ?>">
@@ -89,11 +87,10 @@ $renderUnavailable = static function (): void { ?>
         </a>
       <?php endif ?>
       <?php if ($openBooking): ?>
-            <button class="button secondary" type="button" hidden data-walk-in-open><?= esc(lang('Studio.walkIn')) ?></button>
-        <a class="dashboard-btn-primary button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=dashboard') ?>">
-          <?= $studioIcon('plus') ?>
-          <span><?= esc(lang('Studio.deskBook')) ?></span>
-        </a>
+        <button class="button secondary" type="button" hidden data-walk-in-open><?= esc(lang('Studio.walkIn')) ?></button>
+      <?php endif ?>
+      <?php if (\App\Services\ClinicAssistantSession::enabled()): ?>
+        <a class="button secondary" href="<?= base_url('assistant') ?>"><?= esc(lang('Assistant.title')) ?></a>
       <?php endif ?>
     </div>
   </header>
@@ -393,14 +390,16 @@ $renderUnavailable = static function (): void { ?>
       <?php if ($studioCanVisits && ($studioVisits || $studioUpcoming)): ?>
         <div data-visit-dock>
           <section class="visit-focus" data-visit-pane aria-labelledby="active-visit-name" hidden>
-            <header>
-              <div><?= $studioIcon('clock') ?><bdi data-time dir="ltr"></bdi><span data-type></span></div>
-              <span class="status-badge" data-status></span>
-              <button type="button" class="icon-button" data-dismiss-visit aria-label="<?= esc(lang('Studio.close'), 'attr') ?>"><?= $studioIcon('close') ?></button>
-            </header>
-            <h2 id="active-visit-name" dir="auto" tabindex="-1"></h2>
-            <div class="visit-contact"><bdi dir="ltr" data-phone></bdi><bdi dir="ltr" data-code></bdi></div>
-            <p class="visit-focus-date"><bdi data-date></bdi><bdi data-duration></bdi></p>
+            <div class="visit-focus-identity">
+              <header>
+                <div><?= $studioIcon('clock') ?><bdi data-time dir="ltr"></bdi><span data-type></span></div>
+                <span class="status-badge" data-status></span>
+                <button type="button" class="icon-button" data-dismiss-visit aria-label="<?= esc(lang('Studio.close'), 'attr') ?>"><?= $studioIcon('close') ?></button>
+              </header>
+              <h2 id="active-visit-name" dir="auto" tabindex="-1"></h2>
+              <div class="visit-contact"><bdi dir="ltr" data-phone></bdi><bdi dir="ltr" data-code></bdi></div>
+              <p class="visit-focus-date"><bdi data-date></bdi><bdi data-duration></bdi></p>
+            </div>
             <dl>
               <div><dt><?= esc(lang('Studio.deskVisitDoctor')) ?></dt><dd><bdi data-doctor></bdi></dd></div>
               <div><dt><?= esc(lang('Studio.deskVisitRoom')) ?></dt><dd><bdi data-room></bdi></dd></div>
@@ -409,11 +408,8 @@ $renderUnavailable = static function (): void { ?>
             <div class="visit-focus-links">
               <?php if ($studioCanViewPatients): ?><a data-file-link hidden><?= $studioIcon('user') ?><?= esc(lang('Studio.deskFile')) ?></a><?php endif ?>
               <a data-encounter-link hidden><?= $studioIcon('chart') ?><span></span></a>
-              <details data-visit-more>
-                <summary><?= esc(lang('Studio.patientMoreActions')) ?></summary>
-                <?php if ($studioCanEditVisits): ?><a data-edit-link hidden><?= $studioIcon('calendar') ?><?= esc(lang('Studio.deskEdit')) ?></a><?php endif ?>
-                <a data-details-link hidden><?= $studioIcon('eye') ?><?= esc(lang('Studio.visitDetails')) ?></a>
-              </details>
+              <?php if ($studioCanEditVisits): ?><a data-edit-link hidden><?= $studioIcon('calendar') ?><?= esc(lang('Studio.deskEdit')) ?></a><?php endif ?>
+              <a data-details-link hidden><?= $studioIcon('eye') ?><?= esc(lang('Studio.visitDetails')) ?></a>
             </div>
           </section>
         </div>

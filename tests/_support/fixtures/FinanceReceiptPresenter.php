@@ -9,7 +9,7 @@ $canEdit = ($argv[2] ?? '') !== 'viewer';
 foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff', 'ReceiptLink', 'PatientHistory', 'InvoiceCorrections'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
 }
-foreach (['ExpenseHistoryGuard', 'FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
+foreach (['ExpenseCorrection', 'ExpenseHistoryGuard', 'FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
     require APPPATH . "Services/$class.php";
 }
 function helper($name) {}
@@ -41,7 +41,7 @@ function formatDate($date) { return $date; }
 function ui_initials($first, $last, $fallback) { return $fallback; }
 function workflow_back($path) { return base_url($path); }
 function workflow_cancel($path) { return base_url($path); }
-function session($key) { return null; }
+function session($key) { return $GLOBALS['receiptSession'][$key] ?? null; }
 function workflow_context_url($path) { return base_url($path); }
 function site_url($path) { return base_url($path); }
 function base_url($path) { return '/' . $path; }
@@ -341,4 +341,5 @@ class ReceiptView
         }
     }
 }
+if (defined('CORRECTION_FIXTURE')) return;
 (new ReceiptView())->render($expense);

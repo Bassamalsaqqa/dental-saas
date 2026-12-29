@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Services\InventoryCorrection;
 
+require dirname(__DIR__, 2).'/app/Services/InventoryMovementService.php';
 require dirname(__DIR__, 2).'/app/Services/InventoryCorrection.php';
 
 $item = ['id'=>4, 'clinic_id'=>8, 'quantity'=>9];

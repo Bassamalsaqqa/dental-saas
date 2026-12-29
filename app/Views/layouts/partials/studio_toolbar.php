@@ -14,7 +14,7 @@ foreach ($moreLinks as $links) {
 }
 $renderLinks = static function (array $links) use ($studioIcon): void {
     foreach ($links as [$url, $label, $icon, $active]): ?>
-        <li><a class="nav-link" href="<?= esc(base_url($url), 'attr') ?>" <?= $active ? 'aria-current="page"' : '' ?>>
+        <li><a class="nav-link" title="<?= esc(lang($label), 'attr') ?>" href="<?= esc(base_url($url), 'attr') ?>" <?= $active ? 'aria-current="page"' : '' ?>>
             <?= $studioIcon($icon) ?><span><?= esc(lang($label)) ?></span>
         </a></li>
     <?php endforeach;
@@ -29,34 +29,33 @@ $renderMenuClose = static function (string $panel) use ($studioIcon): void { ?>
 ?>
 <header class="toolbar">
     <div class="brand-row">
-        <?php if ($primaryLinks || $moreLinks): ?>
-            <button type="button" class="button secondary" hidden data-sidebar-toggle aria-controls="studio-nav"
-                    data-show="<?= esc(lang('Studio.showSidebar'), 'attr') ?>" data-hide="<?= esc(lang('Studio.hideSidebar'), 'attr') ?>">
-                <?= $studioIcon('menu') ?><span></span>
-            </button>
-        <?php endif ?>
         <?php if ($linkBrand): ?>
             <a href="<?= esc(base_url($platformShell ? 'controlplane/dashboard' : 'dashboard'), 'attr') ?>" class="brand" dir="ltr"
                aria-label="<?= esc('DENTA+ · ' . lang($platformShell ? 'Studio.deskOverview' : 'Studio.today'), 'attr') ?>">
         <?php else: ?>
-            <span class="brand" dir="ltr">
+            <span class="brand" dir="ltr" role="img" aria-label="DENTA+">
         <?php endif ?>
-            <span class="brand-symbol"><?= $studioIcon($platformShell ? 'shield' : 'tooth') ?></span>
+            <?php include __DIR__ . '/studio_mark.php'; ?>
             <span>denta<span class="brand-plus">+</span></span>
         <?php if ($linkBrand): ?></a><?php else: ?></span><?php endif ?>
-        <?php if ($platformShell): ?>
-            <strong class="platform-identity"><?= esc(lang('Studio.deskPlatform')) ?></strong>
-        <?php elseif ($allowSwitch): ?>
-            <button type="button" class="clinic-picker" popovertarget="clinic-menu" aria-label="<?= esc(lang('Studio.clinic') . ' · ' . $clinicName, 'attr') ?>">
-                <?= $studioIcon('clinic') ?><bdi><?= esc($clinicName) ?></bdi>
+        <?php if ($primaryLinks || $moreLinks): ?>
+            <button type="button" class="icon-button" hidden data-sidebar-toggle aria-controls="studio-nav" aria-expanded="false"
+                    data-show="<?= esc(lang('Studio.showSidebar'), 'attr') ?>" data-hide="<?= esc(lang('Studio.hideSidebar'), 'attr') ?>">
+                <?= $studioIcon('panel') ?>
             </button>
-        <?php elseif ($clinicName !== '' && $segment1 !== 'dashboard' && !$studioImpersonating): ?>
-            <bdi class="clinic-name" title="<?= esc($clinicName, 'attr') ?>"><?= esc($clinicName) ?></bdi>
+            <span class="panel-tip" aria-hidden="true"></span>
+        <?php endif ?>
+        <?php if ($hasSearch): ?>
+            <button type="button" class="search-trigger" data-dialog="<?= $platformShell ? 'platform-search-dialog' : 'search-dialog' ?>"
+                aria-label="<?= esc(lang($platformShell ? 'UI.cpSearchPlaceholder' : 'Studio.searchShort'), 'attr') ?>" aria-keyshortcuts="Control+k Meta+k /">
+                <?= $studioIcon('search') ?>
+                <span><?= esc(lang($platformShell ? 'Studio.platformFind' : 'Studio.patientSearchHint')) ?></span><kbd dir="ltr">/</kbd>
+            </button>
         <?php endif ?>
     </div>
     <?php if ($primaryLinks || $moreLinks): ?>
     <nav class="navigation" id="studio-nav" aria-label="<?= esc(lang('UI.mainMenu'), 'attr') ?>">
-        <ul class="studio-nav-list">
+        <ul class="studio-nav-list" data-section="<?= esc(lang($platformShell ? 'Studio.deskPlatform' : 'Studio.navClinic'), 'attr') ?>">
             <?php $renderLinks($primaryLinks); ?>
             <?php if ($moreLinks): ?>
                 <li><button type="button" class="nav-link<?= $moreActive ? ' section-active' : '' ?>" data-nav-open
@@ -90,20 +89,22 @@ $renderMenuClose = static function (string $panel) use ($studioIcon): void { ?>
                 <?= $studioIcon('shield') ?><span><?= esc(lang('Studio.deskPlatform')) ?></span>
             </a>
         <?php endif ?>
-        <?php if ($hasSearch): ?>
-            <button type="button" class="search-trigger" data-dialog="<?= $platformShell ? 'platform-search-dialog' : 'search-dialog' ?>"
-                aria-label="<?= esc(lang($platformShell ? 'UI.cpSearchPlaceholder' : 'Studio.searchShort'), 'attr') ?>" aria-keyshortcuts="Control+k Meta+k /">
-                <?= $studioIcon('search') ?>
-                <span><?= esc(lang($platformShell ? 'Studio.searchDirectory' : 'Studio.deskFind')) ?></span><kbd dir="ltr">/</kbd>
+        <?php if ($platformShell): ?>
+            <strong class="platform-identity"><?= $studioIcon('shield') ?><?= esc(lang('Studio.deskPlatform')) ?></strong>
+        <?php elseif ($allowSwitch): ?>
+            <button type="button" class="clinic-picker" popovertarget="clinic-menu" aria-label="<?= esc(lang('Studio.clinic') . ' · ' . $clinicName, 'attr') ?>">
+                <?= $studioIcon('clinic') ?><bdi><?= esc($clinicName) ?></bdi>
             </button>
+        <?php elseif ($clinicName !== '' && !$studioImpersonating): ?>
+            <bdi class="clinic-name" title="<?= esc($clinicName, 'attr') ?>"><?= esc($clinicName) ?></bdi>
         <?php endif ?>
         <?php if ($platformShell && !empty($language_form)): ?>
             <button class="language-switch" type="submit" form="<?= esc($language_form, 'attr') ?>" formmethod="post"
                     formaction="<?= esc($languageHref, 'attr') ?>" lang="<?= esc($otherLocale, 'attr') ?>"
-                    aria-label="<?= esc(lang('Studio.switchLanguage'), 'attr') ?>"><?= esc(lang('Studio.deskLang')) ?></button>
+                    aria-label="<?= esc(lang('Studio.switchLanguage'), 'attr') ?>"><?= $studioIcon('globe') ?><span><?= esc(lang('Studio.deskLang')) ?></span></button>
         <?php else: ?>
         <a class="language-switch" <?= isset($languageRetry) || !empty($platformOutcome['token']) ? 'data-retry-language' : '' ?> href="<?= esc($languageHref, 'attr') ?>" lang="<?= esc($otherLocale, 'attr') ?>" aria-label="<?= esc(lang('Studio.switchLanguage'), 'attr') ?>">
-            <?= esc(lang('Studio.deskLang')) ?>
+            <?= $studioIcon('globe') ?><span><?= esc(lang('Studio.deskLang')) ?></span>
         </a>
         <?php endif ?>
         <?php if (!$platformShell): ?>

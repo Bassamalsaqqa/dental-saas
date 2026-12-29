@@ -43,7 +43,8 @@ if ($activeReportType === 'overview') {
     if ($validReport && $canSeeFinance) {
         $scope = $reports['receipt_scope'];
         $revenueLabel = $scope['label'];
-        $amount = static fn($value) => $scope['currency'] === 'UNKNOWN' || $value === null
+        $receiptUnitKnown = !empty($scope['currency']) && $scope['currency'] !== 'UNKNOWN';
+        $amount = static fn($value) => !$receiptUnitKnown || $value === null
             ? $tf('providerCurrencyUnavailable') : formatCurrency($value);
         $metrics[] = [$revenueLabel . ' · ' . $tf('selectedPeriod'), $amount($summary['revenue_this_period']),
             lang('Reports.through', ['date'=>$cutoffDate]), $amount($summary['total_revenue'])];
@@ -314,8 +315,9 @@ foreach ($specific as $name => [$label, $options]):
         <tbody>
         <?php foreach ($comparisonLabels as $key => $label):
             $receipts = $key === 'revenue_this_period';
-            $current = $summary[$key] ?? null;
-            $previous = $reports['comparison']['summary'][$key] ?? null;
+            $canCompareUnit = !$receipts || $receiptUnitKnown;
+            $current = $canCompareUnit ? ($summary[$key] ?? null) : null;
+            $previous = $canCompareUnit ? ($reports['comparison']['summary'][$key] ?? null) : null;
             $delta = $current === null || $previous === null || ($receipts && $scope['excluded_period'] > 0)
                 ? null : $current - $previous;
             $format = static fn($value) => $value === null ? '—' : ($receipts ? formatCurrency($value) : number_format($value));
@@ -331,7 +333,7 @@ foreach ($specific as $name => [$label, $options]):
 </section>
 <?php endif ?>
 <div class="report-breakdowns">
-<?php foreach ($breakdowns as [$heading,$rows,$labelKey,$valueKey,$currency,$target]): ?>
+<?php $pointIndex = 0; foreach ($breakdowns as [$heading,$rows,$labelKey,$valueKey,$currency,$target]): ?>
     <section class="record-panel report-breakdown">
         <header><h2><?= esc($heading) ?></h2></header>
         <?php if ($labelKey === 'month' && !$currency): ?>
@@ -340,25 +342,54 @@ foreach ($specific as $name => [$label, $options]):
         <?php if (!$rows): ?>
             <p class="report-empty"><?= esc($tm('noBreakdownAvailable')) ?></p>
         <?php else:
-            $peak = max(1, ...array_map(static fn($row)=>abs((float)($row[$valueKey] ?? 0)), $rows)); ?>
+            // Bar length encodes magnitude only. A missing observation is never zero.
+            $peak = max(1, ...array_map(static fn($row) => is_numeric($row[$valueKey] ?? null) ? abs((float) $row[$valueKey]) : 0, $rows));
+            $unit = lang($currency ? 'Reports.seriesAmount' : 'Reports.seriesCount');
+        ?>
+            <p class="series-legend"><?= esc($unit) ?></p>
             <div class="report-series" tabindex="0" role="region" aria-label="<?= esc($heading,'attr') ?>">
+                <table class="report-points" aria-label="<?= esc($heading, 'attr') ?>">
+                    <thead class="sr-only"><tr>
+                        <th scope="col"><?= esc($heading) ?></th>
+                        <th scope="col"><?= esc($unit) ?></th>
+                    </tr></thead>
+                    <tbody>
             <?php foreach ($rows as $row):
+                $pointId = 'report-value-' . ++$pointIndex;
                 $label = (string) ($row[$labelKey] ?? '');
-                $value = (float) ($row[$valueKey] ?? 0);
+                $known = (!$currency || $receiptUnitKnown) && is_numeric($row[$valueKey] ?? null);
+                $value = $known ? (float) $row[$valueKey] : null;
                 $display = $reportValues[$labelKey][$label] ?? ($label !== '' ? $label : $tm('unknown'));
-                $query = $labelKey === 'month' ? $row['month_key'] : $label;
+                $query = $labelKey === 'month' ? ($row['month_key'] ?? '') : $label;
                 $drill = $target && $query !== '';
             ?>
-                <?php if ($drill): ?>
-                    <button type="button" class="report-series-row" data-report-drill="<?= esc($target,'attr') ?>" data-query="<?= esc($query,'attr') ?>">
-                <?php else: ?>
-                    <div class="report-series-row">
-                <?php endif ?>
-                    <span><?= esc($display) ?></span>
-                    <strong dir="ltr"><?= esc($currency ? formatCurrency($value) : number_format($value)) ?></strong>
-                    <span class="report-bar" aria-hidden="true"><span style="width:<?= round(abs($value)/$peak*100,2) ?>%"></span></span>
-                <?= $drill ? '</button>' : '</div>' ?>
+                <tr>
+                    <th scope="row">
+                        <?php if ($drill): ?>
+                            <button type="button" class="report-series-row" aria-describedby="<?= $pointId ?>" aria-pressed="false"
+                                    data-report-drill="<?= esc($target,'attr') ?>" data-query="<?= esc($query,'attr') ?>">
+                                <span><?= esc($display) ?></span>
+                            </button>
+                        <?php else: ?>
+                            <span class="report-series-row"><?= esc($display) ?></span>
+                        <?php endif ?>
+                        <?php if ($known): ?>
+                            <span class="report-bar<?= $value < 0 ? ' negative' : '' ?>" aria-hidden="true">
+                                <span style="width:<?= round(abs($value)/$peak*100,2) ?>%"></span>
+                            </span>
+                        <?php endif ?>
+                    </th>
+                    <td id="<?= $pointId ?>">
+                        <?php if ($known): ?>
+                            <strong dir="ltr"><?= esc($currency ? $amount($row[$valueKey]) : number_format($value)) ?></strong>
+                        <?php else: ?>
+                            <?= esc($currency && !$receiptUnitKnown ? $tf('providerCurrencyUnavailable') : $tm('unknown')) ?>
+                        <?php endif ?>
+                    </td>
+                </tr>
             <?php endforeach ?>
+                    </tbody>
+                </table>
             </div>
         <?php endif ?>
     </section>

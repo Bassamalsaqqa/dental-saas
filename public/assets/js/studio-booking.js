@@ -112,6 +112,41 @@ const choices = !config.editing && !config.manualTime && resource && room
         conflictSummary.hidden = !message && Boolean(resource.value && room.value);
         if (conflictSummary.hidden) time.removeAttribute('aria-invalid');
     }) : null;
+// A short row of shortcuts mirrors the authoritative select, including resource changes.
+const times = document.getElementById('booking-time-choices');
+if (times) {
+    const markTime = () => {
+        for (const button of times.children) {
+            const selected = button.value === time.value;
+            button.setAttribute('aria-pressed', String(selected));
+            button.className = selected ? 'button primary' : 'button secondary';
+        }
+    };
+    const refreshTimes = () => {
+        const slots = time.disabled ? [] : Array.from(time.options)
+            .filter(option => !option.disabled && normalizeValidTime(option.value)).slice(0, 4);
+        times.hidden = !slots.length;
+        times.replaceChildren(...slots.map(option => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dir = 'auto';
+            button.value = option.value;
+            button.textContent = option.textContent;
+            return button;
+        }));
+        markTime();
+    };
+    times.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button || time.disabled || !Array.from(time.options).some(option =>
+            !option.disabled && option.value === button.value)) return;
+        time.value = button.value;
+        time.dispatchEvent(new Event('change', {bubbles:true}));
+    });
+    time.addEventListener('change', markTime);
+    new MutationObserver(refreshTimes).observe(time, {childList:true, attributes:true, attributeFilter:['disabled']});
+    refreshTimes();
+}
 const suggestion = document.getElementById('booking-slot-suggestion');
 suggestion?.addEventListener('click', () => {
     if (time.disabled || suggestion.hidden) return;
@@ -221,7 +256,7 @@ async function load(event) {
     describeBooking();
     return;
  }
- if (checkingConflict && !choices) {
+ if (checkingConflict) {
     time.value = '';
     preferredTime = '';
  }

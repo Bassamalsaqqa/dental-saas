@@ -114,7 +114,7 @@ test('Arabic ledger guidance uses the clinic filtering terminology', () => {
 });
 
 // Exercise the actual delegated handlers, including an explicit Back with a fresh DOM.
-function ledger({stored = new Map(), ref = '', paged = false, draft, draftRef, alias = false, hidden = [], context = 'operator', send, proceed = false} = {}) {
+function ledger({compact = false, stored = new Map(), ref = '', paged = false, draft, draftRef, alias = false, hidden = [], context = 'operator', send, proceed = false} = {}) {
     const listeners = {}, windowEvents = {}, focus = [], navigated = [];
     const location = new URL('https://studio.invalid/patient/42?tab=finances');
     location.assign = url => navigated.push(new URL(url));
@@ -126,7 +126,7 @@ function ledger({stored = new Map(), ref = '', paged = false, draft, draftRef, a
     if (draft) panel.dataset.ledgerDraft = JSON.stringify(draft);
     location.href = 'https://studio.invalid/' + target + (draft ? '&ledger_draft=' + draftRef : '');
     if (alias) location.pathname='/patients/42';
-    const ids = {'finances-content':panel,'ledger-pending':{hidden:true}, historySearch:control(ref ? 'applied' : ''), startDate:control(), endDate:control(),
+    const ids = {'finances-tab':{id:'finances-tab'}, 'finances-content':panel,'ledger-pending':{hidden:true}, historySearch:control(ref ? 'applied' : ''), startDate:control(), endDate:control(),
         'ledger-pages':paged ? Object.assign(new EventTarget(), {
             dataset:{ledgerReturn:target},isConnected:true,setAttribute(){},removeAttribute(){}
         }) : null};
@@ -154,8 +154,13 @@ function ledger({stored = new Map(), ref = '', paged = false, draft, draftRef, a
         }));
         return row;
     });
-    const root = {dataset:{patientReturnBase:'patient/42'}, addEventListener:bind(listeners), querySelector(){return {};},
-        querySelectorAll(selector){return selector==='.tab-button'?[{dataset:{patientTab:'finances'},getAttribute:()=>'true'}]
+    if (compact) ids['patient-section'] = Object.assign(new EventTarget(), {
+        id:'patient-section', parentElement:{hidden:true}, getClientRects:()=>[{}], options:[],
+        add(option){this.options.push(option);}
+    });
+    const root = {dataset:{patientReturnBase:'patient/42'}, addEventListener:bind(listeners),
+        querySelector(selector){return selector === '#patient-section' ? ids['patient-section'] : {};},
+        querySelectorAll(selector){return selector==='.tab-button'?[{textContent:'Finances',dataset:{patientTab:'finances'},getAttribute:()=>'true'}]
             :selector==='[data-href]'?rows:rows.flatMap(r=>r.links);}};
     const document = {body:{style:{}}, addEventListener:bind(listeners), dispatchEvent:e=>emit(listeners,e.type,e), getElementById:id=>ids[id],
         querySelector:selector=>selector==='.patient-workspace'?root:{content:context},querySelectorAll:()=>[]};
@@ -165,11 +170,13 @@ function ledger({stored = new Map(), ref = '', paged = false, draft, draftRef, a
     const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
     const filters = history.slice(history.indexOf('function isBoundedHistoryTab('), history.indexOf('function filterTable('));
     const clear = history.slice(history.indexOf('function clearFilters('), history.indexOf('function getSortableCellValue('));
+    const navigation = history.slice(history.indexOf('function patientSectionTarget('), history.indexOf('function showTab('));
     const sorting = history.slice(history.indexOf('function sortPatientRecordTable('),history.indexOf('function initializePatientRecordTables('));
-    vm.runInNewContext("let currentTab='finances';" + filters + clear + sorting + 'window.sortPatientRecordTable=sortPatientRecordTable;'
+    vm.runInNewContext("let currentTab='finances';" + navigation + filters + clear + sorting + 'window.sortPatientRecordTable=sortPatientRecordTable;'
         + "window.applyHistoryFilters=applyHistoryFilters;window.clearFilters=clearFilters;"
         + script('studio-patient-sections'), {
         document,window,location,URL,URLSearchParams,Event,CustomEvent,requestAnimationFrame:fn=>fn(),MutationObserver:class {observe(){}},
+        Option:class {constructor(text,value){this.text=text;this.value=value;}},
         sessionStorage:{setItem:(k,v)=>stored.set(k,v),getItem:k=>stored.get(k),removeItem:k=>stored.delete(k)}
     });
     return {rows,stored,navigated,ids,focus,sort,document,window,
@@ -187,6 +194,18 @@ test('return targets the second event and exact action even if the first is hidd
         await after.back();
         assert.deepEqual(after.focus,hidden.includes(32)?[]:[[32,'correct']]);
         assert.equal(after.sort.sorted,true);
+    }
+});
+
+test('compact ledger restores from section navigation and respects active editing', async () => {
+    for (const editing of [false, true]) {
+        const before = ledger();
+        await before.click(1);
+        const after = ledger({stored:before.stored, compact:true});
+        assert.equal(after.ids['patient-section'].options[0].value,'finances');
+        after.document.activeElement = after.ids[editing ? 'historySearch' : 'patient-section'];
+        await after.back();
+        assert.deepEqual(after.focus, editing ? [] : [[32,'correct']]);
     }
 });
 

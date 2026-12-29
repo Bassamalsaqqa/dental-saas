@@ -2,6 +2,7 @@
 // CLI-only synthetic presenter for patient workspace, examination, and treatment workflow views.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
+require_once APPPATH.'Helpers/settings_helper.php';
 require_once APPPATH.'Libraries/PatientAttachmentCatalog.php';
 require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
 require_once APPPATH.'Libraries/ApiRuntimeContext.php';
@@ -17,6 +18,10 @@ require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $pageType = $argv[2] ?? 'workspace';
+if (str_starts_with($pageType, 'visit') || in_array($pageType, ['examination', 'workspace', 'treatment_create', 'treatment-reopen'], true)) {
+    require_once APPPATH.'Libraries/TreatmentCatalog.php';
+    require_once APPPATH.'Services/MoneyTrailService.php';
+}
 $permissionMode = $argv[3] ?? 'all';
 $moneyVariant = $argv[4] ?? 'missing';
 
@@ -67,6 +72,7 @@ function has_permission($module, $action) {
         'create-only' => $module === 'appointments' && $action === 'create',
         'book-only' => $module === 'appointments',
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
+        'treatment-with-stock' => ($module === 'treatments' && $action === 'create') || ($module === 'inventory' && $action === 'view'),
         'treatment-only' => $module === 'treatments' && $action === 'create',
         'clinical', 'clinical-manager' => in_array($module, ['examinations', 'treatments', 'prescriptions'], true)
             || ($GLOBALS['permissionMode'] === 'clinical-manager' && $module === 'users' && $action === 'create'),
@@ -241,7 +247,6 @@ $treatment = [
 ];
 
 if (in_array($pageType, ['workspace', 'treatment_create', 'treatment-reopen'], true)) {
-    require_once APPPATH.'Libraries/TreatmentCatalog.php';
     require_once APPPATH.'Services/ClinicalChargeLineService.php';
     foreach (['DoctorScheduling', 'DoctorScheduleSettings', 'ClinicRooms'] as $group) {
         $translations[$group] = require APPPATH.'Language/'.$locale.'/'.$group.'.php';
@@ -264,8 +269,6 @@ if (str_starts_with($pageType, 'visit')) {
     function uri_string() { return $GLOBALS['pageType'] === 'visit-calendar' ? 'appointment/calendar' : 'appointments'; }
     function current_url($object) { return new class { public function __toString() { return base_url('appointments'); } }; }
     require_once APPPATH.'Services/AppointmentEffectiveSchedule.php';
-    require_once APPPATH.'Services/MoneyTrailService.php';
-    require_once APPPATH.'Libraries/TreatmentCatalog.php';
     require_once APPPATH.'Services/ClinicalEncounterActionResolver.php';
     $visit = [
         'clinic_id'=>1,

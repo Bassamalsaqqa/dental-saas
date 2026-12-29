@@ -1,26 +1,6 @@
 <?php
 use App\Models\ClinicSubscriptionModel;
 
-$standing = $subscription['status'] ?? '';
-$retryOperation = $platformOutcome['retryOperation'] ?? null;
-$editable = !empty($subscription['id']) && in_array($standing, ['active', 'paused'], true);
-$activeTerm = ($subscription['stored_status'] ?? $standing) === 'active';
-$term = $activeTerm ? ClinicSubscriptionModel::evaluateStanding(['status'=>'active'] + $subscription) : null;
-$grace = ($term['reason'] ?? '') === 'GRACE';
-$renew = in_array($term['reason'] ?? null, ['EXPIRED','GRACE'], true);
-$extendLabel = $renew ? esc(lang('UI.renewToday')) : $cl('Extend');
-$dates = [];
-foreach (['start_at'=>'Start', 'end_at'=>'End'] as $field=>$label) {
-    $dates[$field] = empty($subscription[$field]) ? ''
-        : ClinicSubscriptionModel::formatDisplay($subscription[$field], 'Y-m-d\TH:i:s', 'UTC');
-}
-$displayDate = static function (string $field) use ($dates, $subscription, $cl): void { ?>
-    <?php if ($dates[$field] !== '' && $dates[$field] !== '--'): ?>
-        <bdi dir="ltr"><?= esc(str_replace('T', ' ', $dates[$field])) ?> UTC</bdi>
-    <?php elseif ($field === 'end_at' && ($subscription[$field] ?? null) === null): ?>
-        <?= $cl('NoEnd') ?>
-    <?php else: ?>—<?php endif ?>
-<?php };
 $expected = static function (array $keys) use ($subscription): void { ?>
     <input type="hidden" name="expected_subscription_id" value="<?= (int) $subscription['id'] ?>">
     <?php foreach ($keys as $key): ?>
@@ -31,7 +11,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
 <section id="clinic-subscription" class="form-section" tabindex="-1">
     <header>
         <h2><?= $cl('Subscription') ?></h2>
-        <span class="clinic-state<?= $grace ? ' needs-attention' : '' ?>"><?= $grace ? esc(lang('UI.inGracePeriod')) : ($subscription ? $clinicState($standing) : $cl('MissingSubscription')) ?></span>
+        <span class="clinic-state<?= $grace ? ' needs-attention' : '' ?>"><?= $termStatus ?></span>
     </header>
     <?php if (($platformOutcome['section'] ?? null) === 'subscription'): ?>
         <p class="form-notice<?= $platformOutcome['saved'] ? '' : ' form-notice--error' ?>" tabindex="-1" autofocus
@@ -67,8 +47,8 @@ $expected = static function (array $keys) use ($subscription): void { ?>
         <?php }; ?>
     <?php endif ?>
     <?php if ($activeTerm && !empty($subscription['id'])): ?>
-        <details class="clinic-advanced" <?= $retryOperation === 'extend' || ($renew && !$retryOperation) ? 'open' : '' ?>>
-            <summary><?= $extendLabel ?></summary>
+        <div class="clinic-advanced">
+            <h3><?= $extendLabel ?></h3>
             <?php $clinicForm($clinicRoute . '/subscription/extend', null); ?>
             <?php if ($renew): ?><input type="hidden" name="renew_today" value="1"><?php endif ?>
             <?php $expected(['end_at', 'updated_at']) ?>
@@ -88,10 +68,10 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                 </select>
             </div>
             <?php $clinicEnd($extendLabel); ?>
-        </details>
+        </div>
         <?php if (isset($subscription['grace_days'], $subscription['end_at'])): ?>
-        <details class="clinic-advanced" <?= $retryOperation === 'grace' ? 'open' : '' ?>>
-            <summary><?= esc(lang('UI.graceDays')) ?> · <?= (int) $subscription['grace_days'] ?></summary>
+        <div class="clinic-advanced">
+            <h3><?= esc(lang('UI.graceDays')) ?> · <?= (int) $subscription['grace_days'] ?></h3>
             <?php $clinicForm($clinicRoute . '/subscription/grace', esc(lang('UI.graceDays'))); ?>
             <?php $expected(['end_at', 'updated_at', 'grace_days']) ?>
             <p class="clinic-note" data-review-note><?php $currentTerm() ?></p>
@@ -100,11 +80,11 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                 <input id="clinic-grace" name="grace_days" type="number" min="0" max="65535" required value="<?= (int) $subscription['grace_days'] ?>">
             </div>
             <?php $clinicEnd(esc(lang('UI.settingsSave'))); ?>
-        </details>
+        </div>
         <?php endif ?>
     <?php endif ?>
-    <details class="clinic-advanced" <?= (!$editable && !$renew) || $retryOperation === 'start' ? 'open' : '' ?>>
-        <summary><?= $cl('ShortStart') ?></summary>
+    <div class="clinic-advanced">
+        <h3><?= $cl('ShortStart') ?></h3>
         <?php if (empty($plans)): ?>
             <p><?= $cl('NoPlans') ?></p>
             <a class="button secondary" href="<?= base_url('controlplane/plans') ?>"><?= esc(lang('UI.cpPlans')) ?></a>
@@ -156,10 +136,10 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             </label>
             <?php $clinicEnd($cl('StartSubscription')); ?>
         <?php endif ?>
-    </details>
+    </div>
     <?php if ($editable): ?>
-        <details class="clinic-advanced" <?= in_array($retryOperation, ['dates', 'cancel'], true) ? 'open' : '' ?>>
-            <summary><?= $cl('AdvancedSubscription') ?></summary>
+        <div class="clinic-advanced">
+            <h3><?= $cl('AdvancedSubscription') ?></h3>
             <?php $clinicForm($clinicRoute . '/subscription/update-dates', $cl('ChangeDates')); ?>
             <?php $expected(['start_at', 'end_at', 'updated_at']); ?>
             <input name="time_basis" type="hidden" value="UTC">
@@ -177,6 +157,6 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             <p class="clinic-note" data-review-note><?php $currentTerm() ?> <?= esc(lang('SettingsReview.cancel')) ?></p>
             <input type="hidden" name="canceled_reason" value="manual_cancel">
             <?php $clinicEnd($cl('CancelSubscription')); ?>
-        </details>
+        </div>
     <?php endif ?>
 </section>

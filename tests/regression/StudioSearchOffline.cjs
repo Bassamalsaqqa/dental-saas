@@ -26,10 +26,14 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 const url = new URL(route.request().url());
                 if (url.origin !== origin) {
                     blocked.push(url.href);
-                    if (delayed && url.hostname === 'fonts.googleapis.com') {
-                        return heldResponse.then(() => route.fulfill({contentType:'text/css',body:':root{--delayed-sheet:applied}'}));
-                    }
                     return route.abort();
+                }
+                if (/^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(url.pathname)) {
+                    return route.fulfill({path:'public'+url.pathname});
+                }
+                if (url.pathname === '/assets/css/studio-fonts.css' && delayed) {
+                    bytes += statSync('public'+url.pathname).size;
+                    return heldResponse.then(() => route.fulfill({path:'public'+url.pathname}));
                 }
                 if (url.pathname === '/') return route.fulfill({body:html,contentType:'text/html'});
                 if (url.pathname === '/assets/images/favicon.png') {
@@ -60,7 +64,7 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             });
             await page.goto(origin, {waitUntil:'commit'});
             if (delayed) {
-                // Keep the external stylesheet pending through the first genuine keyboard interaction.
+                // Keep the local font stylesheet pending through the first genuine keyboard interaction.
                 try {
                     await page.waitForLoadState('domcontentloaded');
                     const action = page.locator(shell==='login'?'#identity':'[data-nav-open]');
@@ -74,14 +78,14 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                     }
                     await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
                 } finally { release(); }
-                await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--delayed-sheet') === 'applied');
+                await page.waitForFunction(() => document.getElementById('studio-fonts').media === 'all');
             }
             await page.waitForLoadState('load');
             const ar = locale === 'ar';
             assert.equal(await page.locator('html').getAttribute('dir'),ar?'rtl':'ltr');
             await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
-            assert.equal(blocked.length,1);
-            assert.match(blocked[0], /^https:\/\/fonts\.googleapis\.com\/css2\?family=Manrope:.*Noto\+Sans\+Arabic/);
+            assert.deepEqual(blocked, []);
+            await page.evaluate(() => document.fonts.ready);
             assert(await page.locator('svg:visible').count());
             assert.deepEqual(errors,[]);
             const returnFocus = width >= 1280 ? '[data-sidebar-toggle]' : '[data-nav-open]';
@@ -105,7 +109,7 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             const selector = shell === 'login' ? '#login-title' : '.nav-link[href$="/reports"] span';
             const {nodeId} = await session.send('DOM.querySelector',{nodeId:root.nodeId,selector});
             const {fonts} = await session.send('CSS.getPlatformFontsForNode',{nodeId});
-            assert(fonts.some(font => font.glyphCount > 0 && !font.isCustomFont));
+            assert(fonts.some(font => font.glyphCount > 0 && font.isCustomFont));
             console.log(shell,locale,width,bytes,'local CSS/JS bytes',fonts.map(f => f.familyName));
             await session.detach();
             if (shell === 'login') {

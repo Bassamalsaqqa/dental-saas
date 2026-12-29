@@ -2,6 +2,7 @@
 // First-party outline geometry. No icon font or remote runtime.
 $studioIcon = static function (string $name, string $class = ''): string {
     $paths = [
+        'panel'=>'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/>',
         'message'=>'<path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/>',
         'edit'=>'<path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0-4-4L5 15z"/>',
         'print'=>'<path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11h1"/>',

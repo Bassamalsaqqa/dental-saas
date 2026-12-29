@@ -1,5 +1,14 @@
 /* Patient navigation only. Existing panels, canonical history filters and showTab remain authoritative. */
 (()=>{'use strict';const root=document.querySelector('.patient-workspace');if(!root)return;const tabs=[...root.querySelectorAll('.tab-button')];if(!tabs.length)return;
+// Derive the compact menu from exactly the tabs this record permits.
+const section = root.querySelector('#patient-section');
+if (section) {
+ for (const tab of tabs) {
+  section.add(new Option(tab.textContent.trim().replace(/\s+/g, ' '), tab.dataset.patientTab));
+ }
+ section.addEventListener('change', event => window.showTab(section.value, event));
+ section.parentElement.hidden = false;
+}
 const returnBase=root.dataset.patientReturnBase;
 const contextInputs=[...document.querySelectorAll('[data-patient-return]')];
 const contextLinks=[...root.querySelectorAll('a[href]'),...document.querySelectorAll('[data-patient-context-link]')];
@@ -208,10 +217,12 @@ window.addEventListener('pageshow', event => {
   const traversal = event.persisted || window.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward';
   const ref = financePanel?.dataset.historyRef;
   const sameLedger = saved.patient === returnBase && (saved.ref === ref || (traversal && saved.source === ref));
+  const active = document.activeElement;
+  const onNavigation = active === document.body || active === section || active === document.getElementById(tab + '-tab');
   if (tab === 'finances' && sameLedger && ['credit','collect'].includes(saved.action)) {
-   const section = document.getElementById('account-credit');
-   const target = document.getElementById('credit-status') || section?.querySelector('[data-ledger-action="' + saved.action + '"]') || section;
-   if (!target?.getClientRects().length || ![document.body,section,target,document.getElementById('finances-tab')].includes(document.activeElement)) return;
+   const credit = document.getElementById('account-credit');
+   const target = document.getElementById('credit-status') || credit?.querySelector('[data-ledger-action="' + saved.action + '"]') || credit;
+   if (!target?.getClientRects().length || (!onNavigation && active !== credit && active !== target)) return;
    target.focus({preventScroll:true});
    window.scrollTo({top:saved.top,behavior:'instant'});
    target.scrollIntoView({block:'nearest',behavior:'instant'});
@@ -235,8 +246,7 @@ window.addEventListener('pageshow', event => {
    : actions.find(node => node.dataset.ledgerAction === saved.action)
      || actions.find(node => node.dataset.ledgerAction === 'view') || removed;
   if (!link) return;
-  const active = document.activeElement;
-  if (active !== document.body && active !== link && active !== document.getElementById(tab + '-tab')) return;
+  if (!onNavigation && active !== link) return;
   if (row && !row.getClientRects().length) return;
   const disclosure = link.closest('details.ledger-payment-actions,details.ledger-removed');
   if (disclosure && !disclosure.hidden && link.style.display !== 'none') disclosure.open = true;
@@ -252,6 +262,7 @@ window.addEventListener('pageshow', event => {
 });
 function sync(){
  const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
+ if (section) section.value = active.dataset.patientTab;
  for (const quickPayment of root.querySelectorAll('[data-quick-payment]')) {
   quickPayment.hidden = active.dataset.patientTab === 'finances' && !!financePanel?.querySelector('#account-credit');
  }

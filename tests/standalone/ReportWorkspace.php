@@ -191,6 +191,7 @@ namespace {
         public bool $directory = true, $supplierVoid = false;
         public string $drillMonth = '';
         public array $query = [], $logs = [], $files = [], $receiptScope = [];
+        public bool $staleReceiptComparison = false;
         public function getLocale(): string { return $GLOBALS['locale']; }
         public function __construct() {
             $this->request = $this->response = $this;
@@ -226,6 +227,19 @@ namespace {
         }
         public function setJSON($data) { return [$this->status, $data]; }
         protected function view(string $name, array $data = [], array $options = []): string {
+            if ($this->staleReceiptComparison) {
+                // A stale numeric value must not override the authoritative unit in the view.
+                $data['reports']['summary']['revenue_this_period'] = 4321.23;
+                $data['reports']['comparison']['summary']['revenue_this_period'] = 1234.56;
+            }
+            if (($GLOBALS['argv'][1] ?? '') === '--series') {
+                $data['reports']['charts']['monthly_revenue'] = [
+                    ['month'=>'Jan', 'month_key'=>'2026-01', 'total_amount'=>125],
+                    ['month'=>'Feb', 'month_key'=>'2026-02', 'total_amount'=>-75],
+                    ['month'=>'Mar', 'month_key'=>'2026-03', 'total_amount'=>0],
+                    ['month'=>'Apr', 'month_key'=>'2026-04', 'total_amount'=>null],
+                ];
+            }
             return view('reports/content', $data);
         }
     }
@@ -251,6 +265,12 @@ namespace {
             foreach (require APPPATH . "Language/$locale/$file.php" as $key => $label) $labels["$file.$key"] = $label;
         }
         $fixture = new Fixture();
+        if (($argv[1] ?? '') === '--series') {
+            if ($argv[2] !== $locale) continue;
+            $fixture->query = ['report_type'=>'overview', 'date_range'=>'7'];
+            echo $fixture->index();
+            exit;
+        }
         $fixture->query = ['verify_context'=>'1'];
         $fixture->permission = $fixture->directory = false;
         check($fixture->index() === [200, ['context'=>App\Libraries\StudioContext::marker(),
@@ -413,9 +433,18 @@ namespace {
                             'current subtotal cannot be compared with a complete period');
                         $fixture->receiptScope = ['currency'=>'UNKNOWN', 'amount'=>null, 'excluded'=>1, 'excluded_period'=>1];
                         $unavailable = $fixture->index();
+                        check(preg_match('/<table class="report-points".*?<\/table>/s', $unavailable, $series) === 1
+                            && !str_contains($series[0], '6543.21') && !str_contains($series[0], 'class="report-bar')
+                            && str_contains($series[0], esc(lang('Finance.providerCurrencyUnavailable'))),
+                            'unverified receipt currency cannot produce a monthly amount or bar');
                         check(preg_match('/<table class="studio-grid report-comparison".*?<\/table>/s', $unavailable, $comparison) === 1
                             && !str_contains($comparison[0], ' X') && substr_count($comparison[0], '—') >= 3,
                             'missing currency cannot become a zero comparison');
+                        $fixture->staleReceiptComparison = true;
+                        $stale = $fixture->index();
+                        $fixture->staleReceiptComparison = false;
+                        check(preg_match('/<table class="studio-grid report-comparison".*?<\/table>/s', $stale, $staleComparison) === 1
+                            && $staleComparison[0] === $comparison[0], 'stale amounts cannot override an unknown unit');
                         [$code, $unavailableData] = $fixture->getChartData();
                         check($code === 200 && $unavailableData['summary']['revenue_this_period'] === null
                             && $unavailableData['comparison']['summary']['revenue_this_period'] === null, 'unverified comparison API');

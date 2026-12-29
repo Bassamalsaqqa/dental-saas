@@ -16,7 +16,7 @@ $exitClinic = ($is_super_admin ?? false) === true && session('global_mode') === 
     ? \App\Services\PlatformClinicPreview::forSession()
     : null;
 [$primaryLinks, $moreLinks] = \App\Libraries\PlatformNavigation::menu($cpPath);
-$useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 'controlplane/users', 'controlplane/plans', 'controlplane/plan-requests', 'controlplane/invoices', 'controlplane/roles', 'controlplane/operations', 'controlplane/whatsapp', 'controlplane/activity-log'], true);
+$useDock = preg_match('~^controlplane/clinics/[0-9]+$~D', $cpPath) || in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 'controlplane/users', 'controlplane/plans', 'controlplane/plan-requests', 'controlplane/invoices', 'controlplane/roles', 'controlplane/operations', 'controlplane/whatsapp', 'controlplane/activity-log'], true);
 ?>
 <!doctype html>
 <html lang="<?= esc($cpLocale) ?>" dir="<?= $cpLocale==='ar'?'rtl':'ltr' ?>">

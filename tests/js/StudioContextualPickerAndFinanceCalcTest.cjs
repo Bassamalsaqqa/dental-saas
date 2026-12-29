@@ -16,8 +16,14 @@ for (const editing of [false,true]) {
   const inputs = {'select[name=payment_status]':status, '#expenseLiquidityAccount':account,
     '#expenseLiquidityAccountField':{}, '[data-expense-paid-amount]':{}};
   const form = Object.assign(new EventTarget(), {dataset:{}, hasAttribute:key=>editing && key==='data-expense-edit',
-    elements:{payment_method:method,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
-  const document = {querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
+    elements:{payment_method:method,liquidity_account:account,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
+  const source = {classList:{remove() {}}}, warning = {}, checkSource = {};
+  account.closest = () => source;
+  const hints = {
+    dataset:{expenseFunding:JSON.stringify({cash:'safe_cash',bank_transfer:'bank',card:'bank',check:'bank'})},
+    closest:()=>form, querySelector:key=>key==='[data-check-source]' ? checkSource : warning
+  };
+  const document = {querySelectorAll:key=>key==='[data-expense-funding]' ? [hints] : [], querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
   vm.runInNewContext(fs.readFileSync(path.join(root,'public/assets/js/studio-finance-entry.js'),'utf8'),{window:{},document});
   function select(input,value,expected) {
     input.value=value;
@@ -29,7 +35,10 @@ for (const editing of [false,true]) {
   select(method,'cash','safe_cash');
   select(method,'card','bank');
   select(account,'undeposited_checks','undeposited_checks');
+  assert.equal(warning.hidden,false);
   select(method,'check','undeposited_checks');
+  assert.equal(warning.hidden,true);
+  assert.equal(checkSource.hidden,false);
   select(account,'','bank');
   select(status,'pending','');
   assert.equal(wrapper.hidden,true);
@@ -59,7 +68,7 @@ for (const editing of [false,true]) {
     querySelector: key => key === '[data-employee-selection]' ? {} : null,
     hasAttribute: () => false,
   });
-  const document = { querySelector: key => key === '[data-studio-finance-entry]' ? form :
+  const document = { querySelectorAll: () => [], querySelector: key => key === '[data-studio-finance-entry]' ? form :
     key === '#finance-entry-labels' ? { textContent: '{}' } : null };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public/assets/js/studio-finance-entry.js'), 'utf8'), { window: {}, document });
   assert.equal(payee.value, 'Clinic supplies');

@@ -55,6 +55,7 @@ $db->connID->createFunction('FORMAT', 'number_format', 2);
 $db->connID->createFunction('DATE_FORMAT', static fn($date, $format) =>
     (new DateTimeImmutable($date))->format(str_replace('%', '', $format)), 2);
 foreach ([
+    'settings' => 'clinic_id, setting_key, setting_value, setting_type',
     'inventory' => "id INTEGER PRIMARY KEY, clinic_id, item_name, category, supplier, description, quantity, min_quantity,
         unit, expiry_date, created_by, unit_price DEFAULT 1, status DEFAULT 'active'",
     'inventory_batches' => 'id INTEGER PRIMARY KEY, clinic_id, inventory_id, expiry_date, received_qty, remaining_qty,
@@ -104,6 +105,7 @@ foreach ([4, 5, 6, 7, 8] as $id) {
 $controller = new class($db) extends Inventory {
     public function __construct($db)
     {
+        $this->db = $db;
         $this->inventoryModel = new InventoryModel($db);
         $this->batchModel = new InventoryBatchModel($db);
         $this->usageModel = new InventoryUsageModel($db);

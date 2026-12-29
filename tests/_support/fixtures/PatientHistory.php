@@ -17,13 +17,14 @@ set_error_handler(static function ($severity, $message, $file, $line) {
 function ui_initials() { return "QA"; }
 $query = $argv[2] ?? '';
 define('PATIENT_HISTORY_FIXTURE', true);
+define('ENVIRONMENT', 'testing');
 require __DIR__.'/../../standalone/PatientDocuments.php';
 require APPPATH.'Services/ExaminationError.php';
 require APPPATH.'Services/ReceiptReplacement.php';
 require APPPATH.'Services/InvoicePickerState.php';
 require APPPATH.'Controllers/Examination.php';
 require APPPATH.'Controllers/TreatmentContracts.php';
-require APPPATH.'Libraries/TreatmentCatalog.php';
+require_once APPPATH.'Libraries/TreatmentCatalog.php';
 require APPPATH.'Services/ClinicalChargeLineService.php';
 
 // The driver holds one synthetic session in memory across CLI renders.
@@ -153,8 +154,11 @@ $html = view('patient/show', $data);
 }
 ?>
 <!doctype html><html lang="<?= $locale ?>" dir="<?= $locale === 'ar' ? 'rtl' : 'ltr' ?>">
+<meta name="studio-context" content="patient-history-fixture">
 <link rel="stylesheet" href="/assets/css/tailwind.css">
-<body data-reads="<?= count($history::$calls) ?>"><?= $html, $reviewScripts ?></body></html>
+<link rel="stylesheet" href="/assets/css/studio-workspace.css">
+<script defer src="/assets/js/studio-grid.js"></script>
+<body class="studio" data-reads="<?= count($history::$calls) ?>"><?= $html, $reviewScripts ?></body></html>
 <?php
 if ($path !== '') {
     echo json_encode(['body'=>ob_get_clean(), 'session'=>$historySession->temp], JSON_THROW_ON_ERROR);

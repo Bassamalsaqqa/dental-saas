@@ -1,6 +1,6 @@
 /* Platform-only review and maintenance tasks. All colors inherit semantic roles. */
 .maintenance-page{display:grid;gap:24px;min-width:0}
-.maintenance-heading{display:flex;align-items:center;justify-content:space-between;gap:22px;background:var(--color-surface);padding:var(--ui-panel-space,24px);border-radius:16px}
+.maintenance-heading{display:flex;align-items:center;justify-content:space-between;gap:22px;background:var(--color-surface);padding:var(--ui-panel-space,24px);border-radius:var(--radius-panel)}
 .maintenance-heading h1{font-size:var(--studio-font-32,32px);margin:0 0 10px}
 .maintenance-heading p{margin:0;font-size:var(--studio-font-17,17px);line-height:1.65;color:var(--color-ink-muted);max-width:65ch}
 .maintenance-status,.maintenance-actions{background:var(--color-surface);padding:var(--ui-panel-space,24px);border-radius:16px;min-width:0}
@@ -42,18 +42,18 @@
 .maintenance-page .maintenance-limits a {font-weight:700;text-decoration:underline}
 .maintenance-page :is(.maintenance-status,.maintenance-actions > summary) {scroll-margin-block-start:var(--studio-sticky-offset,100px)}
 .maintenance-actions>div{margin-block-start:20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.maintenance-actions article{background:var(--color-surface-raised);padding:20px;border-radius:12px}
+.maintenance-actions article{background:var(--color-surface-raised);padding:20px;border-radius:var(--radius-control)}
 .maintenance-actions article p{margin:0 0 20px}
 .maintenance-limits{background:var(--color-surface-strong);padding:18px 22px;border-radius:12px}
 .maintenance-limits p{margin:16px 0 0}
-.maintenance-dialog{width:min(650px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:0;border-radius:18px;background:var(--color-surface);color:var(--color-ink);padding:0}
+.maintenance-dialog{width:min(650px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:0;border-radius:var(--radius-dialog);background:var(--color-surface);color:var(--color-ink);padding:0}
 .maintenance-dialog::backdrop{background:color-mix(in srgb,var(--color-frame-deep) 60%,transparent);backdrop-filter:blur(5px)}
 .maintenance-dialog header{display:flex;justify-content:space-between;gap:18px;align-items:center;background:var(--color-surface-heading);padding:var(--ui-panel-space,24px)}
 .maintenance-dialog h2{font-size:var(--studio-font-24,24px);margin:0}
 .maintenance-dialog form{padding:var(--ui-panel-space,24px)}
 .maintenance-dialog p{font-size:var(--studio-font-18,18px);line-height:1.65;margin:0 0 20px}
 .maintenance-dialog label{font-weight:750;font-size:var(--studio-font-17,17px);display:block;margin-bottom:10px}
-.maintenance-dialog input{width:100%;font:inherit;font-size:var(--studio-font-18,18px);border:0;border-radius:8px;background:var(--color-control);color:var(--color-ink);padding:12px}
+.maintenance-dialog input{width:100%;font:inherit;font-size:var(--studio-font-18,18px);border:0;border-radius:var(--radius-control);background:var(--color-control);color:var(--color-ink);padding:12px}
 .maintenance-dialog .button.destructive {background:var(--color-danger);color:var(--color-on-frame)}
 .maintenance-dialog footer{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:24px}
 .maintenance-warning{padding:18px;border-radius:10px;background:var(--color-warning-soft);color:var(--color-warning)}

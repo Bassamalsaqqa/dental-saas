@@ -9,48 +9,48 @@ final class StudioThemeCatalog
     public const VERSION = 1;
     public const DEFAULT_PRESET = 'studio-forest';
     private const BASE = [
-        'ink'=>'#142f2b',
-        'ink-muted'=>'#425f55',
+        'ink'=>'#132f2b',
+        'ink-muted'=>'#4b645e',
         'frame'=>'#103e36',
-        'frame-deep'=>'#0b322d',
-        'frame-raised'=>'#255044',
-        'frame-hover'=>'#265748',
+        'frame-deep'=>'#0c342e',
+        'frame-raised'=>'#235449',
+        'frame-hover'=>'#235449',
         'on-frame'=>'#ffffff',
-        'on-frame-muted'=>'#d2e6dd',
-        'action'=>'#12654e',
-        'action-hover'=>'#0d533f',
-        'action-secondary'=>'#bddacb',
-        'action-secondary-hover'=>'#93b9a4',
-        'focus'=>'#39794f',
-        'selected'=>'#c9eda5',
-        'selected-soft'=>'#e2f2d7',
-        'canvas'=>'#f3f5ef',
-        'outer'=>'#e9eee7',
+        'on-frame-muted'=>'#add0c4',
+        'action'=>'#10634f',
+        'action-hover'=>'#074c3c',
+        'action-secondary'=>'#cbded4',
+        'action-secondary-hover'=>'#c8e1d5',
+        'focus'=>'#146cbb',
+        'selected'=>'#c9f4a7',
+        'selected-soft'=>'#e3f3eb',
+        'canvas'=>'#ebf1ee',
+        'outer'=>'#e6efeb',
         'surface'=>'#ffffff',
-        'surface-raised'=>'#f6f8f5',
-        'surface-tonal'=>'#edf5ee',
-        'surface-heading'=>'#e2eee6',
-        'surface-strong'=>'#dcebe1',
-        'surface-hover'=>'#eaf4ee',
-        'surface-active'=>'#dff1e8',
-        'control'=>'#f1f5f0',
-        'line'=>'#dfe8e1',
+        'surface-raised'=>'#f3f7f5',
+        'surface-tonal'=>'#e6efeb',
+        'surface-heading'=>'#f3f7f5',
+        'surface-strong'=>'#dae8e1',
+        'surface-hover'=>'#e6efeb',
+        'surface-active'=>'#e3f3eb',
+        'control'=>'#e6efeb',
+        'line'=>'#e1eae6',
         'line-strong'=>'#becfc3',
-        'success'=>'#11634b',
-        'success-soft'=>'#d5efdf',
-        'warning'=>'#79480b',
-        'warning-soft'=>'#fff1d2',
-        'danger'=>'#982e20',
-        'danger-soft'=>'#fae3db',
-        'info'=>'#254f79',
-        'info-soft'=>'#e2edfc',
+        'success'=>'#075945',
+        'success-soft'=>'#d5f2e3',
+        'warning'=>'#7b4708',
+        'warning-soft'=>'#ffedc9',
+        'danger'=>'#9b2e37',
+        'danger-soft'=>'#ffe4e3',
+        'info'=>'#235580',
+        'info-soft'=>'#e1eefc',
         'avatar-olive'=>'#dde2b4',
         'avatar-olive-ink'=>'#485523',
         'avatar-copper'=>'#ecd4be',
         'avatar-copper-ink'=>'#785035',
         'on-action'=>'#ffffff',
         'on-selected'=>'#103e36',
-        'link'=>'#12654e',
+        'link'=>'#10634f',
         'control-border'=>'#5d7063',
         'on-info'=>'#f3f7ef',
     ];
@@ -71,6 +71,7 @@ final class StudioThemeCatalog
                 'on-frame-muted'=>'#ead8c7','line'=>'#d5c5ae','line-strong'=>'#baa58c',
             ],
             'slate-sage' => [
+                'on-frame-muted'=>'#d2e6dd',
                 'frame'=>'#293e43','frame-deep'=>'#1c2c31','frame-raised'=>'#3a5156','frame-hover'=>'#415b60',
                 'ink'=>'#213438','ink-muted'=>'#465e60','action'=>'#345d58','action-hover'=>'#284e4b',
                 'link'=>'#345d58','info'=>'#34514e','focus'=>'#416b65','on-selected'=>'#213438',
@@ -275,17 +276,17 @@ final class StudioThemeCatalog
         $compact=$theme['scale']==='compact';
         $large=$theme['text_size']==='large';
         $sizes=[10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,34,36,38,40,42,44,46,48,50,52,56,60,64,72];
-        $reduced=[15=>14,16=>15,17=>16,18=>17,19=>18,20=>19,21=>20,22=>20,23=>21,24=>22,25=>23,26=>24,27=>25,28=>26,29=>27,30=>28,31=>29,32=>30,34=>32,36=>34,38=>36,40=>38,42=>40,44=>40,46=>42,48=>44,50=>46,52=>48,56=>52,60=>56,64=>60,72=>66];
+        $reduced=[15=>14,16=>16,17=>16,18=>17,19=>18,20=>19,21=>20,22=>20,23=>21,24=>22,25=>23,26=>24,27=>25,28=>26,29=>27,30=>28,31=>29,32=>30,34=>32,36=>34,38=>36,40=>38,42=>40,44=>40,46=>42,48=>44,50=>46,52=>48,56=>52,60=>56,64=>60,72=>66];
         $rules=[];
         foreach($sizes as $size){
             $resolved=max(14,$compact?($reduced[$size]??$size):$size);
             if($large)$resolved+=2;
             $rules[]='--studio-font-'.$size.':'.($resolved/16).'rem';
         }
-        $rules[]='--text-body:'.($large?'1.25rem':($compact?'1.0625rem':'1.125rem'));
+        $rules[]='--text-body:'.($large?'1.25rem':($compact?'1rem':'1.125rem'));
         $rules[]='--grid-row-height:'.($large?'104px':($theme['density']==='compact'?'80px':($compact?'84px':'96px')));
         $rules[]='--grid-heading-height:'.($large?'52px':($compact?'44px':'48px'));
-        foreach(['nav-width'=>[242,260],'nav-narrow'=>[224,238],'toolbar'=>[72,80],'toolbar-mobile'=>[64,68],'canvas-block'=>[30,38],'canvas-inline'=>[28,36],'panel-space'=>[20,24],'section-gap'=>[20,24],'field-height'=>[42,46],'nav-height'=>[42,46]] as $role=>$values){
+        foreach(['nav-width'=>[244,260],'nav-narrow'=>[202,238],'toolbar'=>[80,80],'toolbar-mobile'=>[64,68],'canvas-block'=>[30,38],'canvas-inline'=>[28,36],'panel-space'=>[20,24],'section-gap'=>[20,24],'field-height'=>[50,52],'nav-height'=>[42,46]] as $role=>$values){
             $rules[]='--ui-'.$role.':'.$values[$compact?0:1].'px';
         }
         return implode(';',$rules);

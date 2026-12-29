@@ -41,6 +41,7 @@ async function check(browser, locale, width) {
         const req = route.request(), url = new URL(req.url());
         if (url.origin === origin && req.method() === 'GET') {
             if (url.pathname === '/patients') return route.fulfill({body:html,contentType:'text/html;charset=utf-8'});
+            if (/^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
             if (/^\/assets\/(css|js)\/[\w-]+\.(css|js)$/.test(url.pathname) || url.pathname === '/assets/images/favicon.png')
                 return route.fulfill({path:'public'+url.pathname});
             if (url.pathname === '/patient/get-statistics') return route.fulfill({json:{total_patients:rows.length}});

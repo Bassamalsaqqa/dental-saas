@@ -8,8 +8,8 @@ require __DIR__ . '/../_support/fixtures/PatientHistory.php';
 ob_end_clean();
 require APPPATH.'Libraries/PatientProfileReview.php';
 require APPPATH.'Services/PatientWhatsAppContact.php';
-require APPPATH.'Services/InvoicePickerState.php';
-require APPPATH.'Services/ProviderAllocationInput.php';
+require_once APPPATH.'Services/InvoicePickerState.php';
+require_once APPPATH.'Services/ProviderAllocationInput.php';
 
 $permissionMode = 'all';
 $data['booking_context'] = ['unavailable'=>true];

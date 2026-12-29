@@ -167,6 +167,9 @@ if (document.hidden) conceal();
 function updateNotice(panel) {
     if (panel.hidden) return;
     const drill = states.get(panel.dataset.panel).applied.drill;
+    for (const row of document.querySelectorAll('[data-report-drill]')) {
+        row.setAttribute('aria-pressed', String(row === drill?.source));
+    }
     document.querySelector('.report-drill-notice').hidden = !drill;
     document.querySelector('[data-report-drill-label]').textContent = drill ? L.drill + ' · ' + drill.label : '';
 }

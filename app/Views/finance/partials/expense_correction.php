@@ -28,8 +28,10 @@ $plan = $expenseReview['plan'];
 <?php if ($plan): ?>
     <h2><?= $label('title') ?></h2>
     <p><?php $reference((int)$plan['input']['receipt'],$plan['collector']) ?></p>
-    <p><?= $label('before') ?> · <?= $summary($plan['before']) ?></p>
-    <p><strong><?= $label('after') ?> · <?= $plan['after'] ? $summary($plan['after']) : $label('removed') ?></strong></p>
+    <dl class="correction-comparison">
+        <div><dt><?= $label('before') ?></dt><dd><?= $summary($plan['before']) ?></dd></div>
+        <div><dt><?= $label('after') ?></dt><dd><?= $plan['after'] ? $summary($plan['after']) : $label('removed') ?></dd></div>
+    </dl>
     <?php if ($plan['after']): ?>
         <?php if (\App\Services\FinanceTreasuryService::unusualExpense($plan['after']['payment_method'],$plan['after']['liquidity_account'])): ?>
             <p class="form-notice"><?= $label('warning') ?></p>
@@ -48,12 +50,11 @@ $plan = $expenseReview['plan'];
 <?php else: ?>
     <?php if ($expenseReview['notice']): ?><p role="status"><?= $label($expenseReview['notice']) ?></p><?php endif ?>
     <?php if ($expenseReview['items']): ?>
-    <details>
-        <summary class="button secondary"><?= $label('title') ?></summary>
+    <h2><?= $label('title') ?></h2>
         <p><?= $label('help') ?></p>
         <?php foreach ($expenseReview['items'] as $pid=>$item): ?>
         <details <?= count($expenseReview['items'])===1?'open':'' ?>>
-            <summary><?php $reference((int)$pid,(int)($expenseReview['operators'][$pid] ?? $item['created_by'])) ?><br><?= $summary($item) ?></summary>
+            <summary class="correction-identity"><?php $reference((int)$pid,(int)($expenseReview['operators'][$pid] ?? $item['created_by'])) ?><br><?= $summary($item) ?></summary>
             <form method="post" class="studio-form" action="<?= $endpoint ?>">
                 <?php $identity() ?>
                 <input type="hidden" name="receipt" value="<?= (int)$pid ?>">
@@ -86,7 +87,6 @@ $plan = $expenseReview['plan'];
             </form>
         </details>
         <?php endforeach ?>
-    </details>
     <?php elseif (!$expenseReview['history']): ?><p><?= $label('blocked') ?></p><?php endif ?>
 <?php endif ?>
 <?php if ($expenseReview['history']): ?>

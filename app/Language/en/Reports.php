@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'seriesAmount' => 'Amount · striped bars show negative values',
+    'seriesCount' => 'Number of records',
     'todayDrawer' => 'Today’s patient receipts and cash drawer',
     'grossIncoming' => 'Gross incoming entries across all methods',
     'chooseAgain' => 'Choose a valid option',

@@ -202,7 +202,7 @@ for (const locale of ['en', 'ar']) {
         for (const id of [31, 32]) {
             const row = ledger.split('#receipt-' + id + '" data-date=')[1].split('</tr>')[0];
             assert.match(row, new RegExp('<bdi dir="ltr">#' + id + '</bdi>'));
-            assert.match(row, /SYN-17[^]*<details><summary>[^]*<\/details>/);
+            assert.match(row, /SYN-17[^]*<details class="ledger-payment-actions"><summary class="patient-table-action">[^<]+<\/summary>[^]*data-ledger-action="refund"[^]*<\/details>/);
             assert.match(row, new RegExp('receipt_action=refund&amp;correct_receipt=' + id + '#receipt-' + id));
             assert.equal(row.includes('receipt_action=void'), id === 31);
         }

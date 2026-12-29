@@ -77,7 +77,13 @@
   button.setAttribute('aria-label', (document.getElementById('studio-control-labels')?.dataset.date || 'Choose date') + (label ? ': ' + label : ''));
   const calendar = icons?.querySelector('.si-calendar');
   if (calendar) button.append(calendar.cloneNode(true));
-  else button.textContent = button.getAttribute('aria-label');
+  else {
+   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+   path.setAttribute('d','M3 5h18v16H3zM3 10h18M8 2v6M16 2v6');
+   path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','2');
+   svg.append(path);button.append(svg);
+  }
   input.before(wrap); wrap.append(input, button); button.disabled = input.disabled || input.readOnly;
   button.addEventListener('click', () => { if (input.disabled || input.readOnly) return; try { input.showPicker(); } catch { input.focus(); } });
  }
@@ -183,61 +189,32 @@
  const nav = document.getElementById('studio-nav');
  const toggle = document.querySelector('[data-sidebar-toggle]');
  if (nav && toggle && canPopover) {
-  const wide = matchMedia('(min-width:1280px)');
-  const phone = matchMedia('(max-width:800px)');
+  const wide = matchMedia('(min-width:1051px)');
   const list = nav.querySelector('.studio-nav-list');
   const more = nav.querySelector('[data-nav-open]');
   const panel = nav.querySelector('.more-menu');
   const item = more?.parentElement;
-  const shortcuts = [...list.children].filter(li => li !== item);
   const groups = panel ? [...panel.querySelectorAll('section')] : [];
-  const first = document.createElement('ul');
-  const label = more?.querySelector('span');
-  const original = label?.textContent;
   const key = 'studio.compactNavigation';
   let compact = false;
   try { compact = localStorage.getItem(key) === '1'; } catch {}
-  const toolbar = nav.closest('.toolbar');
-  const banner = document.querySelector('[data-studio-impersonation]');
-  function alignSidebar() {
-   if (!nav.classList.contains('sidebar')) return;
-   const top = Math.max(0, toolbar.getBoundingClientRect().bottom, banner?.getBoundingClientRect().bottom || 0);
-   nav.style.setProperty('--sidebar-top', top + 'px');
-  }
-  const sizes = new ResizeObserver(alignSidebar);
-  sizes.observe(toolbar);
-  if (banner) sizes.observe(banner);
-  window.addEventListener('scroll', alignSidebar, {passive:true});
   function layout() {
-   const sidebar = wide.matches && !compact;
+   const sidebar = wide.matches && innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) >= 60;
    const active = document.activeElement;
    const restore = nav.contains(active) || active === toggle;
    if (panel && open(panel)) panel.hidePopover();
    nav.classList.toggle('sidebar', sidebar);
-   toggle.hidden = !wide.matches;
-   toggle.setAttribute('aria-expanded', String(sidebar));
-   toggle.querySelector('span').textContent = sidebar ? toggle.dataset.hide : toggle.dataset.show;
+   nav.classList.toggle('compact', sidebar && compact);
+   toggle.hidden = !sidebar;
+   toggle.setAttribute('aria-expanded', String(sidebar && !compact));
+   toggle.ariaLabel = toggle.nextElementSibling.textContent = compact ? toggle.dataset.show : toggle.dataset.hide;
    if (panel) {
     if (sidebar) {
      item.remove();
-     list.append(...shortcuts);
      nav.append(...groups);
     } else {
      list.append(item);
      panel.append(...groups);
-     if (phone.matches) {
-      list.prepend(...shortcuts);
-      first.remove();
-     } else {
-      panel.querySelector('header').after(first);
-      first.append(...shortcuts);
-     }
-     const text = phone.matches ? original : more.dataset.menu;
-     label.textContent = text;
-     if (more.dataset.current) {
-      label.textContent += ' · ' + more.dataset.current;
-      more.setAttribute('aria-label', label.textContent);
-     }
     }
    }
    if (restore) {
@@ -245,7 +222,6 @@
     (active.getClientRects().length ? active : fallback)?.focus();
    }
    if (sidebar) {
-    alignSidebar();
     const current = nav.querySelector('[aria-current]');
     if (current && current.offsetTop + current.offsetHeight > nav.clientHeight) {
      nav.scrollTop = current.offsetTop - nav.clientHeight / 2;
@@ -266,7 +242,12 @@
    if (panel && open(panel)) { panel.hidePopover(); more.focus(); }
   });
   wide.addEventListener('change', layout);
-  phone.addEventListener('change', layout);
+  // A text-size change can leave too little room for the rail at the same viewport width.
+  const watch = new ResizeObserver(() => {
+   if (wide.matches && nav.classList.contains('sidebar') !== (innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) >= 60)) layout();
+  });
+  watch.observe(document.documentElement);
+  watch.observe(toggle.closest('.brand-row'));
   layout();
  }
 

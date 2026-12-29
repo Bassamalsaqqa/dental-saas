@@ -162,6 +162,16 @@
         arrival.checked = true;
         original = snapshot();
     }
+    // A room chosen on the board is the initial context, not an unsaved edit.
+    if (!patient && link.dataset.prefillRoom) {
+        const room = form.querySelector('[data-appointment-room]');
+        const id = link.dataset.prefillRoom;
+        if (room && !room.disabled && [...room.options].some(o => o.value === id && !o.disabled)) {
+            room.value = id;
+            room.dispatchEvent(new Event('studio:choices'));
+            original = snapshot();
+        }
+    }
     const review = fromBooking && bookingButton.dataset.reviewIntake;
     const nextField = fromBooking && !review && prefillBookingPhone();
     dialog.showModal();

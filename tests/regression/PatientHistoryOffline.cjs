@@ -140,12 +140,12 @@ async function disclosureChecks(browser, locale) {
     assert.equal(await concealed(), false);
     await page.addScriptTag({path:'public/assets/js/studio-grid.js'});
     const panel = page.locator('td details').first();
-    await page.locator('td > div.grid-cell > details').first().waitFor({timeout:4000});
+    await page.locator('td > div.grid-cell > .patient-table-actions > details').first().waitFor({timeout:4000});
     assert.equal(await concealed(), false);
-    await panel.evaluate(el => el.parentElement.className = 'different');
+    await panel.evaluate(el => el.parentElement.parentElement.className = 'different');
     assert.equal(await concealed(), true);
     await panel.evaluate(el => {
-        el.parentElement.className = 'grid-cell';
+        el.parentElement.parentElement.className = 'grid-cell';
         el.lastElementChild.setAttribute('data-ledger-action', 'move');
     });
     assert.equal(await concealed(), true);
@@ -205,12 +205,23 @@ async function check(browser, locale, width, javaScriptEnabled) {
         assert.equal(new URL(page.url()).searchParams.get('tab'),name);
         if (javaScriptEnabled) assert.equal(await page.getAttribute('#'+name+'-tab','aria-selected'),'true');
     };
+    const compact = javaScriptEnabled && width <= 704;
+    const switchTab = name => compact ? page.selectOption('#patient-section',name) : page.click('#'+name+'-tab');
+    const focusTarget = compact ? 'patient-section' : 'examinations-tab';
     if (javaScriptEnabled) {
+        assert.equal(await page.isVisible('#patient-section'),compact);
+        assert.equal(await page.isVisible('#timeline-tab'),!compact);
+    }
+    if (compact) {
+        await page.focus('#patient-section');
+        await Promise.all([page.waitForNavigation(),switchTab('examinations')]);
+        assert.equal(await page.evaluate(()=>document.activeElement.id),focusTarget);
+    } else if (javaScriptEnabled) {
         await page.focus('#timeline-tab');
         await page.keyboard.press(locale === 'ar' ? 'ArrowLeft' : 'ArrowRight');
-        assert.equal(await page.evaluate(()=>document.activeElement.id),'examinations-tab');
+        assert.equal(await page.evaluate(()=>document.activeElement.id),focusTarget);
         await Promise.all([page.waitForNavigation(),page.keyboard.press('Enter')]);
-        assert.equal(await page.evaluate(()=>document.activeElement.id),'examinations-tab');
+        assert.equal(await page.evaluate(()=>document.activeElement.id),focusTarget);
     } else {
         await page.locator('noscript a[href*="tab=examinations"]').click();
     }
@@ -249,18 +260,18 @@ async function check(browser, locale, width, javaScriptEnabled) {
     }
     assert.match(await row.innerText(),/rare موعد/);
     if (javaScriptEnabled) {
-        assert.equal(await page.evaluate(()=>document.activeElement.id),'examinations-tab');
+        assert.equal(await page.evaluate(()=>document.activeElement.id),focusTarget);
         await Promise.all([page.waitForNavigation(),page.click('[data-patient-history-clear]')]);
         assert(!new URL(page.url()).searchParams.has('history_ref'));
         assert.equal(await page.inputValue('#historySearch'),'');
         assert.equal(await page.locator('#examinations-content tbody tr').count(),100);
         await page.goto(deep);
-        await page.click('#timeline-tab');
+        await switchTab('timeline');
         await selected('timeline');
         assert(!new URL(page.url()).searchParams.has('history_before'));
-        await page.click('#examinations-tab');
+        await switchTab('examinations');
         assert.equal(page.url(),deep);
-        await Promise.all([page.waitForNavigation(),page.click('#appointments-tab')]);
+        await Promise.all([page.waitForNavigation(),switchTab('appointments')]);
         await selected('appointments');
         assert(!new URL(page.url()).searchParams.has('history_before'));
         await page.goBack();
@@ -270,7 +281,7 @@ async function check(browser, locale, width, javaScriptEnabled) {
         const before = loads;
         assert.equal(await reads(),'1');
         for (const name of ['appointments','treatments','examinations']) {
-            await page.click('#'+name+'-tab');
+            await switchTab(name);
             await selected(name);
         }
         assert.equal(loads,before);
@@ -288,11 +299,22 @@ async function check(browser, locale, width, javaScriptEnabled) {
         assert.equal(prior,'patient/101?tab=finances&ledger_sort=2&ledger_dir=asc&ledger_page=2');
         const lastRow = await page.locator('#finances-content tbody tr').first().innerText();
         for (const name of ['examinations','finances']) {
-            await Promise.all([page.waitForNavigation(),page.click('#'+name+'-tab')]);
+            await Promise.all([page.waitForNavigation(),switchTab(name)]);
             await selected(name);
         }
         assert.equal(await ledger.getAttribute('data-ledger-return'),prior);
         assert.equal(await page.locator('#finances-content tbody tr').first().innerText(),lastRow);
+
+        if (compact) {
+            await Promise.all([page.waitForNavigation(),
+                page.selectOption('#finances-content .patient-record-sort select', '0-desc')]);
+            const sorted = new URL(page.url());
+            assert.equal(sorted.searchParams.get('ledger_sort'), '0');
+            assert.equal(sorted.searchParams.get('ledger_dir'), 'desc');
+            assert(!sorted.searchParams.has('ledger_page'));
+            assert.equal(sorted.hash, '#patient-section');
+            assert(await page.isVisible(sorted.hash));
+        }
 
         role = 'receipt-editor';
         await page.goto(origin+'/patient/101?tab=finances');
@@ -313,6 +335,16 @@ async function check(browser, locale, width, javaScriptEnabled) {
     role = '';
     await page.goto(origin+'/patient/101?tab=timeline');
     await selected('timeline');
+    if (compact) {
+        // Force the ordering where section initialization wins the race with pageshow.
+        await page.evaluate(() => {
+            const link = document.querySelector('#timeline-content a.patient-timeline-link');
+            sessionStorage.setItem('patient-ledger:patient-history-fixture', JSON.stringify({timeline:link.href, top:0}));
+            document.querySelector('#patient-section').focus();
+            window.dispatchEvent(new PageTransitionEvent('pageshow'));
+        });
+        await page.waitForSelector('#timeline-content a.patient-timeline-link:focus');
+    }
     const cards = page.locator('.patient-timeline-node');
     assert.equal(await cards.count(), 100);
     const completed = locale === 'ar' ? 'مكتمل' : 'Completed';

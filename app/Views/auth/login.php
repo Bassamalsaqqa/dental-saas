@@ -1,12 +1,9 @@
 <?= $this->extend('layouts/studio_access') ?>
 <?= $this->section('content') ?>
 <header>
-<h2 id="login-title">
+<h1 id="login-title">
 <?= esc(lang('Auth.login_heading')) ?>
-</h2>
-<p>
-<?= esc(lang('Auth.login_subheading')) ?>
-</p>
+</h1>
 </header>
 <?php require __DIR__ . '/access_feedback.php' ?>
 <?= form_open('auth/login',['class'=>'access-form','novalidate'=>true,'aria-labelledby'=>'login-title']) ?>

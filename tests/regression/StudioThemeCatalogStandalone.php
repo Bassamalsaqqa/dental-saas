@@ -33,7 +33,7 @@ foreach (Catalog::presets() as $id => $_) {
 }
 $legacy = Catalog::normalize(['density'=>'compact', 'scale'=>'comfortable']);
 unset($legacy['colors']['action-secondary'], $legacy['colors']['action-secondary-hover']);
-$legacy['colors']['ink'] = '#454545';
+$legacy['colors']['ink'] = '#636363';
 $hoverConflict = Catalog::normalize($legacy);
 check($hoverConflict['colors']['action-secondary-hover'] === $legacy['colors']['surface-active']
     && $hoverConflict['colors']['action-secondary'] === $legacy['colors']['surface-strong'], 'Compatible pair for hover-only conflict');

@@ -1182,13 +1182,29 @@ PHP;
     public function testBookingDialogBelongsOnlyToTheActiveSurface(string $locale): void
     {
         $this->prepareReception($locale);
-        $calendar = $this->db->table('permissions')->where(['module'=>'appointments','action'=>'calendar'])->get()->getRow('id');
-        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$calendar,'granted'=>1]);
-        foreach (['appointments'=>1, 'appointment/calendar'=>1, 'appointments/calendar'=>1, 'appointment/create'=>0] as $path=>$count) {
-            $dom = $this->receptionPage($path);
-            self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
-            self::assertCount($count, $dom->query('//dialog[@id="booking-create-dialog"]'), $path);
-            self::assertCount(0, $dom->query('//*[@id="newAppointmentModal"]'), $path);
+        // A bare synthetic database may lack this optional permission. Keep it local to the test role.
+        $key = ['module'=>'appointments', 'action'=>'calendar'];
+        $calendar = $this->db->table('permissions')->where($key)->get()->getRow('id');
+        $created = !$calendar;
+        try {
+            if ($created) {
+                self::assertTrue($this->db->table('permissions')->insert($key + ['name'=>'Appointment calendar']));
+                $calendar = $this->db->insertID();
+            }
+            self::assertTrue($this->db->table('role_permissions')->insert([
+                'role_id'=>$this->role, 'permission_id'=>$calendar, 'granted'=>1,
+            ]));
+            foreach (['appointments'=>1, 'appointment/calendar'=>1, 'appointments/calendar'=>1, 'appointment/create'=>0] as $path=>$count) {
+                $dom = $this->receptionPage($path);
+                self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+                self::assertCount($count, $dom->query('//dialog[@id="booking-create-dialog"]'), $path);
+                self::assertCount(0, $dom->query('//*[@id="newAppointmentModal"]'), $path);
+            }
+        } finally {
+            if ($created && $calendar) {
+                $this->db->table('role_permissions')->where(['role_id'=>$this->role, 'permission_id'=>$calendar])->delete();
+                $this->db->table('permissions')->where($key + ['id'=>$calendar])->delete();
+            }
         }
     }
 
