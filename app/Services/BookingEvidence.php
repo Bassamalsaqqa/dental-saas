@@ -29,16 +29,31 @@ final class BookingEvidence
             return $query->getResultArray();
         };
         $parent = $read($this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$id]))[0] ?? null;
-        if (!$parent || !in_array($parent['transaction_type'], ['invoice','payment'], true)) {
+        if (!$parent || !empty($parent['deleted_at']) || !in_array($parent['transaction_type'], ['invoice','payment','expense'], true)) {
             throw new \DomainException('Document unavailable.');
+        }
+        if (strtolower(trim($parent['expense_category'] ?? '')) === 'salaries') {
+            $access = new PermissionService($this->db);
+            if (!$access->maySeeTeamEarnings($actor) || !$access->maySeeTeamEarnings($actor, 'edit')) {
+                throw new \DomainException('Document unavailable.');
+            }
         }
         $payments = $read($this->db->table('finance_payments')->where(['clinic_id'=>$clinic,'finance_id'=>$id])->orderBy('id'));
         $settings = $read($this->db->table('settings')->where(['clinic_id'=>$clinic,'setting_key'=>'currency']));
         $events = $read($this->db->table('activity_logs')->where(['clinic_id'=>$clinic,'entity_type'=>'finance','entity_id'=>$id])
             ->whereIn('action', FinanceBookedCurrency::BOOKING_EVENTS)->orderBy('id'));
+        // A private recovery manifest is always document-specific. A general interval
+        // approved for patient documents must never authorize expense recovery.
+        if (!$policy) $policy = self::manifest($clinic);
+        if (is_array($policy) && (array_key_exists('documents', $policy) || $parent['transaction_type'] === 'expense')) {
+            $pin = $policy['documents'][$id] ?? null;
+            if (!is_string($pin) || !hash_equals($pin, self::fingerprint($parent, $payments, $settings, $events))) {
+                $policy = null;
+            }
+        }
         if (!$policy) {
             // No timestamp conversions or historical inference without both source zones.
-            return ['decision'=>'readOnly'] + BookingCurrencyReview::group(
+            return ['decision'=>'readOnly', 'events'=>$events] + BookingCurrencyReview::group(
                 $clinic, [], null, null, $parent, $payments, [], $events
             );
         }
@@ -46,6 +61,23 @@ final class BookingEvidence
         $report['revision'] = hash('sha256', $report['revision'].\App\Libraries\StudioContext::marker());
         $report['events'] = $events;
         return $report;
+    }
+
+    private static function manifest(int $clinic): ?array
+    {
+        // Outside the hosted public_html tree. Never read an uploaded or posted path.
+        $file = dirname(ROOTPATH, 2).'/.denta-booking-history.json';
+        if (!is_file($file) || is_link($file) || (fileperms($file) & 0777) !== 0600
+            || fileowner($file) !== fileowner(ROOTPATH) || filesize($file) > 65536) return null;
+        $data = json_decode((string)file_get_contents($file), true, 12);
+        $policy = $data[$clinic] ?? null;
+        return is_array($policy) && is_array($policy['documents'] ?? null)
+            && is_array($policy['ranges'] ?? null) ? $policy : null;
+    }
+
+    public static function fingerprint(array $parent, array $payments, array $settings, array $events): string
+    {
+        return hash('sha256', json_encode([$parent,$payments,$settings,$events], JSON_THROW_ON_ERROR));
     }
 
     public static function proposal(int $clinic, int $actor, array $policy, array $parent, array $payments,
