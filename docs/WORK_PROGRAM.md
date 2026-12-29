@@ -2,6 +2,12 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
+## December 29 · Historical review controls released
+
+[PR 44](https://github.com/Bassamalsaqqa/dental-saas/pull/44) shipped at [738c7cd7](PROJECT_STATE.md#december-29-review-release-738c7cd7). The app supports exact document review and expense settlement labels. Salary evidence requires team-finance view and edit access. Synthetic registered routes covered classification, split allocation, move, release and correction for managers and validated platform visits. The dedicated pre-link and post-link runs passed 69 tests and 2,745 assertions in total. Arabic number fragments now trigger clarification at ambiguous name boundaries. The assistant remains disabled.
+
+Next, verify approved human confirmations against the append-only audit trail and report totals. Preserve unlinked payments pending evidence of their purpose.
+
 ## December 28 · Sidebar released
 
 [PR 42](https://github.com/Bassamalsaqqa/dental-saas/pull/42) shipped as [`e9219329`](PROJECT_STATE.md#december-28-sidebar-release-e9219329). The dark sidebar sits below the full-width toolbar. Six Arabic and English browser fixtures passed, including platform notices, header wrapping, scrolling, toggle persistence, keyboard, touch and 200% text. The controls and search suites passed. The synthetic search shell loaded 135,923 local CSS/JS bytes within the 136,000-byte budget. Real operator feedback remains the next usability check.
