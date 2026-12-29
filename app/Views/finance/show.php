@@ -490,6 +490,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         'liquidity_account_options' => $liquidity_account_options ?? [],
     ]) ?>
 <?php endif ?>
+<?php if (!empty($expenseReview)) include APPPATH.'Views/finance/partials/expense_correction.php'; ?>
 <?php if (!empty($settlementNotice)): ?>
     <?php
     $receipt = (int) $settlementNotice['receipt'];
@@ -1306,6 +1307,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php if($showFinanceForms||$showProviderPayoutForms): ?><?= view('components/studio_finance_task_assets') ?><?php endif; ?>
 <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php include APPPATH.'Views/finance/partials/record_runtime.php'; ?>
+<?php if ($isExpense && $showFinanceForms): ?>
+<script src="<?= base_url('assets/js/studio-finance-entry.js') ?>?v=<?= esc(asset_version('assets/js/studio-finance-entry.js')) ?>" defer></script>
+<?php endif ?>
 <?php if ($correctable): ?>
 <script src="<?= base_url('assets/js/studio-invoice-correction.js') ?>?v=<?= asset_version('assets/js/studio-invoice-correction.js') ?>" defer></script>
 <?php endif ?>

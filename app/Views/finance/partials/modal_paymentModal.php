@@ -138,13 +138,13 @@ if ($receiptMismatch) {
                                 <span><?= lang('Finance.paidFromAccount') ?></span>
                             </label>
                             <div >
-                                <select id="settlementLiquidityAccount" name="liquidity_account" class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paidFromAccount')) ?>">
+                                <select id="settlementLiquidityAccount" name="liquidity_account" class="finance-show-select finance-modal-select" required>
                                     <?php foreach (($liquidity_account_options ?? []) as $key => $label): ?>
                                         <option value="<?= esc($key) ?>"><?= esc($label) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
-                            <p ><?= lang('Finance.paidFromAccountHelp') ?></p>
+                            <?php include APPPATH.'Views/finance/partials/expense_funding.php'; ?>
                         </div>
                         <?php endif; ?>
                         <div class="fr-field">

@@ -2290,6 +2290,40 @@ class Finance extends BaseController
         return $this->handleReceiptLink($id);
     }
 
+    public function expenseCorrection($id)
+    {
+        $clinic = (int)session('active_clinic_id');
+        $actor = $this->resolveActorUserId();
+        $post = $this->request->getPost();
+        $service = new \App\Services\ExpenseCorrection($this->db);
+        if (($post['rendered_clinic_id'] ?? null)!==(string)$clinic || !StudioContext::matchesSubmission($this->request)
+            || !$service->allowed($clinic,$actor,$this->visibleDocument($clinic,$id))) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $scope = $this->receiptReviewScope($clinic,$actor,(int)$id).'expense';
+        $target = site_url('finance/'.(int)$id).'#expense-correction';
+        try {
+            if (isset($post['confirm'])) {
+                $plan = session($scope);
+                if (!$plan || !is_string($post['confirm']) || !hash_equals($plan['revision'],$post['confirm'])) {
+                    throw new \DomainException();
+                }
+                $service->review($clinic,$actor,(int)$id,$plan['input'],$plan['revision']);
+                return redirect()->to($target)->with($scope.'_notice','saved');
+            }
+            $input = [];
+            foreach (['operation','receipt','method','account','amount','day','reason'] as $field) {
+                $input[$field] = is_string($post[$field] ?? null) ? $post[$field] : '';
+            }
+            $plan = $service->review($clinic,$actor,(int)$id,$input);
+            session()->setTempdata($scope,$plan,900);
+            return redirect()->to($target)->with($scope.'_notice','review');
+        } catch (\Throwable $e) {
+            if (!$e instanceof \DomainException) log_message('error','Expense review failed for {id}', ['id'=>(int)$id]);
+            return redirect()->to($target)->with($scope.'_notice','changed');
+        }
+    }
+
     public function confirmBookingEvidence($id)
     {
         $clinic = (int)session('active_clinic_id');
@@ -2516,7 +2550,19 @@ class Finance extends BaseController
                 }
             }
         }
+        $expenseReview = [];
+        $correction = new \App\Services\ExpenseCorrection($this->db);
+        if ($payments && !$sourceReviewRequired && !$needsEvidence
+            && $correction->allowed((int)$clinicId,$actor,$finance)) {
+            $scope = $this->receiptReviewScope((int)$clinicId,$actor,(int)$id).'expense';
+            $expenseNotice = session()->getFlashdata($scope.'_notice');
+            $history = $correction->history((int)$clinicId,(int)$id);
+            $expenseReview = ['items'=>\App\Services\ExpenseCorrection::candidates($payments),
+                'operators'=>ReceiptReplacement::collectors($this->db,(int)$clinicId,[(int)$id])[(int)$id] ?? [],
+                'notice'=>$expenseNotice,'plan'=>$expenseNotice==='review' ? session($scope) : null,'history'=>$history];
+        }
         $data = [
+            'expenseReview'=>$expenseReview,
             'bookingEvidence'=>$evidence, 'evidenceNotice'=>$evidenceNotice, 'needsEvidence'=>(bool)$needsEvidence,
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
             'receipt_panel' => $receiptPanel,

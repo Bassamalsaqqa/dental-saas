@@ -434,27 +434,6 @@ document.querySelector('#void-task a')?.addEventListener('click', event => {
     location.reload();
 });
 
-function syncExpenseSettlementLiquidityField() {
-    const settlementMethod = document.querySelector('#invoicePaymentForm select[name="payment_method"]');
-    const settlementField = document.getElementById('settlementLiquidityAccountField');
-    const settlementInput = document.getElementById('settlementLiquidityAccount');
-    if (!settlementField || !settlementMethod) {
-        return;
-    }
-
-    settlementField.classList.remove('hidden');
-    if (settlementInput) {
-        settlementInput.disabled = false;
-        if (!settlementInput.value) {
-            const defaultAccount = settlementMethod.value === 'cash' ? 'safe_cash' : 'bank';
-            settlementInput.value = defaultAccount;
-        }
-    }
-}
-
-document.querySelector('#invoicePaymentForm select[name="payment_method"]')?.addEventListener('change', syncExpenseSettlementLiquidityField);
-syncExpenseSettlementLiquidityField();
-
 document.querySelectorAll('.provider-payout-payment-form').forEach((form) => {
     const methodInput = form.querySelector('.provider-payout-method-input');
     const liquidityField = form.querySelector('.provider-payout-liquidity-account-field');

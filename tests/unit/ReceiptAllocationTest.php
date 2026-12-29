@@ -735,6 +735,248 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             'receipt_id'=>$source,'operation'=>'void'])->countAllResults());
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testExpenseCorrectionRoute(bool $platform): void
+    {
+        $db=$this->db;
+        $day=$this->day();
+        $id=$this->record(100,true,$day,['transaction_type'=>'expense','patient_id'=>null,
+            'liquidity_account'=>null,'expense_category'=>'miscellaneous']);
+        $db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$id,'created_by'=>$this->actor,
+            'amount'=>100,'currency'=>'ILS','amount_original'=>100,'exchange_rate'=>1,'payment_method'=>'cash',
+            'liquidity_account'=>'bank','type'=>'payment','payment_date'=>$day,'created_at'=>$day.' 10:30:00']);
+        $receipt=(string)$db->insertID();
+        $path="finance/$id";
+        $route="$path/expense-correction";
+        $data=['receipt'=>$receipt,'method'=>'card','account'=>'bank','operation'=>'replace',
+            'amount'=>'75','day'=>$day,'reason'=>'Original slip checked'];
+        self::assertFalse((new \App\Services\BookingEvidence($db))->authorized($this->clinic,$this->actor));
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'practice_manager']);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            if ($platform && $locale==='ar') {
+                $this->openPlatformVisit($this->platformOperator());
+                session()->set('cp_ui_locale',$locale);
+            }
+            self::assertTrue((new \App\Services\BookingEvidence($db))->authorized($this->clinic,(int)session("user_id")));
+            $page=$this->withSession()->withHeaders(["Accept-Language"=>$locale])->get($path);
+            $page->assertOK();
+            $page->assertSee(lang('ExpenseCorrection.title',[],$locale));
+        }
+        $this->postFinance($route,$data)->assertRedirect();
+        $page=$this->withSession()->get($path);
+        $page->assertSee(lang('ExpenseCorrection.confirm'));
+        self::assertSame(1,preg_match('/name="confirm" value="([a-f0-9]{64})"/',(string)$page->response()->getBody(),$matches));
+        $this->postFinance($route,['confirm'=>$matches[1]])->assertRedirect();
+        $this->withSession()->get($path)->assertSee(lang('ExpenseCorrection.history'));
+        $doc=$db->table('finances')->where('id',$id)->get()->getRowArray();
+        self::assertSame('25.00',$doc['balance_due']);
+        self::assertSame('card',$doc['payment_method']);
+        $events=$db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance',
+            'entity_id'=>$id,'description'=>'expense_correction'])->orderBy('id')->get()->getResultArray();
+        self::assertSame(['void','payment'],array_column($events,'action'));
+        foreach ($events as $event) {
+            $proof=json_decode($event['metadata'],true,flags:JSON_THROW_ON_ERROR);
+            self::assertSame($platform,!empty($proof['visit']));
+            self::assertSame((int)session('user_id'),(int)$event['user_id']);
+            self::assertSame($data['reason'],$proof['reason']);
+        }
+    }
+
+    public function testExpenseCorrectionPartialSupplierReversalAndRollback(): void
+    {
+        $db=$this->db;
+        $clinic=$this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login('en');
+        $day=$this->day();
+        $prior=$this->shiftDay($day,-1);
+        $db->table('suppliers')->insert(['clinic_id'=>$clinic,'name'=>'Synthetic supplier']);
+        $supplier=(int)$db->insertID();
+        $db->table('inventory')->insert(['clinic_id'=>$clinic,'item_name'=>'Synthetic supplies',
+            'category'=>'supplies','supplier_id'=>$supplier]);
+        $item=(int)$db->insertID();
+        $db->table('inventory_stock_movements')->insert(['clinic_id'=>$clinic,'inventory_id'=>$item,
+            'movement_type'=>'receive_stock','reference_type'=>'inventory_receive','quantity_change'=>3,
+            'quantity_before'=>0,'quantity_after'=>3,'unit_cost'=>50,'total_cost'=>150]);
+        $movement=(int)$db->insertID();
+        $stock=fn()=>[$db->table('inventory')->where('id',$item)->get()->getRowArray(),
+            $db->table('inventory_stock_movements')->where('inventory_id',$item)->get()->getResultArray()];
+        $originalStock=$stock();
+        $id=$this->record(150,false,$prior,['transaction_type'=>'expense','patient_id'=>null,
+            'source_entity_type'=>'inventory_receive','source_entity_id'=>$movement,
+            'supplier_id'=>$supplier,'expense_category'=>'inventory_purchase','payment_status'=>'partial',
+            'amount_paid'=>100,'balance_due'=>50,'liquidity_account'=>null]);
+        foreach ([30,70] as $amount) {
+            $db->table('finance_payments')->insert(['clinic_id'=>$clinic,'finance_id'=>$id,'created_by'=>$this->actor,
+                'amount'=>$amount,'currency'=>'ILS','amount_original'=>$amount,'exchange_rate'=>1,'payment_method'=>'cash',
+                'liquidity_account'=>'safe_cash','type'=>'payment','payment_date'=>$prior,'created_at'=>$prior.' 10:30:00']);
+        }
+        $rid=(string)$db->insertID();
+        $read=fn($end)=>(new \App\Services\FinanceStatementReadService($db))->statement($clinic,'supplier',$supplier,$prior,$end,'ILS',true);
+        $review=fn($input,$revision=null)=>(new \App\Services\ExpenseCorrection($db))->review($clinic,$this->actor,$id,$input,$revision);
+        $input=['receipt'=>$rid,'method'=>'bank_transfer','account'=>'bank','operation'=>'replace',
+            'amount'=>'80','day'=>$day,'reason'=>'Reviewed supplier payment'];
+        $snapshot=fn()=>[$db->table('finances')->where('id',$id)->get()->getRowArray(),
+            $db->table('finance_payments')->where('finance_id',$id)->orderBy('id')->get()->getResultArray(),
+            $db->table('activity_logs')->where(['entity_type'=>'finance','entity_id'=>$id])->countAllResults()];
+        $start=$snapshot();
+        foreach ([['amount'=>'120.01'],['day'=>'2026-02-30'],['reason'=>' '],['account'=>'unknown']] as $invalid) {
+            try {$review($invalid+$input);self::fail('Invalid correction accepted');} catch (\DomainException) {}
+        }
+        $plan=$review($input);
+        $other=$review(['amount'=>'81']+$input);
+        if ($db->tableExists('finance_periods')) {
+            $db->table('finance_periods')->insert(['clinic_id'=>$clinic,'through_day'=>$prior]);
+            $period=$db->insertID();
+            try {$review($input,$plan['revision']);self::fail();} catch (\DomainException) {}
+            finally {$db->table('finance_periods')->where(['clinic_id'=>$clinic,'id'=>$period])->delete();}
+        }
+        $fail=function($query) {
+            if (preg_match('/^INSERT INTO .*activity_logs/i',trim((string)$query))) throw new \LogicException('audit unavailable');
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$fail);
+        try {$review($input,$plan['revision']);self::fail();} catch (\LogicException $e) {self::assertSame('audit unavailable',$e->getMessage());}
+        finally {\CodeIgniter\Events\Events::removeListener('DBQuery',$fail);}
+        self::assertSame($start,$snapshot());
+        $review($input,$plan['revision']);
+        try {$review($other['input'],$other['revision']);self::fail('Competing review accepted');} catch (\DomainException) {}
+        self::assertSame('40.00',$snapshot()[0]['balance_due']);
+        self::assertSame(1,$read($prior)['events_count']);
+        self::assertEquals(120,$read($prior)['totals']['ILS']['closing']);
+        self::assertEquals(40,$read($day)['totals']['ILS']['closing']);
+        $replacement=$snapshot()[1][3];
+        $reverse=['receipt'=>(string)$replacement['id'],'operation'=>'reverse']+$input;
+        $review($reverse,$review($reverse)['revision']);
+        self::assertSame('120.00',$snapshot()[0]['balance_due']);
+        self::assertSame(1,$read($day)['events_count']);
+        self::assertEquals(120,$read($day)['totals']['ILS']['closing']);
+        self::assertSame($start[1],array_slice($snapshot()[1],0,2));
+        self::assertSame($originalStock,$stock());
+        self::assertSame($movement,(int)$snapshot()[0]['source_entity_id']);
+        self::assertSame($supplier,(int)$snapshot()[0]['supplier_id']);
+    }
+
+    public function testExpenseCorrectionSeparatesIdenticalPaymentsByCashier(): void
+    {
+        $db=$this->db;
+        $clinic=$this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login();
+        $day=$this->day();
+        $id=$this->record(100,true,$day,['transaction_type'=>'expense','patient_id'=>null,
+            'expense_category'=>'miscellaneous','liquidity_account'=>null]);
+        $other=$this->newUser('SecondCashier');
+        $this->membership($other,$clinic,$this->role);
+        foreach ([$this->actor,$other] as $actor) {
+            $db->table('finance_payments')->insert(['clinic_id'=>$clinic,'finance_id'=>$id,'created_by'=>$actor,
+                'amount'=>50,'currency'=>'ILS','amount_original'=>50,'exchange_rate'=>1,'payment_method'=>'cash',
+                'liquidity_account'=>'safe_cash','type'=>'payment','payment_date'=>$day,'created_at'=>$day.' 10:30:00']);
+            $ids[$actor]=(string)$db->insertID();
+        }
+        $path="finance/$id";
+        $page=$this->withSession()->get($path);
+        foreach ($ids as $actor=>$pid) {
+            self::assertStringContainsString("data-payment=\"$pid\" data-operator=\"$actor\"", $page->response()->getBody());
+        }
+        $pid=$ids[$other];
+        $this->postFinance("$path/expense-correction",['operation'=>'reverse','receipt'=>$pid,'reason'=>'Duplicate'])->assertRedirect();
+        $review=$this->withSession()->get($path)->response()->getBody();
+        self::assertStringContainsString("data-payment=\"$pid\" data-operator=\"$other\"",$review);
+        self::assertStringContainsString('SecondCashier',$review);
+        self::assertSame(1,preg_match('/name="confirm" value="([a-f0-9]{64})"/',$review,$match));
+        $this->postFinance("$path/expense-correction",['confirm'=>$match[1]])->assertRedirect();
+        $cash=new \App\Services\FinanceCashReadService($db);
+        $drawer=fn($who)=>array_sum($cash->dailyOwnerReceipts($clinic,$day,drawer:$who)['day']['cash']);
+        self::assertSame(-5000,$drawer($this->actor));
+        self::assertSame(0,$drawer($other));
+    }
+
+    public function testExpenseCorrectionSalaryCustodyAndFullReversal(): void
+    {
+        $db=$this->db;
+        $clinic=$this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login('en');
+        $day=$this->day();
+        $id=$this->record(100,true,$day,['transaction_type'=>'expense','expense_category'=>'salaries',
+            'patient_id'=>null,'counterparty_name'=>'Synthetic employee','liquidity_account'=>null]);
+        $operator=$this->newUser('Cashier');
+        $this->membership($operator,$clinic,$this->role);
+        $db->table('finance_payments')->insert(['clinic_id'=>$clinic,'finance_id'=>$id,'created_by'=>$operator,
+            'amount'=>100,'currency'=>'ILS','amount_original'=>100,'exchange_rate'=>1,'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash','type'=>'payment','payment_date'=>$day,'created_at'=>$day.' 10:30:00']);
+        $pid=(string)$db->insertID();
+        $service=new \App\Services\ExpenseCorrection($db);
+        $cash=new \App\Services\FinanceCashReadService($db);
+        $drawer=fn($who)=>array_sum($cash->dailyOwnerReceipts($clinic,$day,drawer:$who)['day']['cash']);
+        foreach ([90,85,0] as $amount) {
+            $input=['receipt'=>$pid,'method'=>'cash','account'=>'safe_cash','operation'=>$amount?'replace':'reverse',
+                'amount'=>(string)$amount,'day'=>$day,'reason'=>'Reviewed salary slip'];
+            $plan=$service->review($clinic,$this->actor,$id,$input);
+            $service->review($clinic,$this->actor,$id,$input,$plan['revision']);
+            self::assertSame(-100*$amount,$drawer($operator));
+            self::assertSame(0,$drawer($this->actor));
+            self::assertSame(-100*$amount,$drawer(0));
+            $pid=(string)$db->table('finance_payments')->where(['finance_id'=>$id,'type'=>'payment'])->orderBy('id','DESC')->get()->getRow('id');
+        }
+        $doc=$db->table('finances')->where('id',$id)->get()->getRowArray();
+        self::assertSame('Synthetic employee',$doc['counterparty_name']);
+        self::assertSame('pending',$doc['payment_status']);
+        self::assertSame('100.00',$doc['balance_due']);
+        self::assertNull($doc['paid_date']);
+        self::assertSame(0,$cash->ledger($clinic,$day,$day)['summary']['count']);
+        self::assertFalse($service->allowed($clinic,$this->actor,['source_entity_type'=>'inventory_usage']+$doc));
+        self::assertFalse($service->allowed($this->otherClinic,$this->actor,$doc));
+    }
+
+    public function testExpenseCorrectionsPreserveGrossAndRejectStaleReview(): void
+    {
+        $db=$this->db;
+        $clinic=$this->clinic;
+        $db->table('roles')->where('id',$this->role)->update(['slug'=>'clinic_admin']);
+        $this->login('en');
+        $service=new \App\Services\ExpenseCorrection($db);
+        $cash=new \App\Services\FinanceCashReadService($db);
+        $day=$this->day();
+        $collector=$this->newUser('Expense cashier');
+        $this->membership($collector,$clinic,$this->role);
+        $drawer=fn($who)=>array_sum($cash->dailyOwnerReceipts($clinic,$day,drawer:$who)['day']['cash']);
+        foreach ([[2100,'cash','bank','safe_cash'],[2000,'check','undeposited_checks','bank']] as [$amount,$method,$from,$to]) {
+            $id=$this->record($amount,true,$day,['transaction_type'=>'expense','patient_id'=>null,
+                'payment_method'=>$method,'liquidity_account'=>null,'expense_category'=>'miscellaneous']);
+            $db->table('finance_payments')->insert(['clinic_id'=>$clinic,'finance_id'=>$id,'created_by'=>$collector,
+                'amount'=>$amount,'currency'=>'ILS','amount_original'=>$amount,'exchange_rate'=>1,'payment_method'=>$method,
+                'liquidity_account'=>$from,'type'=>'payment','payment_date'=>$day,'created_at'=>$day.' 10:30:00']);
+            $receipt=(string)$db->insertID();
+            $original=fn()=>$db->table('finance_payments')->where('id',$receipt)->get()->getRowArray();
+            $before=$original();
+            $balances=$cash->closingBalances($clinic,$day);
+            $stats=fn()=>(new \App\Models\FinanceModel($db))->getFinanceStatsByClinic($clinic,$day,$day);
+            $previous=$stats();
+            $data=['receipt'=>$receipt,'method'=>$method,'account'=>$to,'operation'=>'replace',
+                'amount'=>(string)$amount,'day'=>$day,'reason'=>'Reviewed funding evidence'];
+            $review=fn($data,$revision=null)=>$service->review($clinic,$this->actor,$id,$data,$revision);
+            $plan=$review($data);
+            $review($data,$plan['revision']);
+            self::assertTrue($review($data,$plan['revision'])['replayed']);
+            self::assertSame($before,$original());
+            self::assertSame(-210000,$drawer($collector));
+            self::assertSame(0,$drawer($this->actor));
+            self::assertSame(-210000,$drawer(0));
+            $now=$cash->closingBalances($clinic,$day);
+            self::assertEquals($balances[$from]+$amount,$now[$from]);
+            self::assertEquals($balances[$to]-$amount,$now[$to]);
+            self::assertSame($balances['total_liquid_funds'],$now['total_liquid_funds']);
+            foreach (['total_expenses','net_income'] as $key) self::assertSame($previous[$key],$stats()[$key]);
+            $ledger=$cash->ledger($clinic,$day,$day);
+            self::assertCount(1,array_filter($ledger['rows'],fn($r)=>$r['finance_id']==$id));
+            self::assertSame(0.0,(float)$ledger['summary']['inflow_total']);
+            try {$review(['reason'=>'Other']+$data,$plan['revision']);self::fail();}catch(\DomainException){}
+        }
+    }
+
     public function testExpenseReviewRequiresPinnedSnapshotAndPreservesSettlement(): void
     {
         $db = $this->db;

@@ -223,10 +223,14 @@ final class FinanceDaySummary
             || ($event['original_method'] ?? null) !== $event['payment_method'] || ($event['original_account'] ?? null) !== $account)) {
             return null;
         }
-        if (!$account || !$treasury->isCompatibleLiquidityAccount($method, $event['external_direction'] ?? '', $account)) {
+        // Expense method and funding source are independent. Only safe-funded outflows affect this drawer.
+        if ($event['event_type'] === 'expense') {
+            if (!$treasury->isValidLiquidityAccount($account)) return null;
+            if ($account !== 'safe_cash') return 0;
+        } elseif (!$account || !$treasury->isCompatibleLiquidityAccount($method, $event['external_direction'] ?? '', $account)) {
             return null;
         }
-        if ($method !== 'cash') {
+        if ($method !== 'cash' && $event['event_type'] !== 'expense') {
             return 0;
         }
         if ($event['currency'] !== $unit || ($event['exchange_rate'] !== null && (float) $event['exchange_rate'] !== 1.0)) {
