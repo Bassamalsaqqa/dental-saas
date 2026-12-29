@@ -13,7 +13,7 @@
 }
 #clinic-support form { display:grid; grid-template-rows:auto 1fr; align-items:start; min-width:0; gap:8px }
 #clinic-support .clinic-operation-form footer { grid-row:1; margin:0 }
-#clinic-support form .button { width:100%; min-block-size:44px }
+#clinic-support form .button { width:100%; min-block-size:48px }
 #clinic-support p { margin:0; color:var(--color-ink-muted); font-size:var(--text-caption); line-height:1.5 }
 @media (min-width:50.01rem) {
     .clinic-plan { grid-column:2; grid-row:1 }
@@ -31,10 +31,18 @@
 }
 .clinic-sections .button { transition:none; flex:1 1 8rem; color:var(--muted-foreground); min-height:47px; padding-inline:8px }
 .clinic-sections a:hover { background:var(--color-control) }
+.clinic-tab-short { display:none }
+@media(max-width:23rem) {
+    .clinic-tab-full { display:none }
+    .clinic-tab-short { display:inline }
+    .clinic-sections .button { font-size:.875rem }
+}
 .clinic-sections a[aria-current] { background:var(--forest); color:var(--color-on-frame) }
 #clinic-overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(18rem,31%); align-items:start; gap:20px }
 .clinic-summary { display:grid; gap:20px; min-width:0 }
-.clinic-summary .button { color:var(--color-action) }
+.clinic-summary .button { color:var(--color-action);max-inline-size:100%;min-block-size:46px }
+.clinic-summary dd{max-inline-size:100%}
+.clinic-shortcuts{grid-column:1/-1}
 .clinic-summary dl { margin:0; display:grid; gap:16px }
 .clinic-summary dt,.clinic-shortcuts strong,.clinic-plan strong { display:flex; align-items:center; gap:10px }
 .clinic-summary dt .si,.clinic-plan strong .si { color:var(--color-ink-muted) }
@@ -62,9 +70,14 @@
     }
     .clinic-plan .studio-contour h2 { margin:0; font-size:var(--studio-font-20,20px) }
     .clinic-summary, .clinic-summary dl { gap:10px }
-    .clinic-summary .form-section { padding:14px }
+    .clinic-summary .form-section { padding:10px 14px }
+    #clinic-support { grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));padding:12px;gap:10px }
     .clinic-shortcuts a { padding:12px 14px }
-    .clinic-sections { margin-block:12px }
+    .clinic-sections { margin-block:10px }
+    .clinic-sections .button { flex:1 1 29%; padding-inline:4px;min-height:46px }
+    .clinic-heading {gap:6px}
+    .clinic-heading h1 {font-size:var(--studio-font-23,23px);margin:0}
+    .clinic-heading p {margin-block-start:2px}
 }
 .clinic-main { display: grid; min-width: 0; gap: 18px; grid-template-columns: minmax(0,1fr); }
 .clinic-main > section { scroll-margin-block-start: 16px; }

@@ -7,6 +7,44 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
 (async () => {
     const browser = await launchOfflineBrowser();
     try {
+        // Intake can be permitted independently of directory access. A first
+        // picker denial must leave this tab and the adjacent booking usable.
+        for (const reason of ['forbidden', 'tenant_context_changed']) {
+            const context = await browser.newContext({offline:true,serviceWorkers:'block'});
+            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php','ar','studio','intake-only'],{encoding:'utf8'});
+            let allowed = false;
+            await context.route('**/*', route => {
+                const url = new URL(route.request().url());
+                if (url.origin !== 'http://127.0.0.1:57526') return route.abort();
+                if (url.pathname === '/') return route.fulfill({body:html,contentType:'text/html'});
+                if (/^\/assets\/(css|js|fonts\/studio)\/[\w-]+\.(css|js|woff2|ttf)$/.test(url.pathname)) {
+                    return route.fulfill({path:'public'+url.pathname});
+                }
+                if (url.pathname === '/api/search/patients') return route.fulfill(allowed
+                    ? {json:{results:[{id:1, text:'Example'}]}}
+                    : {status:403, json:{error:{code:reason}}});
+                return route.abort();
+            });
+            const pages = [await context.newPage(), await context.newPage()];
+            for (const p of pages) {
+                await p.goto('http://127.0.0.1:57526/');
+                assert.equal(await p.locator('#patient-search').count(), 0);
+            }
+            const lookup = () => pages[1].evaluate(async () => {
+                try { return (await window.StudioPatients.find('/api/search/patients','example')).rows.length; }
+                catch (error) { return error.message; }
+            });
+            assert.equal(await lookup(),'denied');
+            if (reason === 'forbidden') {
+                for (const p of pages) assert.ok(await p.locator('#visit-changed').isHidden());
+                allowed = true;
+                assert.equal(await lookup(),1);
+                allowed = false;
+                assert.equal(await lookup(),'denied');
+            }
+            for (const p of pages) await p.locator('#visit-changed:modal').waitFor({timeout:4000});
+            await context.close();
+        }
         for (const locale of ['ar','en']) for (const width of [360,768,1366])
         for (const shell of ['login','studio']) {
             const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell],{encoding:'utf8'});
@@ -116,6 +154,12 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 assert.equal(await page.locator('#studio-nav a.nav-link').count(), 14);
             }
             const selector = shell === 'login' ? '#login-title' : '.nav-link[href$="/reports"] span';
+            // A newly opened popover can request a face absent from the initial viewport.
+            await page.locator(selector).waitFor({state:'visible'});
+            await page.evaluate(async () => {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                await document.fonts.ready;
+            });
             if (!process.env.DENTA_TEST_ENGINE || process.env.DENTA_TEST_ENGINE === 'chromium') {
                 const session = await page.context().newCDPSession(page);
                 await session.send('DOM.enable');

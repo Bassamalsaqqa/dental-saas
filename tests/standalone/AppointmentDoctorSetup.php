@@ -426,6 +426,18 @@ namespace {
             && !str_contains($html, 'unrelated'), 'unlinked dialog keeps intake and no hidden links');
         check($users->prepare($dialog)->create()->url === '/appointment/create', 'cancel consumes setup');
         check(count($context['providers']) === 1, 'exactly one doctor');
+        $denied = 'patients.view';
+        require APPPATH . 'Views/layouts/partials/studio_icons.php';
+        $intake = ['booking_context'=>$context, 'bookingIntake'=>true, 'studioIcon'=>$studioIcon];
+        $restricted = view('appointment/partials/studio_booking_fields', $intake);
+        check(str_contains($restricted, 'data-booking-patient') && str_contains($restricted, 'data-booking-identity')
+            && !str_contains($restricted, 'data-studio-patient-picker') && !str_contains($restricted, 'api/search/patients')
+            && !str_contains($restricted, 'data-intake-url'), 'creation without directory access must not start a lookup');
+        $denied = '';
+        $regular = view('appointment/partials/studio_booking_fields', $intake);
+        check(str_contains($regular, 'data-studio-patient-picker') && str_contains($regular, 'data-intake-url'),
+            'authorized reception keeps search and pending intake');
+
 
         // A legacy modal and a full booking fail in different tabs. Neither may
         // write global values or borrow context from a new URL.

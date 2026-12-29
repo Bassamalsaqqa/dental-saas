@@ -53,8 +53,15 @@ echo '<footer>
     <div class="form-notice form-notice--error" role="alert" tabindex="-1"><?= esc(session('error')) ?></div>
 <?php endif ?>
 <nav class="clinic-sections"<?= isset($platformOutcome) && array_key_exists('success', $platformOutcome) && !empty($platformOutcome['error']) && empty($platformOutcome['section']) ? ' data-status-error' : '' ?> aria-label="<?= $cl('Areas') ?>">
+    <?php $compact = ['access'=>'AdminTab', 'subscription'=>'Plan', 'lifecycle'=>'Status']; ?>
     <?php foreach (['overview'=>'Overview', 'access'=>'JumpAdmin', 'subscription'=>'Subscription', 'billing'=>'JumpBilling', 'whatsapp'=>'WhatsApp', 'lifecycle'=>'JumpSettings'] as $id=>$label): ?>
-        <a class="button" href="#clinic-<?= $id ?>"><?= $id === 'whatsapp' ? esc(lang('Studio.deskWhatsApp')) : $cl($label) ?></a>
+        <a class="button" href="#clinic-<?= $id ?>">
+            <?php if (isset($compact[$id])): ?>
+                <span class="clinic-tab-full"><?= $cl($label) ?></span><span class="clinic-tab-short"><?= $cl($compact[$id]) ?></span>
+            <?php else: ?>
+                <?= $id === 'whatsapp' ? esc(lang('Studio.deskWhatsApp')) : $cl($label) ?>
+            <?php endif ?>
+        </a>
     <?php endforeach ?>
 </nav>
 <div class="clinic-main">

@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'amountOnly' => 'المبلغ',
+    'sortFields' => 'ترتيب حسب',
     'seriesAmount' => 'المبلغ · الأعمدة المخططة للقيم السالبة',
     'seriesCount' => 'عدد السجلات',
     'todayDrawer' => 'مقبوضات المرضى والصندوق اليوم',

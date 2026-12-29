@@ -232,3 +232,7 @@
 .report-series .report-series-row[aria-pressed=true]{background:var(--accent);color:var(--accent-foreground)}
 .report-bar.negative>span{background:repeating-linear-gradient(135deg,var(--color-danger) 0 6px,var(--color-danger-soft) 6px 9px)}
 @media(forced-colors:active){.report-bar>span{border-block-end:6px solid Highlight}}
+.report-sort-label{margin:12px 0 4px;color:var(--color-ink-muted);font-weight:700}
+.report-detail-table th:not([aria-sort=none]) .report-sort{background:var(--color-action);color:var(--color-on-action);border-radius:var(--radius-control)}
+.report-detail-table th:not([aria-sort=none]) .report-sort::after{display:block;content:attr(title);font-weight:500}
+.report-detail-heading :focus,.report-records :is(h2,h3,[data-report-drill-label]):focus{outline:3px solid var(--color-focus);outline-offset:4px;border-radius:4px}

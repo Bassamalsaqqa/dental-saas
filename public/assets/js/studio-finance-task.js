@@ -296,12 +296,12 @@
       const observer = new ResizeObserver(keepFieldVisible);
       observer.observe(body);
       observer.observe(body.closest('.finance-inline-modal-panel'));
-      // Native Tab can reveal only the caret of the refund reason. Recheck
-      // the same control after native scrolling without moving focus.
+      // WebKit can scroll a textarea back to its caret after the first
+      // paint. Check the full control once that scroll has settled.
       if (refund) modal.addEventListener('focusin', event => {
-        requestAnimationFrame(() => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
           if (event.target === document.activeElement) keepFieldVisible();
-        });
+        }));
       });
     }
     for (const eventName of ['cancel','studio:request-close']) modal.addEventListener(eventName, event => {

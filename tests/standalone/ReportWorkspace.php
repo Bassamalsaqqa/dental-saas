@@ -307,7 +307,7 @@ namespace {
         $status = lang('Treatment.status_values')['active'];
         $content = strstr($html, '<script', true);
         check(substr_count($content, esc($procedure)) === 4 && substr_count($content, esc($status)) === 4
-            && str_contains($content, '<span>crown</span>'), 'localized treatment filter, print scope, breakdown and detail without changing names');
+            && str_contains($content, '<span dir="auto">crown</span>'), 'localized treatment filter, print scope, breakdown and detail without changing names or forcing their text direction');
         check($config['valueLabels']['treatment_type']['root_canal_molar'] === $procedure
             && $config['valueLabels']['treatment_type']['cleaning'] === App\Libraries\TreatmentCatalog::displayName('cleaning')
             && $config['valueLabels']['status']['active'] === $status

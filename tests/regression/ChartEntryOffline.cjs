@@ -210,6 +210,13 @@ async function check(browser, locale, mode, width, viewOnly = false) {
     const dialog = page.getByRole('dialog', {name:tooth+' 9 (FDI 21)',exact:true});
     const hit = page.locator('#tooth-9 .tooth-hit');
     const edit = page.locator('#teethTableBody button');
+    await hit.focus();
+    await hit.dispatchEvent('mouseleave');
+    const cue = page.locator('#odontogramTooltip');
+    assert.ok((await cue.innerText()).startsWith(tooth+' 9 (FDI 21) - '));
+    assert.ok(await cue.evaluate(el =>
+        el.getBoundingClientRect().bottom <= document.querySelector('.chart-svg-scroll').getBoundingClientRect().top
+    ), 'the tooth name and condition must stay clear of the dental drawing');
     if (viewOnly) {
         assert.equal(await page.locator('#batchModeToggleBtn, #batchModal, #toothForm [type=submit], #toothForm [onclick*="reset"]').count(),0);
         await hit.press('Enter');

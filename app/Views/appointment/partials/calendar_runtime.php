@@ -573,17 +573,20 @@ document.addEventListener('DOMContentLoaded', function() {
 
         const time = document.createElement('div');
         time.className = 'appointment-calendar-event__time';
+        time.dir = 'ltr';
         time.textContent = info.view?.type === 'timeGridWeek'
             ? formatEventTime(event.start) : info.timeText || formatEventTime(event.start);
         wrapper.appendChild(time);
 
         const title = document.createElement('div');
         title.className = 'appointment-calendar-event__title';
+        title.dir = 'auto';
         title.textContent = event.title || '';
         wrapper.appendChild(title);
         if (info.view?.type === 'timeGridWeek' && event.extendedProps.room_label) {
             const room = document.createElement('bdi');
             room.className = 'appointment-calendar-event__room';
+            room.dir = 'auto';
             room.textContent = event.extendedProps.room_label;
             wrapper.appendChild(room);
         }
@@ -595,13 +598,22 @@ document.addEventListener('DOMContentLoaded', function() {
         const status = event.extendedProps.status || '';
         const doctor = event.extendedProps.doctor_name || '';
 
-        [formatAppointmentType(event.extendedProps.appointment_type), duration, formatStatus(status), doctor, event.extendedProps.room_label ? `${appointmentI18n.roomLabel}: ${event.extendedProps.room_label}` : ''].filter(Boolean).forEach(function(value) {
+        [formatAppointmentType(event.extendedProps.appointment_type), duration, formatStatus(status), doctor].filter(Boolean).forEach(function(value) {
             const pill = document.createElement('span');
             pill.className = 'appointment-calendar-event__pill';
+            pill.dir = 'auto';
             pill.textContent = value;
             meta.appendChild(pill);
         });
 
+        if (event.extendedProps.room_label) {
+            const pill = document.createElement('span');
+            pill.className = 'appointment-calendar-event__pill';
+            const room = document.createElement('bdi');
+            room.textContent = event.extendedProps.room_label;
+            pill.append(appointmentI18n.roomLabel + ': ', room);
+            meta.appendChild(pill);
+        }
         if (meta.childNodes.length > 0) {
             wrapper.appendChild(meta);
         }

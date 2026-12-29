@@ -21,7 +21,9 @@ function session($key = null) {
 function form_open() { return '<form class="access-form">'; }
 function form_input($field) { return sprintf('<input id="%1$s" name="%1$s" type="%2$s" dir="ltr">', $field['id'], $field['type']); }
 function form_close() { return '</form>'; }
-function has_permission() { return true; }
+function has_permission($module, $action) {
+    return ($GLOBALS['argv'][3] ?? '') !== 'intake-only' || $module !== 'patients' || $action !== 'view';
+}
 function asset_version() { return 'test'; }
 function config() { return (object)['enabled'=>false]; }
 function csrf_field() {}

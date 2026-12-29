@@ -260,6 +260,7 @@ async function checkMetadataActions(browser, locale) {
     for (const name of ['studio','studio-theme','studio-workspace','studio-scale','studio-forms','studio-money','studio-finance-entry','studio-controls']) {
         await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
     }
+    await page.addScriptTag({path:'public/assets/js/studio-finance-entry.js'});
     for (const [width,height,zoom] of [[320,800,100],[320,800,150],[320,800,200],[390,844,200],[1366,768,100]]) {
         const tag = [locale, width, height, zoom].join(' ');
         await page.setViewportSize({width,height});

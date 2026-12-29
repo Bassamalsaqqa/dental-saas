@@ -5,7 +5,6 @@ const {patientId, examinationId, odontogramData, conditionTypes, conditionColors
 const svgNS = 'http://www.w3.org/2000/svg';
 const toothGroups = new Map();
 const toothOverlays = new Map();
-const toothOutlines = new Map();
 const toothHits = new Map();
 let activeTooth = null;
 let tooltipEl = null;
@@ -27,14 +26,6 @@ function getFdiNumber(key) {
     return chart.secondary[Number(key) - 1];
 }
 
-function setOutlineVisible(toothNumber, visible) {
-    const outline = toothOutlines.get(toothNumber);
-    if (!outline) {
-        return;
-    }
-    outline.style.opacity = visible ? '0.9' : '0';
-}
-
 function isToothBatchSelected(toothNumber) {
     return batchSelectedTeeth.has(parseInt(toothNumber, 10));
 }
@@ -48,11 +39,6 @@ function syncBatchToothVisual(toothNumber) {
     const selected = isToothBatchSelected(tooth);
     toothHits.get(tooth)?.setAttribute('aria-pressed', String(selected));
     group.classList.toggle('is-batch-selected', selected);
-    if (selected) {
-        setOutlineVisible(tooth, true);
-    } else if (!group.classList.contains('is-hover') && !group.classList.contains('is-selected')) {
-        setOutlineVisible(tooth, false);
-    }
 }
 
 function updateBatchUi() {
@@ -122,48 +108,21 @@ function toggleBatchTooth(toothNumber) {
     updateBatchUi();
 }
 
-function createTooltip() {
-    const el = document.createElement('div');
-    el.id = 'odontogramTooltip';
-    el.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(el);
-    return el;
-}
-
 function toothIdentity(toothNumber) {
     return labels.chartTooth + ' ' + toothNumber + ' (FDI ' + getFdiNumber(toothNumber) + ')';
 }
 
-function showTooltip(event, toothNumber) {
-    if (!tooltipEl) {
-        tooltipEl = createTooltip();
-    }
-
+// A reserved line keeps the condition off the tooth surfaces, even on touch screens.
+function showTooltip(toothNumber) {
+    if (!tooltipEl) return;
     const condition = getConditionForTooth(toothNumber);
-    const conditionLabel = conditionTypes?.[condition] || labels.chartUnknown;
-    tooltipEl.textContent = `${toothIdentity(toothNumber)} - ${conditionLabel}`;
-    tooltipEl.style.opacity = '1';
-    moveTooltip(event);
+    tooltipEl.textContent = toothIdentity(toothNumber) + ' - ' + (conditionTypes?.[condition] || labels.chartUnknown);
 }
 
-function moveTooltip(event) {
-    if (!tooltipEl || tooltipEl.style.opacity !== '1') return;
-    const target = event.currentTarget.getBoundingClientRect();
-    const x = event.clientX ?? target.x + target.width / 2;
-    const y = event.clientY ?? target.bottom;
-    const top = y + 12 + tooltipEl.offsetHeight <= innerHeight ? y + 12 : target.top - tooltipEl.offsetHeight - 10;
-    tooltipEl.style.left = Math.max(6, Math.min(x + 12, innerWidth - tooltipEl.offsetWidth - 6)) + 'px';
-    tooltipEl.style.top = Math.max(6, top) + 'px';
-}
-
-// The locator and accessible tooth name remain available after the drawing moves.
-window.addEventListener('scroll', hideTooltip, {capture:true, passive:true});
-window.addEventListener('resize', hideTooltip);
 function hideTooltip() {
-    if (!tooltipEl) {
-        return;
-    }
-    tooltipEl.style.opacity = '0';
+    const focused = document.activeElement?.closest('.tooth-group');
+    if (focused) showTooltip(Number(focused.dataset.tooth));
+    else if (tooltipEl) tooltipEl.textContent = matchMedia('(max-width:50rem)').matches ? labels.chartPan : labels.chartInspect;
 }
 
 function parseToothNumber(element) {
@@ -241,13 +200,12 @@ function ensureToothControls(group, toothNumber) {
         outline.style.pointerEvents = 'none';
     }
 
-    return { overlay, outline, hit };
+    return { overlay, hit };
 }
 
 function cacheToothGroups(svg) {
     toothGroups.clear();
     toothOverlays.clear();
-    toothOutlines.clear();
     toothHits.clear();
 
     const groups = Array.from(svg.querySelectorAll('[id^=\"tooth-\"]'))
@@ -261,41 +219,15 @@ function cacheToothGroups(svg) {
         group.classList.add('tooth-group');
         group.dataset.tooth = toothNumber;
 
-        const { overlay, outline, hit } = ensureToothControls(group, toothNumber);
+        const { overlay, hit } = ensureToothControls(group, toothNumber);
 
         if (overlay) {
             toothOverlays.set(toothNumber, overlay);
         }
-        if (outline) {
-            toothOutlines.set(toothNumber, outline);
-        }
         if (hit) {
             toothHits.set(toothNumber, hit);
-            hit.addEventListener('mouseenter', event => {
-                group.classList.add('is-hover');
-                setOutlineVisible(toothNumber, true);
-                showTooltip(event, toothNumber);
-            });
-            hit.addEventListener('mousemove', moveTooltip);
-            hit.addEventListener('mouseleave', () => {
-                group.classList.remove('is-hover');
-                if (!group.classList.contains('is-selected') && !group.classList.contains('is-batch-selected')) {
-                    setOutlineVisible(toothNumber, false);
-                }
-                hideTooltip();
-            });
-            hit.addEventListener('focus', event => {
-                group.classList.add('is-hover');
-                setOutlineVisible(toothNumber, true);
-                showTooltip(event, toothNumber);
-            });
-            hit.addEventListener('blur', () => {
-                group.classList.remove('is-hover');
-                if (!group.classList.contains('is-selected') && !group.classList.contains('is-batch-selected')) {
-                    setOutlineVisible(toothNumber, false);
-                }
-                hideTooltip();
-            });
+            for (const name of ['mouseenter','focus']) hit.addEventListener(name, () => showTooltip(toothNumber));
+            for (const name of ['mouseleave','blur']) hit.addEventListener(name, hideTooltip);
             hit.addEventListener('click', () => {
                 if (batchModeEnabled) {
                     toggleBatchTooth(toothNumber);
@@ -344,7 +276,7 @@ function setupSvgOdontogram() {
     if (!viewport || !toothHits.size) return;
     const label = document.createElement('label');
     label.className = 'chart-locator form-field';
-    label.textContent = labels.chartTooth;
+    label.textContent = labels.chartLocate;
     const picker = document.createElement('select');
     picker.dir = 'auto';
     picker.add(new Option(labels.chartInteractive, ''));
@@ -366,7 +298,11 @@ function setupSvgOdontogram() {
         hit.focus({preventScroll:true});
     });
     label.append(picker);
-    viewport.before(label);
+    tooltipEl = document.createElement('div');
+    tooltipEl.id = 'odontogramTooltip';
+    tooltipEl.setAttribute('aria-hidden', 'true');
+    hideTooltip();
+    viewport.before(label, tooltipEl);
 }
 
 function initializeOdontogram() {
@@ -425,14 +361,7 @@ function clearSelectedTooth() {
         return;
     }
     const tooth = parseInt(activeTooth, 10);
-    const current = toothGroups.get(tooth);
-    if (current) {
-        current.classList.remove('is-selected');
-        current.classList.remove('is-hover');
-    }
-    if (!isToothBatchSelected(tooth)) {
-        setOutlineVisible(tooth, false);
-    }
+    toothGroups.get(tooth)?.classList.remove('is-selected');
     hideTooltip();
     activeTooth = null;
 }

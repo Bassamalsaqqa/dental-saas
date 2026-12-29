@@ -1081,8 +1081,17 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                             <p class="settlement-review" role="status">
                                 <strong><?= esc(lang('Finance.' . $operation)) ?></strong>
                                 <?= esc(lang('Finance.' . $review['message'])) ?>
-                                <?php if (!empty($review['receipt'])): ?>
-                                    <a href="#receipt-<?= (int) $review['receipt'] ?>"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
+                                <?php $reviewEntry = $entryRows[$review['receipt'] ?? 0] ?? null; ?>
+                                <?php if ($reviewEntry): ?>
+                                    <?php [$received, $booked, $showBooked] = $receiptAmounts($reviewEntry); ?>
+                                    <span class="settlement-review-facts">
+                                        <bdi dir="ltr"><?= esc($received) ?></bdi>
+                                        <bdi><?= esc(FinanceDocumentSummary::method($reviewEntry['payment_method'] ?? null)) ?></bdi>
+                                        <?php if ($showBooked): ?>
+                                            <span><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></span>
+                                        <?php endif ?>
+                                    </span>
+                                    <a href="#receipt-<?= (int) $reviewEntry['id'] ?>"><?= esc(lang('Finance.paymentRecordReference')) ?> <bdi dir="ltr">#<?= (int) $reviewEntry['id'] ?></bdi></a>
                                 <?php endif ?>
                             </p>
                             <?php endforeach ?>

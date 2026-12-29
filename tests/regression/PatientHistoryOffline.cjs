@@ -90,6 +90,7 @@ function receiptChecks(locale) {
     const url = new URL('/patient/101?tab=finances', origin);
     for (const role of ['receipt-editor', 'receipt-viewer']) {
         const html = fixture()(url, locale, role);
+        assert.doesNotMatch(html, /id="examinations-tab"/, 'receipt roles lack clinical access');
         const ledger = html.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)?.[0];
         assert(ledger?.includes('data-ledger-row="finance-21"'));
         assert.doesNotMatch(ledger, /VOIDED|data-ledger-row="(?:finance-22|settlement-32)"/);

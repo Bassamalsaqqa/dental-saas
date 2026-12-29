@@ -23,6 +23,7 @@ function old($key, $default = null) {
 }
 function getAppointmentDuration() { return 30; }
 function has_permission($module, $action) {
+    if ($module === 'patients' && $GLOBALS['scenario'] === 'create-dynamic') return $action === 'view';
     if ($module === 'patients' && $GLOBALS['scenario'] === 'clinic-registration') return true;
     if ($module === 'appointments' && $GLOBALS['scenario'] === 'create-only') return $action === 'create';
     if ($module === 'appointments' && $action === 'view' && $GLOBALS['scenario'] !== 'setup-reader') return true;

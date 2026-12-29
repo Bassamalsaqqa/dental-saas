@@ -225,6 +225,19 @@
  let selectPatient;
  if (bookingButton) {
     bookingButton.hidden = false;
+    const identity = bookingButton.form.querySelector('[data-booking-identity]');
+    if (identity) {
+        // Intake-only users can book the returned patient without a directory lookup.
+        picker.required = true;
+        picker.addEventListener('invalid', event => {
+            event.preventDefault();
+            identity.value = picker.options[0].textContent;
+            bookingButton.focus();
+        });
+        picker.addEventListener('change', () => {
+            identity.value = picker.value ? picker.selectedOptions[0].textContent : '';
+        });
+    }
     const confirmation = bookingButton.form.querySelector('[data-booking-confirmation]');
     const clearConfirmation = () => {
         delete bookingButton.dataset.reviewIntake;

@@ -38,7 +38,6 @@
 @media(max-width:50rem){
     .chart-locator.form-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 14px;margin-block:10px;font-weight:700}
     .chart-locator select{width:100%;min-height:48px;min-width:0;font:inherit}
-    .chart-svg-scroll [data-tooth]:focus-within{outline:3px solid var(--color-focus);outline-offset:3px}
 }
 .chart-svg-scroll{overflow:auto;padding:24px;background:var(--color-surface-raised)}
 #odontogramSvgWrapper{min-width:670px;direction:ltr}
@@ -126,7 +125,8 @@
 .chart-directory-list{padding:18px}
 .chart-directory-footer nav{width:100%;justify-content:space-between}}
 
-#odontogramTooltip{position:fixed;z-index:1800;pointer-events:none;padding:10px 14px;border-radius:9px;font:16px/1.5 var(--font);color:var(--color-on-frame);background:var(--color-frame-deep);max-width:min(300px,90vw)}
+#odontogramTooltip{padding:6px 14px;min-block-size:3.75em;display:flex;align-items:center;font-size:var(--studio-font-16,16px);line-height:1.45;color:var(--color-on-selected);background:var(--color-selected-soft);overflow-wrap:anywhere}
+
 
 /* Switch to the existing records when the full directory no longer fits. */
 .chart-records { display: none; }
@@ -193,8 +193,8 @@
     cursor: pointer;
 }
 
-#odontogramSvgWrapper .tooth-group.is-hover .tooth-outline {
-    opacity: 0.9;
+@media (hover:hover) {
+    #odontogramSvgWrapper .tooth-group:hover .tooth-outline { opacity: 0.9 }
 }
 
 #odontogramSvgWrapper .tooth-group.is-selected .tooth-outline {
@@ -208,6 +208,9 @@
     stroke: #f59e0b;
     stroke-width: 2;
 }
+
+#odontogramSvgWrapper .tooth-group:focus-within .tooth-outline{stroke:var(--color-focus);stroke-width:3px;vector-effect:non-scaling-stroke;opacity:1}
+@media(forced-colors:active){#odontogramSvgWrapper .tooth-group:focus-within .tooth-outline{stroke:Highlight;forced-color-adjust:none}}
 
 #chartOutcome[data-attention], #chartOutcome[data-stale], .chart-modal [data-chart-feedback] {
     background: var(--color-warning-soft);
@@ -224,7 +227,6 @@
     padding: 12px;
     border-radius: 8px;
 }
-#odontogramTooltip { max-width: min(24rem, 95vw); overflow-wrap: anywhere; }
 .chart-modal-panel, .chart-modal form > *, .chart-table-scroll, .chart-condition-records { min-width: 0; overflow-wrap: anywhere; }
 .chart-modal .chart-tooth-context { gap: 4px; }
 .chart-modal .chart-tooth-context span, #surface-help { color: var(--color-ink-muted); }

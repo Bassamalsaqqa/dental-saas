@@ -122,7 +122,7 @@ $renderMenuClose = static function (string $panel) use ($studioIcon): void { ?>
                 <?php include APPPATH . 'Views/components/studio_context.php'; ?>
                 <button type="submit" class="button secondary" aria-label="<?= esc(lang('UI.cpExitControlPlane'), 'attr') ?>" aria-describedby="platform-exit-target">
                     <span><?= esc(lang('UI.cpExitControlPlane')) ?></span>
-                    <small id="platform-exit-target">
+                    <small id="platform-exit-target"<?= !isset($exitClinic['id']) && ($exitClinic['message'] ?? 'Studio.platformClinicSelection') === 'Studio.platformClinicSelection' ? ' class="sr-only"' : '' ?>>
                         <?php if (isset($exitClinic['id'])): ?>
                             <bdi dir="ltr">#<?= (int) $exitClinic['id'] ?></bdi>
                             <bdi class="platform-exit-name" title="<?= esc($exitClinic['name'], 'attr') ?>"><?= esc($exitClinic['name']) ?></bdi>

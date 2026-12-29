@@ -262,18 +262,21 @@ function appendPatientLabel(container, label, noPhone) {
   phone.textContent = missing && noPhone ? noPhone : parts[2];
   container.append(parts[1] + ' (', phone, ')');
 }
-// Both intake and the toolbar use the session search. A match is a candidate,
-// never permission to register, open, or act on a patient.
+let patientAccessSeen = false;
 async function patientRead(url, signal) {
     const response = await fetch(url, {
         cache:'no-store', credentials: 'same-origin', headers: {...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest'}, signal
     });
     if (response.redirected || [401,403].includes(response.status)) {
+        // A first, optional picker denial is local. Never retain earlier results on revocation.
+        if (response.status === 403 && !response.redirected && !input
+            && (await response.json().catch(() => null))?.error?.code === 'forbidden' && !patientAccessSeen) throw new Error('denied');
         visits?.postMessage({revoked:context});
         retireVisit();
         throw new Error('denied');
     }
     if (!response.ok) throw new Error('Search failed');
+    patientAccessSeen = true;
     return response;
 }
 async function confirmPatientAccess(endpoint, signal) {

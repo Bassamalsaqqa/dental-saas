@@ -12,49 +12,13 @@
     </section>
     <div class="clinic-summary">
         <section class="form-section">
-            <header>
-                <h2><?= $cl('Identity') ?></h2>
-                <a href="#clinic-access" class="button"><?= $studioIcon('user') ?><?= $cl('JumpAdmin') ?></a>
-            </header>
+            <h2 class="sr-only"><?= $cl('Identity') ?></h2>
             <dl>
-                <div><dt><?= $studioIcon('user') ?><?= $cl('JumpAdmin') ?></dt><dd><bdi><?= esc($adminName) ?></bdi></dd></div>
+                <div><dt><?= $studioIcon('user') ?><?= $cl('JumpAdmin') ?></dt><dd><a class="button" href="#clinic-access"><bdi><?= esc($adminName) ?></bdi></a></dd></div>
                 <div><dt><?= $studioIcon('people') ?><?= $cl('ActiveTeam') ?></dt><dd><?= isset($staffCount) ? (int) $staffCount : '—' ?></dd></div>
                 <div><dt><?= $studioIcon('tooth') ?><?= $cl('Doctors') ?></dt><dd><?= isset($doctorCount) ? (int) $doctorCount : '—' ?></dd></div>
             </dl>
         </section>
-        <div class="clinic-shortcuts">
-            <a href="#clinic-billing">
-                <strong><?= $studioIcon('report') ?><?= $cl('RemainingInvoices') ?></strong>
-                <span>
-                <?php if (!($invoice_data_available ?? true)): ?>
-                    <?= esc(lang('UI.billingDataUnavailable')) ?>
-                <?php elseif (empty($invoices) && empty($invoiceStats['remaining']) && empty($invoiceStats['unknown_currency']) && empty($invoiceStats['review'])): ?>
-                    <?= $cl('NoInvoices') ?>
-                <?php else: ?>
-                    <?php foreach ($invoiceStats['remaining'] ?? [] as $unit => $cents): ?>
-                        <bdi dir="ltr"><?= esc($unit) ?> <?= esc(\App\Services\PlatformInvoiceOverview::amount($cents)) ?></bdi>
-                    <?php endforeach ?>
-                    <?php if (!empty($invoiceStats['unknown_currency'])): ?>
-                        <?= $cl('UnclassifiedInvoices') ?> · <?= (int) $invoiceStats['unknown_currency'] ?>
-                    <?php endif ?>
-                    <?php if (!empty($invoiceStats['review'])): ?>
-                        <?= $cl('InvoiceReviewCount') ?> · <?= (int) $invoiceStats['review'] ?>
-                    <?php endif ?>
-                    <?php if (empty($invoiceStats['remaining']) && empty($invoiceStats['unknown_currency']) && empty($invoiceStats['review'])): ?>—<?php endif ?>
-                <?php endif ?>
-                </span>
-            </a>
-            <a href="#clinic-whatsapp">
-                <strong><?= $studioIcon('message') ?><?= $cl('WhatsApp') ?></strong>
-                <span><?= esc(lang('Studio.' . (empty($wa_editor['readable']) ? 'psPolicyUnreadable'
-                    : (empty($wa_policy) ? 'psPolicyMissing' : (!empty($wa_policy['suspended']) ? 'psPaused' : 'psPolicyAllowed'))))) ?>
-                    <?php if (!empty($wa_editor['readable'])): ?>
-                        <span><?= $cl(!empty($wa_editor['entitled']) ? 'PlanEnabled' : 'PlanDisabled') ?></span>
-                        <span><?= esc(lang('Studio.' . (!empty($wa_verified) ? 'psCheckedLimits' : 'psQuotaUnverified'))) ?></span>
-                    <?php endif ?>
-                </span>
-            </a>
-        </div>
     </div>
     <div id="clinic-support" tabindex="-1">
     <?php if (($can_impersonate ?? false) === true): ?>
@@ -75,5 +39,38 @@
             <p id="clinic-review-scope" class="form-help"><?= $cl('ReviewScope') ?></p>
         </form>
     <?php endif ?>
+    </div>
+    <div class="clinic-shortcuts">
+        <a href="#clinic-billing">
+            <strong><?= $studioIcon('report') ?><?= $cl('RemainingInvoices') ?></strong>
+            <span>
+            <?php if (!($invoice_data_available ?? true)): ?>
+                <?= esc(lang('UI.billingDataUnavailable')) ?>
+            <?php elseif (empty($invoices) && empty($invoiceStats['remaining']) && empty($invoiceStats['unknown_currency']) && empty($invoiceStats['review'])): ?>
+                <?= $cl('NoInvoices') ?>
+            <?php else: ?>
+                <?php foreach ($invoiceStats['remaining'] ?? [] as $unit => $cents): ?>
+                    <bdi dir="ltr"><?= esc($unit) ?> <?= esc(\App\Services\PlatformInvoiceOverview::amount($cents)) ?></bdi>
+                <?php endforeach ?>
+                <?php if (!empty($invoiceStats['unknown_currency'])): ?>
+                    <?= $cl('UnclassifiedInvoices') ?> · <?= (int) $invoiceStats['unknown_currency'] ?>
+                <?php endif ?>
+                <?php if (!empty($invoiceStats['review'])): ?>
+                    <?= $cl('InvoiceReviewCount') ?> · <bdi><?= (int) $invoiceStats['review'] ?></bdi>
+                <?php endif ?>
+                <?php if (empty($invoiceStats['remaining']) && empty($invoiceStats['unknown_currency']) && empty($invoiceStats['review'])): ?>—<?php endif ?>
+            <?php endif ?>
+            </span>
+        </a>
+        <a href="#clinic-whatsapp">
+            <strong><?= $studioIcon('message') ?><?= $cl('WhatsApp') ?></strong>
+            <span><?= esc(lang('Studio.' . (empty($wa_editor['readable']) ? 'psPolicyUnreadable'
+                : (empty($wa_policy) ? 'psPolicyMissing' : (!empty($wa_policy['suspended']) ? 'psPaused' : 'psPolicyAllowed'))))) ?>
+                <?php if (!empty($wa_editor['readable'])): ?>
+                    <span><?= $cl(!empty($wa_editor['entitled']) ? 'PlanEnabled' : 'PlanDisabled') ?></span>
+                    <span><?= esc(lang('Studio.' . (!empty($wa_verified) ? 'psCheckedLimits' : 'psQuotaUnverified'))) ?></span>
+                <?php endif ?>
+            </span>
+        </a>
     </div>
 </section>

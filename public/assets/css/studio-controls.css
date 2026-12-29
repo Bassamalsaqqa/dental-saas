@@ -156,14 +156,14 @@
 }
 .studio :is(.studio-date-trigger,.studio-time-trigger) { min-width:44px; min-height:44px }
 
+/* Keep the native picker. The accent edge distinguishes choices from free text. */
 .studio select:not([multiple],[size],.select2-hidden-accessible){
-    appearance:none;padding-inline-end:36px;cursor:pointer;
-    --choice-dot:radial-gradient(circle, currentColor 1.5px, transparent 2px);
-    --choice-line:linear-gradient(currentColor 0 0);
-    background-color:var(--color-control);
-    background-image:var(--choice-dot),var(--choice-dot),var(--choice-line),var(--choice-line);
-    background-size:5px 5px,5px 5px,10px 2px,7px 2px;
-    background-repeat:no-repeat;
-    background-position:right 23px top calc(50% - 4px),right 23px top calc(50% + 4px),right 10px top calc(50% - 4px),right 13px top calc(50% + 4px)
+    appearance:none;padding-inline:10px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    background:var(--color-control);color:var(--color-ink);
+    font-weight:600
 }
-[dir=rtl] .studio select:not([multiple],[size],.select2-hidden-accessible){background-position-x:10px,10px,18px,18px}
+.studio select:not([multiple],[size]):not(.select2-hidden-accessible):not([aria-invalid=true]){
+    border:1px solid var(--color-line-strong);
+    border-inline-start:3px solid var(--color-action)
+}
+.studio select:disabled{cursor:default}

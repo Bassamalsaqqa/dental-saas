@@ -344,6 +344,7 @@ const flush = () => new Promise(r => setImmediate(r));
     // A create-only user may submit a time but cannot read availability.
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'create-only'));
+      assert.doesNotMatch(parsed.html, /data-studio-patient-picker|api\/search\/patients/); checks++;
       assert.match(parsed.html, /<input type="time" id="appointmentTime" name="appointment_time" required/); checks++;
       assert.equal(parsed.config.manualTime, true); checks++;
       parsed.resourceEl.value = '11';

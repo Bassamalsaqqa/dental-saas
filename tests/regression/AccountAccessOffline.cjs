@@ -61,9 +61,13 @@ async function checkScreen(browser, locale, view, error) {
         .replace('<link rel="icon" href="https://desk.invalid/assets/images/favicon.png">', '<link rel="icon" href="data:,">');
     const context = await browser.newContext({offline:true, serviceWorkers:'block'});
     context.setDefaultTimeout(4000);
-    const issues = [], missing = new Set(assets.keys());
+    const issues = [], missing = new Set(assets.keys()), submissions = [];
     await context.route('**/*', route => {
         const request = route.request(), url = request.url();
+        if (url === origin + '/test/repeat' && request.method() === 'POST' && request.isNavigationRequest()) {
+            submissions.push(request.postData());
+            return route.fulfill({status:204});
+        }
         if (request.method() === 'GET') {
             if (url === origin + '/' && request.isNavigationRequest()) {
                 return route.fulfill({contentType:'text/html; charset=utf-8', body:html});
@@ -108,6 +112,7 @@ async function checkScreen(browser, locale, view, error) {
             const result = await page.evaluate(async () => {
                 const form = document.createElement('form');
                 form.method = 'POST';
+                form.action = '/test/repeat';
                 const field = document.createElement('select');
                 field.name = 'method';
                 field.append(new Option('Cash', 'cash'));
@@ -115,9 +120,14 @@ async function checkScreen(browser, locale, view, error) {
                 button.textContent = 'Continue';
                 form.append(field, button);
                 document.body.append(form);
-                const send = () => form.dispatchEvent(new SubmitEvent('submit', {
-                    bubbles:true, cancelable:true, submitter:button
-                }));
+                // Use the browser's submission algorithm. Synthetic submit events
+                // alone can navigate Firefox but do not submit on other engines.
+                const send = () => {
+                    let submission;
+                    window.addEventListener('submit', event => { submission = event; }, {capture:true, once:true});
+                    form.requestSubmit(button);
+                    return !submission.defaultPrevented;
+                };
                 form.addEventListener('submit', event => event.preventDefault(), {once:true});
                 const sequence = [form.method === field, send(), send(), send()];
                 await new Promise(resolve => setTimeout(resolve, 20));
@@ -130,6 +140,7 @@ async function checkScreen(browser, locale, view, error) {
             assert.deepEqual(result, [true, false, true, false, 'true', false, 'cash', null, 'Continue']);
         }
         await checkLayout(page, label);
+        assert.deepEqual(submissions, view === 'reset_password' && !error ? ['method=cash'] : []);
         assert.deepEqual(issues, []);
     } catch (err) {
         throw new Error(label, {cause:err});

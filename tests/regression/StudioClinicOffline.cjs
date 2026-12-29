@@ -68,6 +68,11 @@ const render = (...args) => execFileSync('php', args, {encoding:'utf8'});
             await page.setViewportSize({width:1366,height:900});
             await negative(page,fixture);
             await links.nth(2).click();
+            const picker = await page.locator('#clinic-duration').evaluate(el => {
+                const style = getComputedStyle(el);
+                return [style.appearance, style.backgroundImage, style.borderInlineStartWidth];
+            });
+            assert.deepEqual(picker, ['none','none','3px'], 'native choices use a leading edge without a disclosure or menu glyph');
             await page.locator('#clinic-duration').selectOption('yearly');
             await links.nth(4).click();
             await page.goBack();

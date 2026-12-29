@@ -13,7 +13,10 @@ async function checkAccount(page, platform) {
         assert(await menu.evaluate(el => el.matches(':popover-open')
             && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
         assert(await close.isVisible() && await profile.isVisible() && await last.isVisible());
-        const box = await menu.boundingBox(), anchor = await avatar.boundingBox();
+        // Read the computed rectangle directly. Subtracting rounded Firefox
+        // protocol corner coordinates can change an exact 240px width.
+        const box = await menu.evaluate(el => el.getBoundingClientRect().toJSON());
+        const anchor = await avatar.boundingBox();
         const {width, height} = page.viewportSize();
         assert.equal(box.width, 240);
         assert(box.height > 0 && box.y >= 11 && box.y + box.height <= height - 11);

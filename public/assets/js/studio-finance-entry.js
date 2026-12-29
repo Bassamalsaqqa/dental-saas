@@ -27,6 +27,16 @@ window.initStudioFinanceEntry=(root=document)=>{
     form.addEventListener('reset',()=>{manual=false;queueMicrotask(syncFunding);});
     syncFunding();
   }
+  // WebKit may reveal only the insertion caret when returning to long notes.
+  const metadata = root.querySelector('.finance-entry-form[data-prevent-repeat]:not([data-studio-finance-entry])');
+  if (metadata && !metadata.dataset.notesBound) {
+    metadata.dataset.notesBound = 'true';
+    metadata.querySelector('#entry-notes')?.addEventListener('focus', ({target}) => {
+      requestAnimationFrame(() => {
+        if (document.activeElement === target) target.scrollIntoView({block:'nearest',behavior:'instant'});
+      });
+    });
+  }
   const form=root.querySelector('[data-studio-finance-entry]');
   if(!form||form.dataset.entryBound)return;
   form.dataset.entryBound='true';

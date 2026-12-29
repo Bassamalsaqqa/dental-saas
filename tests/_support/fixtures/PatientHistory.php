@@ -125,7 +125,8 @@ if (in_array($argv[3] ?? '', ['ledger', 'receipt-editor', 'receipt-viewer'], tru
     $data['defer_ledger'] = false;
 }
 if (($argv[3] ?? '') === 'ledger') {
-    $permissionMode = 'finance-view';
+    // This reader switches between examination history and the paged ledger.
+    $permissionMode = 'history-ledger';
     $data['money_trail']['summary']['provider_currency_summary'] = App\Services\ProviderCurrencySummary::summarize([]);
     foreach (range(1, 101) as $id) {
         $data['finances'][] = ['id'=>$id, 'invoice_number'=>'DEMO-'.$id, 'transaction_type'=>'invoice',

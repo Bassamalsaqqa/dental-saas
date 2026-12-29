@@ -170,3 +170,6 @@
 .correction-identity{margin-block:10px}
 .correction-identity [data-payment]{font-weight:700}
 #expense-correction .button[value=reverse]{color:var(--color-danger);background:var(--color-danger-soft);margin-inline-start:8px}
+#payment-history:focus{outline:3px solid var(--color-focus);outline-offset:4px;border-radius:4px;scroll-margin-block:12px}
+.settlement-review-facts{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;margin-block-start:6px;font-weight:700;font-variant-numeric:tabular-nums}
+[dir=rtl] .fr-lines [id^=receipt-] td:first-child bdi{justify-self:start;text-align:right}
