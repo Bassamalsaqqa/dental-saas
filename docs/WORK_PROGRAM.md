@@ -2,6 +2,10 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
+## December 29 · Desktop header alignment released
+
+[PR 46](https://github.com/Bassamalsaqqa/dental-saas/pull/46) aligned the navigation control and the page brand with their respective columns. Six offline navigation cases and ten search and menu cases passed, including RTL and 200% text. The shell used 135,945 of 136,000 budgeted bytes. See the [release verification](PROJECT_STATE.md#december-29-header-release-87a5c862). The authenticated historical review below remains separate.
+
 ## December 29 · Historical review controls released
 
 [PR 44](https://github.com/Bassamalsaqqa/dental-saas/pull/44) shipped at [738c7cd7](PROJECT_STATE.md#december-29-review-release-738c7cd7). The app supports exact document review and expense settlement labels. Salary evidence requires team-finance view and edit access. Synthetic registered routes covered classification, split allocation, move, release and correction for managers and validated platform visits. The dedicated pre-link and post-link runs passed 69 tests and 2,745 assertions in total. Arabic number fragments now trigger clarification at ambiguous name boundaries. The assistant remains disabled.
