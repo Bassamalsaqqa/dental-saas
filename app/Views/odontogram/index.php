@@ -10,6 +10,7 @@ use App\Services\ChartEvidence;
 $canEditPatient = has_permission('patients', 'edit');
 $canEditChart = $canEditPatient && empty($chart_signed);
 $chartAction = lang($canEditChart ? 'Studio.editRecord' : 'Studio.reviewRecord');
+$chartPositions = ChartEvidence::positions();
 $chartQuery = $examination_id ? '?examination_id=' . (int) $examination_id : '';
 $chartDataUrl = base_url('odontogram/' . (int) $patient['id'] . '/data' . $chartQuery);
 $isExaminationChart = !empty($examination_id);
@@ -154,13 +155,12 @@ $contractCreateUrl = $isExaminationChart
                             <?php else: ?>
                                 <?php foreach ($odontogram as $toothData):
                                     $i = (int) $toothData['tooth_number'];
-                                    $position = ['UpperRight','UpperLeft','LowerLeft','LowerRight'][intdiv($i - 1, 8)];
                                     $condition = $toothData['condition_type'];
                                 ?>
                                 <tr  data-tooth="<?= $i ?>">
                                     <td><?= $i ?><?php if ($isExaminationChart): ?><br><?= esc(lang($toothData['inherited_from_baseline'] ? 'Examination.patient_chart' : 'Examination.visit_chart')) ?><?php endif ?></td>
                                     <td ><?= ChartEvidence::secondary($i) ?></td>
-                                    <td ><?= esc(lang('Studio.chartPosition'.str_replace(' ','',$position))) ?></td>
+                                    <td><?= esc($chartPositions[intdiv($i - 1, 8)]) ?></td>
                                     <td >
                                         <span >
                                             <?= esc($condition_types[$condition]) ?>
@@ -332,7 +332,7 @@ $chartConfig = [
     'conditionColors' => ChartEvidence::COLORS,
     'nativeShapes' => ChartEvidence::SHAPES,
     'secondary' => array_map([ChartEvidence::class, 'secondary'], range(1, 32)),
-    'positions' => array_map(fn($p) => lang('Studio.chartPosition' . $p), ['UpperRight', 'UpperLeft', 'LowerLeft', 'LowerRight']),
+    'positions' => $chartPositions,
     'readUrl' => $chartDataUrl,
     'updateUrl' => $canEditChart ? base_url('odontogram/update-tooth') : null,
     'resetUrl' => $canEditChart ? base_url('odontogram/reset-tooth') : null,

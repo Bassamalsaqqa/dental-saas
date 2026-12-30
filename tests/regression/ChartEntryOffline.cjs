@@ -194,7 +194,7 @@ async function check(browser, locale, mode, width, viewOnly = false) {
     });
     await page.goto(origin);
     assert.deepEqual(errors, []);
-    const tooth = locale === 'ar' ? 'السن' : 'Tooth';
+    const tooth = locale === 'ar' ? 'سنّ المخطط' : 'Chart tooth';
     const names = await page.locator('.tooth-hit[role=button][tabindex="0"]').evaluateAll(nodes =>
         nodes.map(n => [Number(n.parentElement.dataset.tooth), n.getAttribute('aria-label')]));
     assert.equal(names.length, 32);

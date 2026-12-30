@@ -2,6 +2,7 @@
 use App\Services\ChartEvidence;
 
 $title = lang($examination_id ? 'Examination.visit_chart' : 'Examination.patient_chart');
+$chartPositions = ChartEvidence::positions();
 $dob = (string) ($patient['date_of_birth'] ?? '');
 $validDob = preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $dob, $parts)
     && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]) && $dob <= date('Y-m-d');
@@ -52,7 +53,8 @@ i{display:inline-block;width:.8rem;height:.8rem;border:1px solid #445f54;border-
 <?php if (!$odontogram): ?><p><?= esc(lang('Studio.chartNoRecordedConditions')) ?></p><?php endif ?>
 <?php foreach ($odontogram as $row): $key = (int) $row['tooth_number']; ?>
 <article data-tooth="<?= $key ?>">
-<h3><?= esc(lang('Studio.chartTooth')) ?> <bdi><?= $key ?> (FDI <?= ChartEvidence::secondary($key) ?>)</bdi>
+<h3><?= esc(lang('Studio.chartTooth')) ?> <bdi dir="ltr"><?= $key ?> (FDI <?= ChartEvidence::secondary($key) ?>)</bdi>
+ · <span data-chart-position><?= esc($chartPositions[intdiv($key - 1, 8)]) ?></span>
  · <?= esc($condition_types[$row['condition_type']]) ?> · <?= esc(lang(!empty($row['examination_id']) ? 'Examination.visit_chart' : 'Examination.patient_chart')) ?></h3>
 <?php foreach (['condition_description' => 'chartDescription', 'treatment_notes' => 'chartTreatmentNotes'] as $field => $label): ?>
 <?php if (($row[$field] ?? '') !== ''): ?><p><strong><?= esc(lang('Studio.'.$label)) ?></strong> <span class="note" dir="auto"><?= esc($row[$field]) ?></span></p><?php endif ?>

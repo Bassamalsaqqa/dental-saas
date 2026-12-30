@@ -150,10 +150,11 @@ function syncSettlementForm(form, context) {
 
     const preview = form.querySelector('[data-receipt-preview]');
     if (!preview) return;
+    const displayAmount = window.StudioSettlement?.displayAmount ?? String;
     if (receipt) {
         const due = remaining && receipt.value ? reversedDue(form.dataset.refundDue, form.dataset.patientCredit, baseOutput.value) : '';
         preview.hidden = !form.dataset.verifiedLimit;
-        preview.querySelector('[data-refund-due]').textContent = due ? due + ' ' + financeBaseCurrency : '—';
+        preview.querySelector('[data-refund-due]').textContent = due ? displayAmount(due) + ' ' + financeBaseCurrency : '—';
         return;
     }
     const confirmAmount = form.querySelector('[data-confirm-amount]');
@@ -161,10 +162,10 @@ function syncSettlementForm(form, context) {
         const entered = window.financeReceiptPreview(amountInput.value, '1.00');
         const method = form.querySelector('input[name="payment_method"]:checked')?.labels?.[0]?.textContent.trim();
         confirmAmount.textContent = remaining && entered && currency
-            ? [entered + ' ' + currency, method].filter(Boolean).join(' · ') : '';
+            ? [displayAmount(entered) + ' ' + currency, method].filter(Boolean).join(' · ') : '';
     }
     preview.hidden = !remaining;
-    preview.querySelector('bdi').textContent = remaining ? remaining + ' ' + financeBaseCurrency : '';
+    preview.querySelector('bdi').textContent = remaining ? displayAmount(remaining) + ' ' + financeBaseCurrency : '';
 }
 
 function initSettlementForm(form) {

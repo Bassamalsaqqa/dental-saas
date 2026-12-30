@@ -163,7 +163,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'patient' => 'المريض',
             'paymentInfo' => 'بيانات الدفع',
             'openProfile' => 'فتح الملف',
-            'history' => 'سجل الحركة',
             'historyHelp' => 'كل الدفعات والاستردادات والتعديلات',
             'paymentKicker' => 'دفعة',
             'refundKicker' => 'استرداد',
@@ -192,7 +191,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'patient' => 'Patient',
             'paymentInfo' => 'Payment Info',
             'openProfile' => 'Open Profile',
-            'history' => 'Payment History',
             'historyHelp' => 'All payments, refunds, and adjustments',
             'paymentKicker' => 'Payment',
             'refundKicker' => 'Refund',
@@ -1075,7 +1073,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <div >
                     <span ></span>
                     <div>
-                        <h3 id="payment-history" tabindex="-1"<?= $reviewPayments ? ' autofocus' : '' ?>><?= esc($ui['history']) ?></h3>
+                        <h3 id="payment-history" tabindex="-1"<?= $reviewPayments ? ' autofocus' : '' ?>><?= esc(lang('Finance.settlementHistoryTitle')) ?></h3>
                         <?php if ($reviewPayments && !empty($settlementReview)): ?>
                             <?php foreach ($settlementReview as $operation => $review): ?>
                             <p class="settlement-review" role="status">

@@ -55,6 +55,15 @@ async function exercise(outcome, waiver = false) {
     });
     ctx.window=ctx;
     for (const file of ['studio-settlement','studio-finance-task']) vm.runInContext(read('public/assets/js/'+file+'.js'),ctx);
+    if (outcome === 'cancel') {
+        const {displayAmount} = ctx.StudioSettlement;
+        assert.equal(displayAmount('8600.00'), '8,600.00');
+        assert.equal(displayAmount('8525.00'), '8,525.00');
+        assert.equal(displayAmount('75.00'), '75.00');
+        assert.equal(displayAmount('999999999999999.99'), '999,999,999,999,999.99');
+        assert.equal(displayAmount('-1234.5678'), '-1,234.5678');
+        assert.equal(displayAmount('—'), '—');
+    }
     vm.runInContext(runtime,ctx);
     const first=waiver ? waive() : ctx.voidPayment(9);
     await ctx.voidPayment(9);
