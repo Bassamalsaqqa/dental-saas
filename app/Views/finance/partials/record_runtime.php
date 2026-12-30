@@ -150,14 +150,22 @@ function syncSettlementForm(form, context) {
 
     const preview = form.querySelector('[data-receipt-preview]');
     if (!preview) return;
+    const displayAmount = window.StudioSettlement?.displayAmount ?? String;
     if (receipt) {
         const due = remaining && receipt.value ? reversedDue(form.dataset.refundDue, form.dataset.patientCredit, baseOutput.value) : '';
         preview.hidden = !form.dataset.verifiedLimit;
-        preview.querySelector('[data-refund-due]').textContent = due ? due + ' ' + financeBaseCurrency : '—';
+        preview.querySelector('[data-refund-due]').textContent = due ? displayAmount(due) + ' ' + financeBaseCurrency : '—';
         return;
     }
+    const confirmAmount = form.querySelector('[data-confirm-amount]');
+    if (confirmAmount) {
+        const entered = window.financeReceiptPreview(amountInput.value, '1.00');
+        const method = form.querySelector('input[name="payment_method"]:checked')?.labels?.[0]?.textContent.trim();
+        confirmAmount.textContent = remaining && entered && currency
+            ? [displayAmount(entered) + ' ' + currency, method].filter(Boolean).join(' · ') : '';
+    }
     preview.hidden = !remaining;
-    preview.querySelector('bdi').textContent = remaining ? remaining + ' ' + financeBaseCurrency : '';
+    preview.querySelector('bdi').textContent = remaining ? displayAmount(remaining) + ' ' + financeBaseCurrency : '';
 }
 
 function initSettlementForm(form) {
@@ -222,6 +230,9 @@ function initSettlementForm(form) {
         showAccount();
     }
 
+    form.querySelectorAll('input[name="payment_method"]').forEach(method => {
+        method.addEventListener('change', () => syncSettlementForm(form));
+    });
     const watchedInputs = form.querySelectorAll('input[name="amount_original"], input[name="amount"], [data-settlement-currency], [data-settlement-rate]');
     watchedInputs.forEach((input) => {
         input.addEventListener('input', function () { delete input.dataset.suggested; syncSettlementForm(form); });
@@ -301,6 +312,7 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
     form.addEventListener('submit', event => {
         if (event.defaultPrevented) return;
         event.preventDefault();
+        if (!window.StudioFinanceTask?.canSubmit(form)) return;
         syncSettlementForm(form);
         if (!form.reportValidity()) {
             window.StudioFinanceTask?.displayDates?.(form);

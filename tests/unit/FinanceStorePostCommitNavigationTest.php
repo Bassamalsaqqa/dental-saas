@@ -301,6 +301,12 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
                 $allowed = $this->grants[(int) $userId][(string) $module] ?? [];
                 return in_array((string) $action, $allowed, true);
             }
+
+            // These custom roles have no primary staff-compensation authority.
+            public function maySeeTeamEarnings(int $actor, string $action = 'view'): bool
+            {
+                return false;
+            }
         };
     }
 
@@ -804,6 +810,8 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
         ]));
         $harnessC['controller']->create();
         self::assertNull($harnessC['controller']->capturedView['data']['return_to']);
+        self::assertFalse($harnessC['controller']->capturedView['data']['teamEarnings']);
+        self::assertFalse($harnessC['controller']->capturedView['data']['canAllocateProvider']);
 
         // store() commits and falls back to finance/create (permitted by finance.create)
         $harnessC['controller']->setTestRequest($this->makePostRequest([

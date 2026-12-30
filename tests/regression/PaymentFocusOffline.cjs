@@ -1,6 +1,6 @@
 'use strict';
 // Real CI4 invoice controls, native dialogs and settlement loader. No payment or external requests.
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 
@@ -260,6 +260,7 @@ async function checkMetadataActions(browser, locale) {
     for (const name of ['studio','studio-theme','studio-workspace','studio-scale','studio-forms','studio-money','studio-finance-entry','studio-controls']) {
         await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
     }
+    await page.addScriptTag({path:'public/assets/js/studio-finance-entry.js'});
     for (const [width,height,zoom] of [[320,800,100],[320,800,150],[320,800,200],[390,844,200],[1366,768,100]]) {
         const tag = [locale, width, height, zoom].join(' ');
         await page.setViewportSize({width,height});
@@ -578,7 +579,7 @@ async function checkMoneyOverviewSummaryReflow(browser, locale) {
 }
 
 (async () => {
-    const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['en','ar']) {
             for (const width of [390,1366]) await check(browser, locale, width);

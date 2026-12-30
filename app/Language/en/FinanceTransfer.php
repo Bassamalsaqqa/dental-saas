@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'createUnconfirmed' => 'Could not confirm this transfer. Check recent transfers before trying again.',
     'drawerSummary' => 'Drawer & closing balances',
     'closingBalances' => 'Recorded closing balances as of {date}',
     'safeCash' => 'Cash Box',

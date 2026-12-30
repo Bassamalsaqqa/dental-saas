@@ -29,8 +29,8 @@ async function check(browser, locale, width) {
             id:second?6:i+1,text:(locale==='ar'?'علبة':'Box')+(i+1),price:'2.50'
         })),pagination:{more:count===5}}});
     });
-    const load=async variant=>{
-        html=render(variant);
+    const load=async (variant,grant='treatment-only')=>{
+        html=render(variant,grant);
         await page.goto(origin);
         assert.deepEqual(errors,[]);
         assert.equal(await page.inputValue('#patientTreatmentDrawerForm [name=patient_id]'),'101');
@@ -87,7 +87,10 @@ async function check(browser, locale, width) {
     await page.waitForSelector('#patientTreatmentDrawer.hidden',{state:'attached'});
     assert(await trigger.evaluate(el=>el===document.activeElement && !el.closest('[inert]')));
 
+    assert.equal(await page.locator('[data-usage-grand-total]').count(),0);
+    await load('blank','treatment-with-stock');
     await open(1);
+    await page.locator('[data-usage-toggle]').press('Space');
     await item.click();
     await page.waitForSelector('#usage-item-0-options [role=option]:nth-child(5)');
     await Promise.all([page.waitForResponse(r=>r.url().includes('page=2')),item.press('PageDown')]);
@@ -114,7 +117,7 @@ async function check(browser, locale, width) {
     assert(!await page.isVisible('[data-usage-section]'));
     await load('off');
     assert(!await page.isChecked('[data-usage-toggle]'));
-    await load('draft');
+    await load('draft','treatment-with-stock');
     await open(0);
     assert.equal(await page.inputValue('[name=description]'),'Test <draft>');
     assert.equal(await page.inputValue('[name=treating_user_id]'),'8');

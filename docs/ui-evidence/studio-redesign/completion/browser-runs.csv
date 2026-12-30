@@ -1,0 +1,52 @@
+File,Engine,Mode,Recorded outcomes,Completed passes,Nonzero runs,Capacity deferrals,Latest result,Result log SHA-256
+tests/regression/AccountAccessOffline.cjs,chromium,default,0 0,2,0,0,Pass,f71e5bd117e1510697192619f6cf678d68e5bc38450ff812a598889a97c45af2
+tests/regression/ActivityLogExportOffline.cjs,chromium,default,0,1,0,0,Pass,b007a5f2e96302866c0775d66523751b94ad76a7cefe30b557857908304ee5d0
+tests/regression/ActivityLogExportOffline.cjs,chromium,--platform,0,1,0,0,Pass,e0888adfbca4d07369f100998640b161d6a74804fdc2d11aa5adb2a12a4aa8eb
+tests/regression/AppointmentRegistryOffline.cjs,chromium,default,0 1 1 0,2,2,0,Pass,d08b7a5aac4f422bfd65e860139cb7c1bad55337be001bd1e3e9bde856b3ada9
+tests/regression/administrator/AssistantOffline.cjs,chromium,default,0,1,0,0,Pass,f3d247cd31813ba1512481d4586d1cc2941e1130520392794137c22cea0567f6
+tests/regression/ChartEntryOffline.cjs,chromium,default,1 1 1 1 1 1 0,1,6,0,Pass,b5296f45eb6c00fdf42640cfbaf3db00b1ca485336ad3b7786de3be400cfa7d2
+tests/regression/ChartParityOffline.cjs,chromium,default,0 0,2,0,0,Pass,0b042889e33024285ad4d786b1a1cd62ee53d86898d25b7ff1930bd850db6a17
+tests/regression/ClinicalAlertsOffline.cjs,chromium,default,0,1,0,0,Pass,0661f44cf2c7fd0596aaf9274220a107cc3c9020dcdd46472279cb2fb644349a
+tests/regression/ContractDraftOffline.cjs,chromium,default,0,1,0,0,Pass,ad401940e3f36c185fe685c72d4a107cdd3c4efa64b573befcca0c3d3009350d
+tests/regression/ContractPrintOffline.cjs,chromium,default,0,1,0,0,Pass,5067e51e3d535d84653e0f6ad978c5bfdd97131e257604684e9f97d9007510a3
+tests/regression/ContractSigningOffline.cjs,chromium,default,0,1,0,0,Pass,b915c603ecf4b6a6cde26af8265a7179af2f9de04868c351b1c58731347769a9
+tests/regression/DashboardTodayOffline.cjs,chromium,default,0 0,2,0,0,Pass,42ea4cbe89596e564efe3e267ef475b3945f7cf2b538cf6464a2cfd609507d20
+tests/regression/ExaminationCalendarOffline.cjs,chromium,default,1 0,1,1,0,Pass,05ca2a300cbb5bf1c4f99a1b782a008dd7cccc7b59b1403974fca72e965d4be1
+tests/regression/ExaminationDetailsOffline.cjs,chromium,default,0,1,0,0,Pass,d3aba18b07d1d24130ea1b29cb7e03a0cf81baffd4c78b3ec9f17fa45bcca4fc
+tests/regression/KioskOffline.cjs,chromium,default,0,1,0,0,Pass,fdb586bb7c208af4cf32ba5edf6da9dab2495d2532e1997df70753966ef0f7c5
+tests/regression/LayoutAssetsOffline.cjs,chromium,default,0,1,0,0,Pass,9f0d43595ec03653657237b17f1d236ce9d31eaa64732f8ace1617e472e2f067
+tests/regression/PatientDirectoryOffline.cjs,chromium,default,0 0,2,0,0,Pass,d8dd0e7f1ff40fc181259785818f7a2e904bfdf291dd58222cc436538102342b
+tests/regression/PatientFinanceCardR13Offline.cjs,chromium,default,0,1,0,0,Pass,19c5f1c95f83516348576a229121adcb059a40ce7dc637326026759b69bcf3c1
+tests/regression/PatientHistoryOffline.cjs,chromium,default,1 1 1 1 0,1,4,0,Pass,bca4ad9f134ec56be0a5d01637fdcb255c6edcf08f6ea9c6d697922daa4edba6
+tests/regression/PaymentFocusOffline.cjs,chromium,default,0 0,2,0,0,Pass,c48386913b849b948c751a1428cdae14f4333c6c32fb3d707c507e5456b2b4bc
+tests/regression/PlatformBillingOffline.cjs,chromium,default,0,1,0,0,Pass,13c9e8505092b120b990c978730dc62926d9e8ba6d08dacbdbb59f6ba155ce74
+tests/regression/ReceptionOffline.cjs,chromium,default,0 1 0,2,1,0,Pass,bad578eadc200281051cf07756c891c27d955be3e1d5c6678af5dc71a3368c8a
+tests/regression/RecordActionsOffline.cjs,chromium,default,0,1,0,0,Pass,cf510d610313b75013eac2cf6eae30462d3c24f64eb7fd2ad519923a6d2787dc
+tests/regression/RegistrationSearchOffline.cjs,chromium,default,1 0 0,2,1,0,Pass,7f628ae9a96937804f0d5511761026aec84401daf18a16ef79b07057f9209aa6
+tests/regression/RolePermissionsOffline.cjs,chromium,default,1 1 0,1,2,0,Pass,42b6f3416d47902f43cd6affba48ead07285611b42abd36f93bbf5fa57e39398
+tests/regression/SettingsRecoveryOffline.cjs,chromium,default,0,1,0,0,Pass,e868fc8f56151969478e28e9967201de899e499666c8ed387bd74a48f206c569
+tests/regression/StatementPrintOffline.cjs,chromium,default,0,1,0,0,Pass,d521a4862ceb2c44205015a651fd5443749f106d2b3a1c2486579806f4a8ad09
+tests/regression/StudioClinicOffline.cjs,chromium,default,1 1 1 0 0 0 0,4,3,0,Pass,4f35e915dc9463cb384816b3e1d7b49ce0ec61ff04ce38f3bad0ca4e131b2b17
+tests/regression/StudioControlsOffline.cjs,chromium,default,0 0,2,0,0,Pass,fd89023206cbdd7c11223d5b6b9da07c92f4ed8da76d8e90d69d7bdebed2342f
+tests/regression/StudioDayboardOffline.cjs,chromium,default,0 0,2,0,0,Pass,74fe80e3c66591986fdfbf3bf404359c2d1cb3d65857193f26179f53eaed42d4
+tests/regression/StudioFinanceViewsOffline.cjs,chromium,default,0,1,0,0,Pass,433c4266e8da063cff24a669cffbe2cbc4e5a083a5da7526663d0ea7974dea0e
+tests/regression/StudioGridOffline.cjs,chromium,default,0,1,0,0,Pass,c685ca4722230d36245241205878dea7f5f0225cb6e08d3ce8492157b4526999
+tests/regression/StudioNavigationOffline.cjs,chromium,default,0,1,0,0,Pass,f175805e65c2356bac54e6962e6575cc7d25595cfac207dd416d5b5c5ec7073f
+tests/regression/StudioSearchOffline.cjs,chromium,default,1 91 0 0 0 0 0 0,6,1,1,Pass,fbda74aff67c1e721b7fde22ecb436cbbfc0fc02600daddff0ecc787caa7641a
+tests/regression/TreatmentDrawerOffline.cjs,chromium,default,0,1,0,0,Pass,36c5bcc50d28fb2d14dec4a59fba2a22046e0f9b50942a0de71ef0997e8f4014
+tests/regression/AccountAccessOffline.cjs,firefox,default,1 0,1,1,0,Pass,f71e5bd117e1510697192619f6cf678d68e5bc38450ff812a598889a97c45af2
+tests/regression/ChartEntryOffline.cjs,firefox,default,1 0 1 0,2,2,0,Pass,b5296f45eb6c00fdf42640cfbaf3db00b1ca485336ad3b7786de3be400cfa7d2
+tests/regression/PaymentFocusOffline.cjs,firefox,default,1 1 1 0,1,3,0,Pass,c48386913b849b948c751a1428cdae14f4333c6c32fb3d707c507e5456b2b4bc
+tests/regression/StudioClinicOffline.cjs,firefox,default,1 1 1 0,1,3,0,Pass,4f35e915dc9463cb384816b3e1d7b49ce0ec61ff04ce38f3bad0ca4e131b2b17
+tests/regression/StudioControlsOffline.cjs,firefox,default,1 0,1,1,0,Pass,da2d28249f1739cb897d73cae5e8b8ab1e28fecc3b095760a1d21759a4a7cfda
+tests/regression/StudioDayboardOffline.cjs,firefox,default,1 0,1,1,0,Pass,74fe80e3c66591986fdfbf3bf404359c2d1cb3d65857193f26179f53eaed42d4
+tests/regression/StudioNavigationOffline.cjs,firefox,default,1 91 0,1,1,1,Pass,f175805e65c2356bac54e6962e6575cc7d25595cfac207dd416d5b5c5ec7073f
+tests/regression/StudioSearchOffline.cjs,firefox,default,1 1 1 0 0,2,3,0,Pass,5fb48122e1af2105c654899d93c803979804050c978bbfa76966e8f0c6cd2900
+tests/regression/AccountAccessOffline.cjs,webkit,default,0,1,0,0,Pass,f71e5bd117e1510697192619f6cf678d68e5bc38450ff812a598889a97c45af2
+tests/regression/ChartEntryOffline.cjs,webkit,default,0 0,2,0,0,Pass,b5296f45eb6c00fdf42640cfbaf3db00b1ca485336ad3b7786de3be400cfa7d2
+tests/regression/PaymentFocusOffline.cjs,webkit,default,1 1 1 1 0,1,4,0,Pass,c48386913b849b948c751a1428cdae14f4333c6c32fb3d707c507e5456b2b4bc
+tests/regression/StudioClinicOffline.cjs,webkit,default,1 0 1 0,2,2,0,Pass,4f35e915dc9463cb384816b3e1d7b49ce0ec61ff04ce38f3bad0ca4e131b2b17
+tests/regression/StudioControlsOffline.cjs,webkit,default,0,1,0,0,Pass,7c9ca76ebba87422be1646f73ddfcfba55b89f427960e022c86dd5def870b666
+tests/regression/StudioDayboardOffline.cjs,webkit,default,0,1,0,0,Pass,74fe80e3c66591986fdfbf3bf404359c2d1cb3d65857193f26179f53eaed42d4
+tests/regression/StudioNavigationOffline.cjs,webkit,default,1 1 1 1 0,1,4,0,Pass,f175805e65c2356bac54e6962e6575cc7d25595cfac207dd416d5b5c5ec7073f
+tests/regression/StudioSearchOffline.cjs,webkit,default,1 1 1 1 1 0,1,5,0,Pass,5fb48122e1af2105c654899d93c803979804050c978bbfa76966e8f0c6cd2900

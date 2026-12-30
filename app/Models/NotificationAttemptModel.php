@@ -32,6 +32,22 @@ class NotificationAttemptModel extends TenantAwareModel
 
     protected $beforeInsert = ['setClinicId'];
 
+    /** Fetch only delivery state for this page, never the provider's error text. */
+    public function deliveryHistory(int $clinicId, array $ids): array
+    {
+        if (!$ids || $clinicId < 1) {
+            return [];
+        }
+        $rows = $this->select('notification_id, channel_type, status, error_code, next_retry_at')
+            ->where('clinic_id', $clinicId)->whereIn('notification_id', $ids)
+            ->orderBy('id', 'DESC')->findAll();
+        $history = [];
+        foreach ($rows as $row) {
+            $history[(int) $row['notification_id']][$row['channel_type']][] = $row;
+        }
+        return $history;
+    }
+
     public function getControlPlaneRecentWhatsAppAttempts(int $limit = 50, ?int $clinic = null): array
     {
         $limit = max(1, min($limit, 200));
@@ -45,7 +61,8 @@ class NotificationAttemptModel extends TenantAwareModel
                 notifications.recipient_address, notifications.payload_json, patients.first_name AS patient_first_name,
                 patients.last_name AS patient_last_name')
             ->join('clinics', 'clinics.id = notification_attempts.clinic_id', 'left')
-            ->join('notifications', 'notifications.id = notification_attempts.notification_id AND notifications.clinic_id = notification_attempts.clinic_id AND notifications.channel_type = notification_attempts.channel_type', 'left')
+            // Match each column to the same channel using its own table's collation.
+            ->join('notifications', "notifications.id = notification_attempts.notification_id AND notifications.clinic_id = notification_attempts.clinic_id AND notifications.channel_type = 'whatsapp'", 'left')
             ->join('patients', "patients.id = notifications.recipient_id AND notifications.recipient_type = 'patient' AND patients.clinic_id = notifications.clinic_id", 'left')
             ->where('notification_attempts.channel_type', 'whatsapp')
             ->orderBy('notification_attempts.id', 'DESC')

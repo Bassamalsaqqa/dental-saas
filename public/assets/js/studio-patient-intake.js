@@ -155,6 +155,7 @@ function bindPhoneSearch(form, phone, confirmation) {
         const number = lookup();
         if (number) timer = setTimeout(() => search(number, 1), 230);
     }
+    document.addEventListener('studio:retire-patient-choices', reset);
     phone.addEventListener('input', schedule);
     noPhone?.addEventListener('change', schedule);
     for (const field of [first, last]) {

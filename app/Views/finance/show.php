@@ -163,7 +163,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'patient' => 'المريض',
             'paymentInfo' => 'بيانات الدفع',
             'openProfile' => 'فتح الملف',
-            'history' => 'سجل الحركة',
             'historyHelp' => 'كل الدفعات والاستردادات والتعديلات',
             'paymentKicker' => 'دفعة',
             'refundKicker' => 'استرداد',
@@ -192,7 +191,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'patient' => 'Patient',
             'paymentInfo' => 'Payment Info',
             'openProfile' => 'Open Profile',
-            'history' => 'Payment History',
             'historyHelp' => 'All payments, refunds, and adjustments',
             'paymentKicker' => 'Payment',
             'refundKicker' => 'Refund',
@@ -1075,14 +1073,23 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <div >
                     <span ></span>
                     <div>
-                        <h3 id="payment-history" tabindex="-1"<?= $reviewPayments ? ' autofocus' : '' ?>><?= esc($ui['history']) ?></h3>
+                        <h3 id="payment-history" tabindex="-1"<?= $reviewPayments ? ' autofocus' : '' ?>><?= esc(lang('Finance.settlementHistoryTitle')) ?></h3>
                         <?php if ($reviewPayments && !empty($settlementReview)): ?>
                             <?php foreach ($settlementReview as $operation => $review): ?>
                             <p class="settlement-review" role="status">
                                 <strong><?= esc(lang('Finance.' . $operation)) ?></strong>
                                 <?= esc(lang('Finance.' . $review['message'])) ?>
-                                <?php if (!empty($review['receipt'])): ?>
-                                    <a href="#receipt-<?= (int) $review['receipt'] ?>"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
+                                <?php $reviewEntry = $entryRows[$review['receipt'] ?? 0] ?? null; ?>
+                                <?php if ($reviewEntry): ?>
+                                    <?php [$received, $booked, $showBooked] = $receiptAmounts($reviewEntry); ?>
+                                    <span class="settlement-review-facts">
+                                        <bdi dir="ltr"><?= esc($received) ?></bdi>
+                                        <bdi><?= esc(FinanceDocumentSummary::method($reviewEntry['payment_method'] ?? null)) ?></bdi>
+                                        <?php if ($showBooked): ?>
+                                            <span><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></span>
+                                        <?php endif ?>
+                                    </span>
+                                    <a href="#receipt-<?= (int) $reviewEntry['id'] ?>"><?= esc(lang('Finance.paymentRecordReference')) ?> <bdi dir="ltr">#<?= (int) $reviewEntry['id'] ?></bdi></a>
                                 <?php endif ?>
                             </p>
                             <?php endforeach ?>

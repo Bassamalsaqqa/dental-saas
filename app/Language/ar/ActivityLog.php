@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'action_clinic_switch' => 'تم تبديل العيادة',
     'startBefore' => 'بداية الاشتراك قبل التغيير',
     'endBefore' => 'نهاية الاشتراك قبل التغيير',
     'startAfter' => 'بداية الاشتراك بعد التغيير',

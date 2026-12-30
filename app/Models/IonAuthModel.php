@@ -967,8 +967,8 @@ class IonAuthModel
 				// Rehash if needed
 				$this->rehashPasswordIfNeeded($user->password, $identity, $password);
 
-				// Regenerate the session (for security purpose: to avoid session fixation)
-				$this->session->regenerate(false);
+				// Retire the pre-login session when granting authenticated access.
+				$this->session->regenerate(true);
 
 				$this->triggerEvents(['post_login', 'post_login_successful']);
 				$this->setMessage('IonAuth.login_successful');
@@ -2149,8 +2149,8 @@ class IonAuthModel
 					$this->rememberUser($identity);
 				}
 
-				// Regenerate the session (for security purpose: to avoid session fixation)
-				$this->session->regenerate(false);
+				// Retire the pre-login session when granting authenticated access.
+				$this->session->regenerate(true);
 
 				$this->triggerEvents(['post_login_remembered_user', 'post_login_remembered_user_successful']);
 				return true;

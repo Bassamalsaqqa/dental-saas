@@ -31,8 +31,8 @@ $languageUrl = !empty($localLanguageSwitch)
 <?= esc(lang('Studio.skip')) ?>
 </a>
 <header class="access-toolbar">
-<a class="access-brand" href="<?= base_url('auth/login') ?>">
-<?= $studioIcon('tooth') ?>
+<a class="access-brand" dir="ltr" href="<?= base_url('auth/login') ?>">
+<?php include __DIR__ . '/partials/studio_mark.php'; ?>
 <span dir="ltr">denta+</span>
 </a>
 <a class="access-language" href="<?= esc($languageUrl, 'attr') ?>" lang="<?= $accessLocale==='ar'?'en':'ar' ?>">
@@ -45,31 +45,10 @@ $languageUrl = !empty($localLanguageSwitch)
 <?= $this->renderSection('content') ?>
 </section>
 
-<aside class="access-introduction studio-contour">
-<?php $accessIntroduction=$this->renderSection('accessIntroduction');if($accessIntroduction!==''): ?>
-<?= $accessIntroduction ?>
-<?php else: ?>
-<div class="access-emblem">
-<?= $studioIcon('clinic') ?>
-</div>
-<h1>
-<?= esc(lang('Studio.accessTitle')) ?>
-</h1>
-<p>
-<?= esc(lang('Studio.accessIntro')) ?>
-</p>
-<div class="access-capabilities">
-<?php foreach([['people','accessRecords'],['calendar','accessAppointments'],['tooth','accessCare']] as [$icon,$key]): ?>
-<div>
-<?= $studioIcon($icon) ?>
-<span>
-<?= esc(lang('Studio.'.$key)) ?>
-</span>
-</div>
-<?php endforeach; ?>
-</div>
-<?php endif; ?>
-</aside>
+<?php $accessIntroduction = $this->renderSection('accessIntroduction'); ?>
+<?php if ($accessIntroduction !== ''): ?>
+<aside class="access-introduction"><?= $accessIntroduction ?></aside>
+<?php endif ?>
 </main>
 <footer class="access-footer">
 <span>Palsync Dental © <?= date('Y') ?>

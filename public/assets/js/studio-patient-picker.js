@@ -1,5 +1,9 @@
 /* Studio combobox for authorized record searches and local options. */
-(()=>{'use strict';let activePicker=null;document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target)&&!activePicker.panel.contains(event.target))activePicker.close();});window.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('scroll',()=>activePicker?.position());window.addEventListener('scroll',event=>{if(activePicker&&!activePicker.panel.contains(event.target))activePicker.position();},true);window.initStudioPatientPickers=(root=document)=>{root.querySelectorAll('[data-studio-patient-picker],[data-studio-local-picker],[data-studio-remote-picker]').forEach(select=>{if(select.dataset.pickerBound)return;select.dataset.pickerBound='true';
+(()=>{'use strict';let activePicker=null;
+// A background tab may have lost its membership or patient access.
+// Loading immediately clears the old results, including keyboard choices.
+window.addEventListener('focus', () => activePicker?.refreshPatient?.());
+document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target)&&!activePicker.panel.contains(event.target))activePicker.close();});window.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('scroll',()=>activePicker?.position());window.addEventListener('scroll',event=>{if(activePicker&&!activePicker.panel.contains(event.target))activePicker.position();},true);window.initStudioPatientPickers=(root=document)=>{root.querySelectorAll('[data-studio-patient-picker],[data-studio-local-picker],[data-studio-remote-picker]').forEach(select=>{if(select.dataset.pickerBound)return;select.dataset.pickerBound='true';
 const local = select.hasAttribute('data-studio-local-picker');
 const patient = select.hasAttribute('data-studio-patient-picker');
 const treatmentStock = select.hasAttribute('data-treatment-stock');
@@ -87,7 +91,7 @@ function restorePatient() {
     select.dispatchEvent(new Event('patientselection'));
 }
 function close(){clearTimeout(timer);pending?.abort();version++;expanded=false;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');if(nativePopover&&panel.matches(':popover-open'))panel.hidePopover();else if(!nativePopover)panel.hidden=true;if(activePicker?.select===select)activePicker=null;if(preserveSelection && previousPatient === null){searchTerm='';sync();}}
-function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;if(!local)position();}
+function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position,refreshPatient:patient ? load : null};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;if(!local)position();}
 function validate(){search.setCustomValidity((select.required || previousPatient !== null)&&!select.value?(select.options[0]?.textContent||search.placeholder||search.getAttribute('aria-label')):'');}
 function sync(){syncSelection();clear.disabled=select.disabled;search.required=select.required;search.value=select.value?select.selectedOptions[0]?.textContent?.trim()||'':'';search.title=search.value;wrapper.classList.toggle('has-selection',!!select.value);search.disabled=select.disabled;validate();}
 function choose(record) {
@@ -166,13 +170,46 @@ try {
     for (const name of select.dataset.pickerFields?.split(' ') || []) {
         url.searchParams.set(name, select.form.elements.namedItem(name).value);
     }
-    url.searchParams.set('q',window.StudioDigits?.(searchTerm) ?? searchTerm);url.searchParams.set('limit','5');url.searchParams.set('page',String(page));const response=await fetch(url,{credentials:'same-origin',headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest'},signal:pending.signal});if(request!==version||!select.isConnected)return;failureStatus = response.redirected && new URL(response.url).pathname.includes('/auth/') ? 401 : response.status;
-    if (failureStatus === 401 || failureStatus === 403) throw Error('Search denied');
-    const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('Lookup unavailable');if(request!==version)return;
+    let data;
+    if (patient && window.StudioPatients?.find) {
+        const result = await window.StudioPatients.find(url.href, searchTerm, pending.signal, page);
+        data = {results:result.rows, pagination:{more:result.more}};
+    } else {
+        url.searchParams.set('q',window.StudioDigits?.(searchTerm) ?? searchTerm);
+        url.searchParams.set('limit','5');
+        url.searchParams.set('page',String(page));
+        const response = await fetch(url,{credentials:'same-origin',headers:{...window.StudioHeaders,
+            'X-Requested-With':'XMLHttpRequest'},signal:pending.signal});
+        failureStatus = response.redirected && new URL(response.url).pathname.includes('/auth/') ? 401 : response.status;
+        if (failureStatus === 401 || failureStatus === 403) throw Error('Search denied');
+        data = await response.json();
+        if (!response.ok || !Array.isArray(data.results)) throw Error('Lookup unavailable');
+    }
+    if (request !== version || !select.isConnected) return;
 choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)>0) ||
     (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*(?:-[a-f0-9]{64})?$/.test(r.id)));
 if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult), openingKey);
-}catch(error){if(error.name==='AbortError'||request!==version)return;denied = failureStatus === 403;status.textContent=window.searchRecovery(failureStatus);retry.hidden=failureStatus===403;position();}}
+} catch (error) {
+    if (error.name === 'AbortError' || request !== version) return;
+    if (error.message === 'denied') failureStatus = 403;
+    denied = failureStatus === 403;
+    status.textContent = window.searchRecovery(failureStatus);
+    retry.hidden = denied;
+    position();
+}}
+if (patient) document.addEventListener('studio:retire-patient-choices', () => {
+    close();
+    choices = [];
+    activeIndex = -1;
+    list.replaceChildren();
+    prev.hidden = next.hidden = retry.hidden = true;
+    searchTerm = '';
+    status.textContent = '';
+    // Retire any pending choice without discarding the committed form value.
+    selectionRevision++;
+    previousPatient = null;
+    sync();
+});
 if (local) select.addEventListener('studio:choices', () => {
     localOptions = readOptions();
     if (expanded) load();

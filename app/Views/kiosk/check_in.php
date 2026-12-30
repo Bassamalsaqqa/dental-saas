@@ -27,7 +27,7 @@ $sessionId = $activity_key ?? '';
         </section>
     </div>
 <?php endif ?>
-<div id="kioskSessionRoot"<?= $verified ? ' hidden' : '' ?> data-remaining-ms="<?= isset($deadline) ? max(0, (int)(($deadline-microtime(true))*1000)) : '' ?>"
+<div id="kioskSessionRoot"<?= !$selected && !$choose ? ' class="kiosk-entry"' : '' ?><?= $verified ? ' hidden' : '' ?> data-remaining-ms="<?= isset($deadline) ? max(0, (int)(($deadline-microtime(true))*1000)) : '' ?>"
      data-pin-verified="<?= $verified ? '1' : '0' ?>" data-reset-url="<?= esc(base_url($base . 'check-in/reset'), 'attr') ?>"
      data-timeout-ms="<?= \App\Controllers\Kiosk::PATIENT_IDLE_SECONDS * 1000 ?>"
      data-activity-url="<?= esc(base_url($base . 'activity'), 'attr') ?>" data-activity-key="<?= esc($sessionId, 'attr') ?>">
@@ -37,7 +37,7 @@ $sessionId = $activity_key ?? '';
                 <img src="<?= esc(preg_match('~^https?://~', $logo) ? $logo : base_url(ltrim($logo, '/')), 'attr') ?>"
                      referrerpolicy="no-referrer" alt="">
             <?php else: ?>
-                <bdi dir="ltr" class="kiosk-brand-mark">denta+</bdi>
+                <bdi dir="ltr" class="kiosk-brand-mark"><?php require APPPATH . 'Views/layouts/partials/studio_mark.php'; ?>denta<span>+</span></bdi>
             <?php endif ?>
             <bdi><?= esc($clinicName) ?></bdi>
         </div>

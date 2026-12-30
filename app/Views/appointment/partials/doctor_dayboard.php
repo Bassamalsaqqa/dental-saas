@@ -71,12 +71,18 @@ if ($legacyAppointments) {
 $canRead = $v4Can('appointments','view');
 $canBook = $v4Can('appointments','create');
 $canEdit = $v4Can('appointments','edit');
+$boardRooms = !empty($allow_room_view) ? ($bookingContext['rooms'] ?? []) : [];
 $returnTarget = $calendar_return ?? 'appointment/calendar?date='.$chosenDay;
 ?>
 <section class="doctor-dayboard-container" data-doctor-dayboard="1" data-chosen-day="<?= esc($chosenDay,'attr') ?>">
     <header>
-        <h2><?= esc(lang('DoctorScheduling.doctorDayboard')) ?> · <bdi><?= esc(formatDate($chosenDay)) ?></bdi></h2>
-        <span><?= count($activeDoctors) ?> <?= esc(lang('DoctorScheduling.dayboardAllDoctors')) ?></span>
+        <h2><span id="dayboard-heading" data-board-heading><?= esc(lang('DoctorScheduling.visitsByDoctor')) ?></span> · <bdi><?= esc(formatDate($chosenDay)) ?></bdi></h2>
+        <?php if ($boardRooms): ?>
+            <div class="dayboard-switch" role="group" aria-labelledby="dayboard-heading" hidden>
+                <button type="button" aria-pressed="true" data-group="doctor" data-heading="<?= esc(lang('DoctorScheduling.visitsByDoctor'), 'attr') ?>"><?= esc(lang('Studio.calendarByDoctor')) ?></button>
+                <button type="button" aria-pressed="false" data-group="room" data-heading="<?= esc(lang('DoctorScheduling.visitsByRoom'), 'attr') ?>"><?= esc(lang('DoctorScheduling.byRoom')) ?></button>
+            </div>
+        <?php endif ?>
     </header>
     <?php if (empty($appointments) && !empty($calendar_filtered)): ?>
         <p class="form-notice"><?= esc(lang('Studio.emptyList')) ?></p>
@@ -107,7 +113,7 @@ $returnTarget = $calendar_return ?? 'appointment/calendar?date='.$chosenDay;
                         $path = 'appointment/'.(int)$visit['id'];
                         $roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($visit);
                         ?>
-                        <article class="doctor-visit">
+                        <article class="doctor-visit" data-room-id="<?= (int) ($visit['room_id'] ?? 0) ?>" data-start="<?= esc($visit['appointment_time'] ?? '', 'attr') ?>">
                             <?php if ($canRead): ?>
                                 <a href="<?= esc(workflow_context_url($path,$returnTarget),'attr') ?>">
                             <?php else: ?>
@@ -121,6 +127,7 @@ $returnTarget = $calendar_return ?? 'appointment/calendar?date='.$chosenDay;
                             <p>
                                 <bdi dir="ltr"><?= esc($visit['patient_number'] ?? $visit['phone'] ?? '') ?></bdi>
                                 <span><?= (int)($visit['duration'] ?? 30) ?> <?= esc(lang('UI.patientMinutes')) ?></span>
+                                <?php if ($boardRooms): ?><bdi data-visit-doctor hidden><?= esc($legacy ? $doctor['name'] : \App\Libraries\ProviderDisplayLabel::forOption($doctor['user_id'], $doctor['name'])) ?></bdi><?php endif ?>
                                 <?php if ($roomLabel): ?><bdi><?= esc($roomLabel) ?></bdi><?php endif ?>
                             </p>
                             <?php if ($legacy): ?>
@@ -139,4 +146,28 @@ $returnTarget = $calendar_return ?? 'appointment/calendar?date='.$chosenDay;
             </section>
         <?php endforeach ?>
     </div>
+    <?php if ($boardRooms): $roomNames = array_count_values(array_column($boardRooms, 'name')); ?>
+        <div class="doctor-dayboard-track" data-room-track hidden>
+            <?php foreach (array_merge($boardRooms, [
+                ['id'=>0, 'name'=>lang('DoctorScheduling.noCurrentRoom')],
+                ['id'=>'historical', 'name'=>lang('DoctorScheduling.otherRoom')],
+            ]) as $room):
+                $roomId = (int) $room['id'];
+                $roomName = $roomId && ($roomNames[$room['name']] ?? 0) > 1 ? '#'.$roomId.' - '.$room['name'] : $room['name']; ?>
+                <section class="doctor-dayboard-column" data-board-room="<?= $room['id'] === 'historical' ? 'historical' : $roomId ?>">
+                    <header>
+                        <h3><bdi><?= esc($roomName) ?></bdi> · <bdi data-room-count></bdi></h3>
+                        <?php if ($canBook && $roomId > 0): ?>
+                            <button type="button" class="button secondary" data-booking-create-open hidden>
+                                <?= esc(lang('DoctorScheduling.newBooking')) ?>
+                            </button>
+                        <?php endif ?>
+                    </header>
+                    <div class="doctor-visits">
+                        <p class="doctor-empty"><?= esc(lang('Studio.emptyList')) ?></p>
+                    </div>
+                </section>
+            <?php endforeach ?>
+        </div>
+    <?php endif ?>
 </section>

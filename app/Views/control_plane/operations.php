@@ -70,7 +70,7 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 </h2>
 </header>
 <div class="platform-health-list">
-<?php foreach($healthChecks as $check):$ok=!empty($check['status']);$label=(string)($check['label']??'');$detail=(string)($check['detail']??'');$probeUnavailable=!$ok&&str_contains($detail,'Call to undefined method'); ?>
+<?php foreach($healthChecks as $check):$ok=!empty($check['status']);$label=(string)($check['label']??'');$detail=(string)($check['detail']??''); ?>
 <article class="platform-health-item <?= $ok?'':'platform-health-item--attention' ?>">
 <span class="platform-health-symbol">
 <?= $studioIcon($ok?'check':'help') ?>
@@ -79,23 +79,9 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 <h3>
 <?= esc(isset($healthLabels[$label])?lang('Studio.'.$healthLabels[$label]):$label) ?>
 </h3>
-<?php if($probeUnavailable): ?>
-<p>
-<?= esc(lang('Studio.platformProbeUnavailable')) ?>
-</p>
-<section class="platform-probe-detail">
-<h3 class="section-heading">
-<?= esc(lang('Studio.platformTechnicalDetail')) ?>
-</h3>
-<p>
-<?= esc($detail) ?>
-</p>
-</section>
-<?php else: ?>
 <p>
 <?= esc(isset($healthDetails[$detail])?lang('Studio.'.$healthDetails[$detail]):$detail) ?>
 </p>
-<?php endif; ?>
 </div>
 <strong>
 <?= esc(lang('Studio.'.($ok?'platformCheckPassed':'platformCheckFailed'))) ?>

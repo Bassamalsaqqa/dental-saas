@@ -29,7 +29,6 @@ foreach (['pending','in_progress','completed','needs_attention'] as $status) {
 $fdi = [];
 for ($i = 1; $i <= 32; ++$i) $fdi[$i] = ChartEvidence::secondary($i);
 $terms = ['terms_conditions'=>'TermsConditions', 'payment_terms'=>'PaymentTerms', 'duration_plan'=>'Duration', 'notes'=>'Notes'];
-$termsSet = array_filter(array_keys($terms), static fn($name) => ($contract[$name] ?? '') !== '');
 $selectedCurrency = $contract['currency'] ?? $base_currency;
 ?>
 <?= $this->extend('layouts/studio') ?>
@@ -152,8 +151,8 @@ $selectedCurrency = $contract['currency'] ?? $base_currency;
 <?= esc($contract['cost_details'] ?? '') ?></textarea>
         </div>
     </section>
-    <details class="form-section" <?= $termsSet ? 'open' : '' ?>>
-        <summary><?= $cb('Terms') ?></summary>
+    <section class="form-section">
+        <header><h2><?= $cb('Terms') ?></h2></header>
         <div class="contract-build-terms">
             <?php foreach ($terms as $name=>$key): ?>
             <div class="form-field">
@@ -165,7 +164,7 @@ $selectedCurrency = $contract['currency'] ?? $base_currency;
             </div>
             <?php endforeach ?>
         </div>
-    </details>
+    </section>
     <div id="draft-problem" tabindex="-1" class="form-notice form-notice--error" role="alert"
         data-context-changed="<?= esc(lang('Studio.submissionChanged'), 'attr') ?>" hidden>
         <p></p>

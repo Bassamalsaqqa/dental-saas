@@ -419,49 +419,65 @@ class Patient extends BaseController
 
     private function registrationSaved(int $patientId)
     {
-        if ($this->request->isAJAX()) {
+        // The registration has committed. A failed handoff must neither grant access nor invite a second save.
+        $bookRequested = $this->request->getPost('post_submit_action') === 'save_and_book';
+        $ajax = $this->request->isAJAX();
+        $returnTo = $ajax ? null : $this->registrationReturnTo($this->request->getPost('return_to'));
+        [$path, $query] = array_pad(explode('?', (string) $returnTo, 2), 2, '');
+        $bookingOrigin = in_array(rtrim($path, '/'), ['appointment/create', 'appointments/create'], true);
+        try {
+            $canView = $this->hasPermission('patients', 'view');
+            // Quick intake also offers booking after Save only, including from a nested dialog.
+            $canBook = ($ajax || !$canView || $bookRequested || $bookingOrigin)
+                && $this->hasPermission('appointments', 'create');
+            if (!$canView && $canBook) {
+                \App\Libraries\BookingPatient::rememberRegistration($patientId);
+            }
+        } catch (\Throwable) {
+            $canView = $canBook = false;
+            log_message('error', 'Patient saved without navigation permissions: event=PATIENT_REGISTRATION_HANDOFF_FAILED');
+        }
+        if ($ajax) {
             return $this->response->setJSON([
                 'success' => true,
                 'message' => lang('Studio.patientCreatedInPlace'),
+                'can_book' => $canBook,
+                'can_view_patient' => $canView,
                 'registration_key' => PatientRegistrationKey::issue(),
                 'patient_id' => $patientId,
                 'csrf_token' => csrf_hash()
             ]);
         }
 
-        $returnTo = $this->registrationReturnTo($this->request->getPost('return_to'));
-
-        $postSubmitAction = (string) $this->request->getPost('post_submit_action');
-        if ($postSubmitAction === 'save_and_book') {
-            if ($this->hasPermission('appointments', 'create')) {
-                $booking = 'appointment/create?patient_id=' . $patientId . '&return_to='
-                    . ($this->hasPermission('patients', 'view') ? 'patient/' . $patientId : 'dashboard');
-                // Only schedule preferences may follow a new patient into booking.
-                [$path, $query] = array_pad(explode('?', (string) $returnTo, 2), 2, '');
-                if (in_array($path, ['appointment/create', 'appointments/create'], true)) {
-                    parse_str($query, $preferences);
-                    foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id'] as $field) {
-                        if (is_string($preferences[$field] ?? null)) {
-                            $booking .= '&' . $field . '=' . rawurlencode($preferences[$field]);
-                        }
-                    }
-                }
-                return $this->redirectAfterWorkflow(
-                    $booking,
-                    self::REGISTRATION_RETURNS,
-                    null,
-                    false
-                )
-                    ->with('success', lang('Studio.noticePatientAddedBook'));
-            }
-
-            // The posted destination may be the booking page that is no longer available.
-            $destination = $this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'patient/create';
+        // Save only can also return to the booking page that opened the full intake form.
+        if (!$canBook && ($bookRequested || $bookingOrigin)) {
+            $destination = $canView ? 'patient/' . $patientId : 'patient/create';
             return $this->redirectAfterWorkflow($destination, [], null, false)
                 ->with('success', lang('Studio.noticePatientAddedNoBooking'));
         }
 
-        if (!$this->hasPermission('patients', 'view')
+        if ($bookRequested) {
+            $booking = 'appointment/create?patient_id=' . $patientId . '&return_to='
+                . ($canView ? 'patient/' . $patientId : 'dashboard');
+            // Only schedule preferences may follow a new patient into booking.
+            if ($bookingOrigin) {
+                parse_str($query, $preferences);
+                foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id', 'room_id'] as $field) {
+                    if (is_string($preferences[$field] ?? null)) {
+                        $booking .= '&' . $field . '=' . rawurlencode($preferences[$field]);
+                    }
+                }
+            }
+            return $this->redirectAfterWorkflow(
+                $booking,
+                self::REGISTRATION_RETURNS,
+                null,
+                false
+            )
+                ->with('success', lang('Studio.noticePatientAddedBook'));
+        }
+
+        if (!$canView
             && ($returnTo === null || preg_match('~^patients?(?:[/?]|$)~', $returnTo))) {
             $returnTo = 'patient/create';
         }
@@ -502,8 +518,7 @@ class Patient extends BaseController
         $attempt = $this->request->getPost('registration_key');
         $contract = $this->request->getPost('registration_contract');
         $stage = $this->request->getPost('booking_only');
-        if ($stage !== null && ($stage !== '1' || !$this->request->isAJAX() || $contract !== 'issued'
-            || !$this->hasPermission('appointments', 'create') || !$this->hasPermission('patients', 'view'))) {
+        if ($stage !== null && ($stage !== '1' || !$this->request->isAJAX() || $contract !== 'issued')) {
             return $this->unresolvedRegistration();
         }
         if ($contract !== null && ($contract !== 'issued' || $attempt === null)) {
@@ -534,6 +549,13 @@ class Patient extends BaseController
             if (!PatientRegistrationKey::pending($attempt)) {
                 return $this->unresolvedRegistration();
             }
+        }
+
+        // A fresh staged intake has made no write. Preserve the uncertain result for missing or replayed keys.
+        if ($stage === '1' && (!$this->hasPermission('appointments', 'create') || !$this->hasPermission('patients', 'view'))) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'success' => false, 'code' => 'booking_access_changed', 'message' => lang('Studio.patientIntakeDenied'),
+            ]);
         }
 
         $db = null;
@@ -1098,7 +1120,7 @@ class Patient extends BaseController
         $access = $permissions->readPermissions($ledgerActor, [
             'remove'=>['patients','delete'], 'edit'=>['finance','edit'],
             'finance'=>['finance','view'], 'balance'=>['finance','patient_balance'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
-            'examine'=>['examinations','create'], 'book'=>['appointments','create'],
+            'examine'=>['examinations','create'], 'examHistory'=>['examinations','view'], 'book'=>['appointments','create'],
         ], patientFinance: true);
         $canViewFinance = $access['finance'];
         $canCreateFinance = $access['bill'];
@@ -1117,7 +1139,9 @@ class Patient extends BaseController
         }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $teamEarnings = $canViewFinance && ($access['teamView'] ?? $permissions->maySeeTeamEarnings($ledgerActor));
-        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance, $teamEarnings);
+        $historyService = new \App\Services\PatientWorkspaceHistoryService(
+            $historyDb, $canViewFinance, $teamEarnings, $access['examHistory']
+        );
         $historyLimit = 100;
         $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
         $historyPages = [];
@@ -1125,6 +1149,7 @@ class Patient extends BaseController
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
                 // The ledger has its own chronology. Load clinical pages when their tab opens.
                 if ($ledgerLoaded) break;
+                if ($section === 'examinations' && !$access['examHistory']) continue;
                 // A complete timeline already contains each section in its canonical order.
                 if ($type !== null && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null) {
                     $historyPages[$section] = [
@@ -1248,6 +1273,11 @@ class Patient extends BaseController
             if ($ledgerLoaded) $patientAccount['allocation_targets'] = $targets;
         }
         unset($moneyTrail['receipt_children']);
+        // The registry resolves the opaque selection under the current actor and clinic.
+        $listRef = $this->request->getGet('list_ref');
+        $listReturn = is_string($listRef) && preg_match('/^[a-f0-9]{32}$/D', $listRef)
+            ? 'patients?list_ref=' . $listRef . '&row=' . (int) $id
+            : null;
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
@@ -1322,7 +1352,7 @@ class Patient extends BaseController
                 (int) $id,
                 $whatsAppIdentity ?? []
             ),
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'patients')
+            'return_to' => $listReturn ?? \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'patients')
                 ?? $this->sanitizeInternalReturnTo(
                 $this->request->getGet('return_to'),
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']

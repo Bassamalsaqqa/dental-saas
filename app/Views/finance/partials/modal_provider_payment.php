@@ -19,7 +19,7 @@
                           data-allocation-reference="<?= \App\Services\FinanceSettlementRequestService::allocationReference($providerPayout) ?>"
                           data-url="<?= esc(base_url('finance/payouts/' . (int) $providerPayout['id'] . '/payments')) ?>" data-finance-modal-close="<?= esc($providerPayoutModalId) ?>">
                         <?= csrf_field() ?>
-<div class="finance-task-body">
+<div class="finance-task-body" tabindex="-1">
 <div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(workflow_context_url('finance/'.(int) $finance['id'], $return_to ?? null).'#provider-allocation-'.(int) $providerPayout['id'], 'attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
                         <div >
                             <div >

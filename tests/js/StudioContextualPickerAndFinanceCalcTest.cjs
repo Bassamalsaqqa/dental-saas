@@ -16,8 +16,14 @@ for (const editing of [false,true]) {
   const inputs = {'select[name=payment_status]':status, '#expenseLiquidityAccount':account,
     '#expenseLiquidityAccountField':{}, '[data-expense-paid-amount]':{}};
   const form = Object.assign(new EventTarget(), {dataset:{}, hasAttribute:key=>editing && key==='data-expense-edit',
-    elements:{payment_method:method,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
-  const document = {querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
+    elements:{payment_method:method,liquidity_account:account,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
+  const source = {classList:{remove() {}}}, warning = {}, checkSource = {};
+  account.closest = () => source;
+  const hints = {
+    dataset:{expenseFunding:JSON.stringify({cash:'safe_cash',bank_transfer:'bank',card:'bank',check:'bank'})},
+    closest:()=>form, querySelector:key=>key==='[data-check-source]' ? checkSource : warning
+  };
+  const document = {querySelectorAll:key=>key==='[data-expense-funding]' ? [hints] : [], querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
   vm.runInNewContext(fs.readFileSync(path.join(root,'public/assets/js/studio-finance-entry.js'),'utf8'),{window:{},document});
   function select(input,value,expected) {
     input.value=value;
@@ -29,7 +35,10 @@ for (const editing of [false,true]) {
   select(method,'cash','safe_cash');
   select(method,'card','bank');
   select(account,'undeposited_checks','undeposited_checks');
+  assert.equal(warning.hidden,false);
   select(method,'check','undeposited_checks');
+  assert.equal(warning.hidden,true);
+  assert.equal(checkSource.hidden,false);
   select(account,'','bank');
   select(status,'pending','');
   assert.equal(wrapper.hidden,true);
@@ -49,7 +58,8 @@ for (const editing of [false,true]) {
   const supplier = new EventTarget();
   const category = new EventTarget();
   const employee = new EventTarget();
-  const payee = { value: 'Manual vendor', dataset: {} };
+  const manual = {};
+  const payee = { value: 'Manual vendor', dataset: {}, closest: s => s === '.form-field' ? manual : null };
   category.value = 'rent';
   supplier.value = '7';
   supplier.selectedOptions = [{ textContent: 'Clinic supplies' }];
@@ -59,7 +69,7 @@ for (const editing of [false,true]) {
     querySelector: key => key === '[data-employee-selection]' ? {} : null,
     hasAttribute: () => false,
   });
-  const document = { querySelector: key => key === '[data-studio-finance-entry]' ? form :
+  const document = { querySelectorAll: () => [], querySelector: key => key === '[data-studio-finance-entry]' ? form :
     key === '#finance-entry-labels' ? { textContent: '{}' } : null };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public/assets/js/studio-finance-entry.js'), 'utf8'), { window: {}, document });
   assert.equal(payee.value, 'Clinic supplies');
@@ -73,9 +83,12 @@ for (const editing of [false,true]) {
   category.dispatchEvent(new Event('change'));
   assert.equal(supplier.disabled, true);
   assert.equal(payee.disabled, true);
+  assert.equal(manual.hidden,true);
   employee.value = '';
   employee.dispatchEvent(new Event('change'));
   assert.equal(payee.required, true);
+  assert.equal(manual.hidden,false);
+  assert.equal(payee.value,'Manual vendor');
 }
 
 class MockClassList {
@@ -206,6 +219,7 @@ class MockNode {
       if (s === '[data-create-discard]') return this.hasAttribute('data-create-discard');
       if (s === '[data-create-success]') return this.hasAttribute('data-create-success');
       if (s === '[data-create-reconcile]') return this.hasAttribute('data-create-reconcile');
+      if (s === '[data-intake-instructions]') return this.hasAttribute('data-intake-instructions');
       if (s === '[data-intake-keep]') return this.hasAttribute('data-intake-keep');
       if (s === '[data-intake-discard]') return this.hasAttribute('data-intake-discard');
       if (s === '[data-intake-another]') return this.hasAttribute('data-intake-another');
@@ -911,7 +925,10 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
     const recordLink = new MockNode('a', { 'data-intake-record': '' });
     const anotherBtn = new MockNode('button', { 'data-intake-another': '' });
     success.append(savedNameNode, recordLink);
-    if (kind === 'patient') success.append(new MockNode('a', { 'data-intake-book': '' }));
+    if (kind === 'patient') {
+      dialog.append(new MockNode('div', { 'data-intake-instructions': '' }), new MockNode('h2', {id: 'intake-success-title'}));
+      success.append(new MockNode('a', { 'data-intake-book': '' }));
+    }
 
     const footer = new MockNode('footer');
     const fallbackLink = new MockNode('a', { href: 'https://example.test/appointment/create' });

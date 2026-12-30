@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClinicNotificationChannelModel;
 use App\Models\NotificationModel;
+use App\Models\NotificationAttemptModel;
 use App\Models\ClinicUserModel;
 use App\Models\PatientModel;
 use App\Services\PlanGuard;
@@ -32,10 +33,7 @@ class NotificationService
         if (!$original || (int) $original['clinic_id'] !== $clinicId) {
             throw new \RuntimeException('Notification not found.');
         }
-        if ($original['channel_type'] !== 'whatsapp') {
-            $this->assertRetryStatus($original);
-            return $this->enqueue(...$this->retryArguments($original, $actorUserId));
-        }
+        $channel = $original['channel_type'];
 
         // Serialize retries of this parent. A later failure is retried from its own ledger row.
         $db = \Config\Database::connect();
@@ -44,30 +42,30 @@ class NotificationService
         }
         try {
             $table = $db->escapeIdentifiers($db->prefixTable('notifications'));
-            $original = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND id = ? AND channel_type = 'whatsapp' FOR UPDATE",
-                [$clinicId, $notificationId])->getRowArray();
+            $original = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND id = ? AND channel_type = ? FOR UPDATE",
+                [$clinicId, $notificationId, $channel])->getRowArray();
             if (!$original || $db->table('notifications')->where([
                 'clinic_id' => $clinicId, 'parent_notification_id' => $notificationId,
             ])->countAllResults()) {
                 throw new \RuntimeException('Notification unavailable or already retried.');
             }
-            $attempt = $db->table('notification_attempts')->where([
-                'clinic_id' => $clinicId, 'notification_id' => $notificationId, 'channel_type' => 'whatsapp',
-            ])->orderBy('id', 'DESC')->get(1)->getRowArray();
-            if (($original['recipient_type'] ?? null) === 'patient' && !WhatsAppClient::PATIENT_TRANSPORT_ENABLED) {
+            $history = (new NotificationAttemptModel())->deliveryHistory($clinicId, [$notificationId])[$notificationId][$channel] ?? [];
+            $nextRetry = $history[0]['next_retry_at'] ?? null;
+            if ($channel === 'whatsapp' && ($original['recipient_type'] ?? null) === 'patient' && !WhatsAppClient::PATIENT_TRANSPORT_ENABLED) {
                 throw new \RuntimeException('Patient messaging is unavailable.');
             }
-            if (in_array($attempt['error_code'] ?? null, ['WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION'], true)
-                || ($attempt['status'] ?? null) === 'sending'
-                || in_array($original['failure_reason'] ?? '', ['WA_SEND_FAILED:WA_OUTCOME_UNKNOWN', 'WA_SEND_FAILED:WA_NETWORK_EXCEPTION'], true)) {
+            if (self::requiresDeliveryCheck($original, $history)) {
                 throw new \RuntimeException('Check delivery before sending again.');
             }
-            if ($attempt && $attempt['next_retry_at'] !== null && $attempt['next_retry_at'] > date('Y-m-d H:i:s')) {
+            if ($nextRetry !== null && $nextRetry > gmdate('Y-m-d H:i:s')) {
                 throw new \RuntimeException('Retry is not due yet.');
             }
             $this->assertRetryStatus($original);
+            if (!self::supportsTenantRetry($original, $history)) {
+                throw new \RuntimeException('This notification cannot be retried from the clinic ledger.');
+            }
             try {
-                $this->reserve($clinicId, 'whatsapp', 1);
+                $this->reserve($clinicId, $channel, 1);
             } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
                 // PlanGuard records standing, feature and quota denials before any charge or insert.
                 if ($db->transStatus() && $db->transCommit()) {
@@ -76,6 +74,9 @@ class NotificationService
                 throw new \RuntimeException('Unable to persist notification denial.', 0, $denial);
             }
             $result = $this->recordRecipients(...$this->retryArguments($original, $actorUserId));
+            if ($result['pending'] !== 1) {
+                throw new \RuntimeException('Retry blocked. Check the channel and recipient.');
+            }
             if (count($result['notification_ids']) !== 1 || !$db->transStatus() || !$db->transCommit()) {
                 throw new \RuntimeException('Unable to record notification retry.');
             }
@@ -88,9 +89,52 @@ class NotificationService
         }
     }
 
+    /** A later failure does not cancel a prior send or settle an unknown outcome. */
+    public static function requiresDeliveryCheck(array $notification, array $history = []): bool
+    {
+        $email = ($notification['channel_type'] ?? '') === 'email';
+        $reason = (string) ($notification['failure_reason'] ?? '');
+        $uncertain = static fn(string $code): bool =>
+            ($email && in_array(explode(':', $code, 2)[0], ['SMTP_EXCEPTION', 'SMTP_SEND_FAILED', 'SMTP_OUTCOME_UNKNOWN'], true))
+            || in_array($code, ['WA_OUTCOME_UNKNOWN', 'WA_NETWORK_EXCEPTION', 'DISPATCH_OUTCOME_UNKNOWN'], true);
+        if ($uncertain(str_starts_with($reason, 'WA_SEND_FAILED:') ? substr($reason, strlen('WA_SEND_FAILED:')) : $reason)) {
+            return true;
+        }
+        foreach ($history as $attempt) {
+            $status = $attempt['status'] ?? '';
+            if ($status === 'sending' || $uncertain((string) ($attempt['error_code'] ?? ''))) {
+                return true;
+            }
+            if (in_array($status, ['sent', 'delivered', 'read'], true)
+                && !in_array($notification['status'] ?? '', ['sent', 'delivered', 'read'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A platform test requires its own operator review. SMS has no dispatcher. */
+    public static function supportsTenantRetry(array $notification, array $history = []): bool
+    {
+        if (!self::retryableStatus($notification) || self::requiresDeliveryCheck($notification, $history)) {
+            return false;
+        }
+        $channel = $notification['channel_type'] ?? '';
+        $type = $notification['recipient_type'] ?? '';
+        // The WhatsApp driver has no staff directory. Operator tests require
+        // a new platform review and cannot be sent from the clinic ledger.
+        return ($channel === 'email' && in_array($type, ['user', 'patient'], true))
+            || ($channel === 'whatsapp' && $type === 'patient' && WhatsAppClient::PATIENT_TRANSPORT_ENABLED);
+    }
+
+    private static function retryableStatus(array $notification): bool
+    {
+        return in_array($notification['status'] ?? '', ['failed', 'blocked'], true);
+    }
+
     private function assertRetryStatus(array $original): void
     {
-        if (!in_array($original['status'], ['failed', 'blocked'], true)) {
+        if (!self::retryableStatus($original)) {
             throw new \RuntimeException('Cannot retry notification with status: ' . $original['status']);
         }
     }
@@ -192,8 +236,8 @@ class NotificationService
                 $id = $recipient['id'] ?? null;
 
                 if ($type === 'user') {
-                    // Check if user belongs to clinic
-                    if (!$id || !$this->clinicUserModel->isUserInClinic($clinicId, $id)) {
+                    if ((!is_int($id) && !is_string($id)) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)
+                        || !$this->clinicUserModel->notificationRecipient($clinicId, (int) $id)) {
                         $status = 'blocked';
                         $reason = 'RECIPIENT_USER_NOT_IN_CLINIC';
                     }

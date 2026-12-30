@@ -230,6 +230,11 @@ final class TreatmentProcedureIntegrationServiceTest extends CIUnitTestCase
                 return false;
             }
 
+            public function query(string $sql, $binds = null, bool $setEscapeFlags = true, string $queryClass = '')
+            {
+                return $this->inner->query($sql, $binds, $setEscapeFlags, $queryClass);
+            }
+
             public function table($tableName)
             {
                 if ($tableName === 'settings') {

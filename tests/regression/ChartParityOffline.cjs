@@ -32,6 +32,7 @@ async function check(page, locale, surface, round) {
                 [el.getAttribute('d'),getComputedStyle(el).fill,el.checkVisibility({opacityProperty:true,visibilityProperty:true})]),
                 label:group.querySelector('.tooth-hit')?.getAttribute('aria-label'),
                 secondary:history?.cells[1]?.textContent,
+                position:document.querySelector('article[data-tooth="'+key+'"] [data-chart-position]')?.textContent,
                 printed:document.querySelector('article[data-tooth="'+key+'"] h3 bdi')?.textContent};
         }).sort((a,b) => a.key-b.key);
     }, svg);
@@ -49,7 +50,13 @@ async function check(page, locale, surface, round) {
         const secondary = [11,21,31,41][Math.floor(i/8)] + i%8;
         const label = key+' (FDI '+secondary+')';
         if (surface === 'history') assert.equal(row.secondary,String(secondary),context);
-        if (surface === 'print') assert.equal(row.printed,label,context);
+        if (surface === 'print') {
+            assert.equal(row.printed,label,context);
+            const positions = locale === 'ar'
+                ? ['علوي أيمن','علوي أيسر','سفلي أيسر','سفلي أيمن']
+                : ['Upper right','Upper left','Lower left','Lower right'];
+            assert.equal(row.position,positions[Math.floor(i/8)],context);
+        }
         if (['full','visit'].includes(surface)) assert.ok(row.label?.includes(' '+label+' ·'),context);
     }
 }

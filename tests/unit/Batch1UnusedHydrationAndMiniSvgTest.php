@@ -37,6 +37,7 @@ final class TestableBatch1FinanceController extends Finance
     public array $capturedView = [];
 
     public function __construct(
+        SQLite3Connection $db,
         FinanceModel $financeModel,
         FinancePaymentModel $financePaymentModel,
         FileAttachmentModel $attachmentModel,
@@ -46,6 +47,7 @@ final class TestableBatch1FinanceController extends Finance
         WhatsAppWorkflowService $whatsAppWorkflowService,
         IncomingRequest $request
     ) {
+        $this->db = $db;
         $this->financeModel = $financeModel;
         $this->financePaymentModel = $financePaymentModel;
         $this->attachmentModel = $attachmentModel;
@@ -330,7 +332,9 @@ PHP;
         $planGuard->method('isFeatureEnabled')->willReturn(false);
 
         $whatsApp = $this->createMock(WhatsAppWorkflowService::class);
+        $this->memoryDb = new SQLite3Connection(['database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true]);
         $controller = new TestableBatch1FinanceController(
+            $this->memoryDb,
             $financeModel,
             $paymentModel,
             $attachmentModel,
@@ -646,6 +650,13 @@ PHP;
     public function testDirectoryChecksEachPermissionOnceAndSkipsDeniedSources(): void
     {
         $actual = $this->runCliScript(<<<'PHP'
+final class Batch1TeamEarningsSpy {
+    public function maySeeTeamEarnings(int $actor, string $action = 'view'): bool {
+        $GLOBALS['checks'][] = ['teamEarnings', $actor, $action];
+        return in_array('teamEarnings', $GLOBALS['allowed'], true);
+    }
+}
+class_alias(Batch1TeamEarningsSpy::class, \App\Services\PermissionService::class);
 function has_permission($module, $action) {
     $GLOBALS['checks'][] = [$module, $action];
     return in_array($module, $GLOBALS['allowed'], true);
@@ -653,7 +664,7 @@ function has_permission($module, $action) {
 require $_BATCH1_ROOT . '/system/Test/bootstrap.php';
 helper('url');
 \Config\Services::injectMock('session', new class {
-    public function get($key) { return $key === 'active_clinic_id' ? 7 : null; }
+    public function get($key) { return ['active_clinic_id' => 7, 'user_id' => 23][$key] ?? null; }
 });
 $directory = new class extends \App\Controllers\Providers {
     public function __construct() {
@@ -685,7 +696,8 @@ $directory = new class extends \App\Controllers\Providers {
             if ($row['type'] === 'clinical_provider' && ($row['show_link'] !== false || $row['link'] !== null)) {
                 throw new RuntimeException('Unexpected staff profile link');
             }
-            if ($row['type'] === 'supplier' && !in_array('finance', $GLOBALS['allowed'], true)) {
+            if ($row['type'] === 'supplier' && (!in_array('finance', $GLOBALS['allowed'], true)
+                || !in_array('teamEarnings', $GLOBALS['allowed'], true))) {
                 if ($row['outstanding'] !== null || $row['outstanding_label'] !== '—' || $row['activity_count'] !== 0) {
                     throw new RuntimeException('Inventory-only balance disclosure');
                 }
@@ -698,8 +710,18 @@ $directory = new class extends \App\Controllers\Providers {
     }
 };
 $out = [];
-foreach ([[[], '', ''], [['inventory'], '', ''], [['finance'], '', 'none'], [['finance'], 'supplier', ''], [['inventory'], 'clinical_provider', ''],
-          [['finance','inventory'], 'clinical_provider', 'Doc'], [['finance','inventory'], '', '']] as [$allowed, $type, $search]) {
+foreach ([
+    [[], '', ''],
+    [['inventory'], '', ''],
+    [['inventory', 'teamEarnings'], '', ''],
+    [['finance'], '', ''],
+    [['finance', 'inventory'], '', ''],
+    [['finance', 'teamEarnings'], '', 'none'],
+    [['finance', 'teamEarnings'], 'supplier', ''],
+    [['inventory'], 'clinical_provider', ''],
+    [['finance', 'inventory', 'teamEarnings'], 'clinical_provider', 'Doc'],
+    [['finance', 'inventory', 'teamEarnings'], '', ''],
+] as [$allowed, $type, $search]) {
     $checks = $sources = [];
     $out[] = [$directory->page($type, $search), $checks, $sources];
 }
@@ -708,14 +730,18 @@ $out[] = $directory->page('', '', -1);
 echo json_encode($out);
 PHP);
         $permissions = [['inventory', 'view'], ['finance', 'view']];
+        $teamChecks = [...$permissions, ['teamEarnings', 23, 'view']];
         self::assertSame([
             [[403, 0, 0, 0], $permissions, []],
             [[200, 100, 100, 5], $permissions, [['suppliers', 7, false]]],
-            [[200, 1, 0, 0], $permissions, [['doctors', 7]]],
+            [[200, 100, 100, 5], $permissions, [['suppliers', 7, false]]],
+            [[403, 0, 0, 0], $teamChecks, []],
+            [[200, 100, 100, 5], $teamChecks, [['suppliers', 7, false]]],
+            [[200, 1, 0, 0], $teamChecks, [['doctors', 7]]],
+            [[200, 0, 0, 0], $teamChecks, []],
             [[200, 0, 0, 0], $permissions, []],
-            [[200, 0, 0, 0], $permissions, []],
-            [[200, 1, 1, 1], [...$permissions, ['users', 'view']], [['doctors', 7]]],
-            [[200, 101, 101, 5], $permissions, [['suppliers', 7, true], ['doctors', 7]]],
+            [[200, 1, 1, 1], [...$teamChecks, ['users', 'view']], [['doctors', 7]]],
+            [[200, 101, 101, 5], $teamChecks, [['suppliers', 7, true], ['doctors', 7]]],
             [['supplier', 100, 10], ['clinical_provider', 2, 0]],
             [['clinical_provider', 2, 0]],
         ], $actual);
@@ -785,10 +811,12 @@ $render = static function (string $view, array $data): string {
     $renderer = \Config\Services::renderer(APPPATH . 'Views/', null, false);
     $renderer->setData($data);
     $html = $renderer->render($view);
-    // Only the generated request keys vary between otherwise identical finance forms.
+    // Keep field names and markup exact. Only generated form identities vary.
     if ($view === 'finance/index') {
-        $html = preg_replace('/name="checkout_request_key" value="[a-f0-9]{48}"/', 'name="checkout_request_key" value="FIXED_KEY"', $html);
+        $html = preg_replace('/(name="(?:checkout_request_key|request_key)" value=")[a-f0-9]{48}"/', '$1FIXED_KEY"', $html);
         $html = preg_replace('/name="print_request" value="[a-f0-9]{32}"/', 'name="print_request" value="FIXED_KEY"', $html);
+    } elseif ($view === 'dashboard/index') {
+        $html = preg_replace('/name="registration_key" value="[a-f0-9]{32}"/', 'name="registration_key" value="FIXED_KEY"', $html);
     }
     // The missing-resource setup link is unique to each render.
     return preg_replace('/(resume_booking(?:=|&#x3D;))[a-f0-9]{48}/i', '${1}FIXED_KEY', $html);

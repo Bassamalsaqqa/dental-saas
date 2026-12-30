@@ -29,7 +29,7 @@ namespace {
     function asset_version(string $file): string { return 'fixture'; }
     function session(string $key): mixed { return $GLOBALS['flash'][$key] ?? null; }
     function clinic_review_label(int $id, string $label): string { return "#$id $label"; }
-    function base_url(string $path): string { return '/' . $path; }
+    function base_url(string $path): string { return (defined('CLINIC_SCREEN') ? 'http://127.0.0.1:57526/' : '/') . $path; }
     function csrf_field(): string { return '<input type="hidden" name="csrf" value="fixture">'; }
     function esc(mixed $value, string $context = 'html'): string {
         return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -38,6 +38,7 @@ namespace {
         global $messages, $reviewMessages, $statusMessages;
         if (str_starts_with($key, 'ClinicStatus.')) return $statusMessages[substr($key, 13)] ?? $key;
         if (str_starts_with($key, 'SubscriptionReview.')) return $reviewMessages[substr($key, 19)] ?? $key;
+        if (str_starts_with($key, 'UI.')) return $GLOBALS['ui'][substr($key, 3)] ?? $key;
         return str_starts_with($key, 'Studio.') ? ($messages[substr($key, 7)] ?? $key) : $key;
     }
     function check(bool $pass, string $description): void {
@@ -49,8 +50,9 @@ namespace {
         public function extend(string $name): void {}
         public function section(string $name): void {}
         public function endSection(): void {}
-        public function render(array $rows, bool $available = true, ?string $status = 'paused', array $additional = [], ?array $platformOutcome = null): string
+        public function render(array $rows, bool $available = true, ?string $status = 'paused', array $additional = [], ?array $platformOutcome = null, bool $support = false): string
         {
+            $can_review = $can_impersonate = $support;
             $wa_editor = ['revision'=>str_repeat('a',64), 'readable'=>false];
             $clinic = ['id'=>23, 'name'=>'Clinic <A>', 'status'=>'active', 'uuid'=>'fixture', 'slug'=>'clinic'];
             $plan_name = 'Original <B>';
@@ -76,6 +78,16 @@ namespace {
             'currency'=>$unit, 'total_amount'=>$amount, 'status'=>$status];
     }
 
+    if (($argv[1] ?? '') === '--screen') {
+        define('CLINIC_SCREEN', true);
+        $locale = ($argv[2] ?? '') === 'ar' ? 'ar' : 'en';
+        $messages = require APPPATH . "Language/$locale/Studio.php";
+        $reviewMessages = require APPPATH . "Language/$locale/SubscriptionReview.php";
+        $statusMessages = require APPPATH . "Language/$locale/ClinicStatus.php";
+        $ui = require APPPATH . "Language/$locale/UI.php";
+        echo (new ClinicDetailFixture())->render([invoice(1, 'ILS', '125.00', 'overdue')], true, 'active', support: ($argv[3] ?? '') === 'support');
+        exit;
+    }
     $rows = [
         invoice(1, 'ILS', '12.01', 'overdue'), invoice(2, 'EUR', '8.50', 'paid'),
         invoice(3, null, '6.78', 'overdue'), invoice(4, '<x>', '5.00', 'paid'),
@@ -145,7 +157,7 @@ namespace {
             'section'=>'subscription', 'retryOperation'=>'start', 'saved'=>false, 'message'=>$reviewMessages['retry'],
         ]);
         check(str_contains($retry, 'role="alert">'.esc($reviewMessages['retry']))
-            && str_contains($retry, '<details class="clinic-advanced" open>')
+            && str_contains($retry, '<div class="clinic-advanced">') && !str_contains($retry, '<details')
             && str_contains($retry, esc($reviewMessages['replaced']))
             && str_contains($retry, 'Second &lt;C&gt;') && str_contains($retry, esc($messages['pcState_expired']))
             && !str_contains($retry, $token[1]), "$locale reopen with changed terms and a fresh review");
@@ -204,11 +216,11 @@ namespace {
         $large = array_fill(0, 101, invoice(10, 'JOD', '999999999999.99', 'sent'));
         check(str_contains($fixture->render($large), 'JOD 100,999,999,999,998.99'), 'Exact sum above 2^53 cents');
         $unknown = $fixture->render([invoice(11, ' ', '4.00', 'draft'), invoice(12, null, '3.00', 'draft')]);
-        check(!str_contains($unknown, '7.00') && !str_contains($unknown, 'USD') && substr_count($unknown, '<dd>—</dd>') === 2, 'No unknown-unit sum');
+        check(!str_contains($unknown, '7.00') && !str_contains($unknown, 'USD') && substr_count(explode('<section id="clinic-billing"', $unknown)[1], '<dd>—</dd>') === 2, 'No unknown-unit sum');
         $single = $fixture->render([invoice(13, 'USD', '1500.09', 'sent')]);
-        check(substr_count($single, 'USD 1,500.09') === 4 && !str_contains($single, '$'), 'Recorded USD in table and summary');
+        check(substr_count($single, 'USD 1,500.09') === 5 && !str_contains($single, '$'), 'Recorded USD in table and summary');
         $partial = $fixture->render([invoice(14,'ILS','100.00','sent') + ['payment_count'=>1, 'payment_total'=>'60.00']]);
-        check(substr_count($partial, 'ILS 40.00') === 2 && str_contains($partial, 'ILS 60.00') && str_contains($partial, esc($messages['pcInvoicePartial'])),
+        check(substr_count($partial, 'ILS 40.00') === 3 && str_contains($partial, 'ILS 60.00') && str_contains($partial, esc($messages['pcInvoicePartial'])),
             'Part payment and remaining balance on both clinic row and summary');
         $empty = $fixture->render([]);
         $failed = $fixture->render([], false);

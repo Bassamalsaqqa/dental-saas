@@ -87,7 +87,7 @@ foreach ($financialLedgerRows as $ledgerRow):
                 <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $canEditLedger): ?>
                     <a class="patient-table-action" data-ledger-action="correct"
                        href="<?= esc($baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt='.$settlementPaymentId.'#receipt-'.$settlementPaymentId, 'attr') ?>"><?= esc(lang('ReceiptLink.editCorrect')) ?></a>
-                    <details><summary><?= esc(lang('ReceiptLink.moreActions')) ?></summary>
+                    <details class="ledger-payment-actions"><summary class="patient-table-action"><?= esc(lang('ReceiptLink.moreActions')) ?></summary>
                     <?php foreach (!empty($ledgerRow['can_void_settlement']) ? ['refund', 'void'] : ['refund'] as $op):
                         $url = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?')
                             . 'receipt_action='.$op.'&correct_receipt='.$settlementPaymentId.'#receipt-'.$settlementPaymentId; ?>

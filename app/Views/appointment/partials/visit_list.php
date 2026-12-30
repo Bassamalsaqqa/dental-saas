@@ -1,6 +1,7 @@
 <?php
 $canEdit = $v4Can('appointments', 'edit');
 $canView = $v4Can('appointments', 'view');
+$canFindPatient = $v4Can('patients', 'view');
 $listTitle = lang($recent ? 'Studio.recentMissed' : 'Studio.allVisits');
 ?>
 <section class="form-section visit-registry">
@@ -47,7 +48,7 @@ $listTitle = lang($recent ? 'Studio.recentMissed' : 'Studio.allVisits');
                             <?php if ($canRebook): ?>
                                 <a class="button secondary visit-rebook"
                                    aria-describedby="visit-patient-<?= $visitId ?> visit-when-<?= $visitId ?> visit-stage-<?= $visitId ?><?= $next ? ' visit-next-'.$visitId : '' ?>"
-                                   href="<?= esc(workflow_context_url($next ? 'appointment/create?patient_id='.$patientId : 'appointment/create?rebook_from='.$visitId, $listReturn), 'attr') ?>">
+                                   href="<?= esc(workflow_context_url($next ? 'appointment/create?patient_id='.$patientId.($canFindPatient ? '' : '&follow_up_visit='.$visitId) : 'appointment/create?rebook_from='.$visitId, $listReturn), 'attr') ?>">
                                     <?= $studioIcon('plus') ?><?= esc(lang($next ? 'Studio.bookAnother' : 'AppointmentRebooking.title')) ?>
                                 </a>
                             <?php endif ?>

@@ -61,3 +61,10 @@
 [data-selection-count]:empty{display:none}
 
 #usage-details [data-usage-facts] :is(dt,dd){white-space:normal;overflow-wrap:anywhere}
+
+.records-no-match { color:var(--color-ink); background:var(--color-surface-tonal); padding:10px 12px; margin:0; border-radius:var(--radius-control); font-weight:700 }
+.records-no-match:empty, .records-surface .directory-table-footer[hidden] { display:none }
+.prescription-counts { display:flex; flex-wrap:wrap; gap:12px 24px; margin-block:16px }
+.prescription-counts div { display:flex; align-items:baseline; gap:6px }
+.prescription-counts dt { color:var(--muted-foreground) }
+.prescription-counts dd { margin:0; font-weight:700; font-variant-numeric:tabular-nums }

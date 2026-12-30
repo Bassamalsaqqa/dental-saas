@@ -9,8 +9,12 @@ final class PatientWorkspaceHistoryService
 {
     public const TYPES = ['examination', 'appointment', 'treatment', 'prescription', 'contract', 'imaging', 'finance', 'finance_payment', 'provider_payout', 'inventory_usage'];
 
-    public function __construct(private BaseConnection $db, private bool $includeFinance = false, private bool $includePayouts = true)
-    {
+    public function __construct(
+        private BaseConnection $db,
+        private bool $includeFinance = false,
+        private bool $includePayouts = true,
+        private bool $includeExaminations = false
+    ) {
     }
 
     /**
@@ -84,6 +88,13 @@ final class PatientWorkspaceHistoryService
                 if (TreatmentStock::historyAvailable($this->db)) $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
                     'COALESCE(h.usage_date,h.created_at)', 'h.clinic_id=? AND t.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : ''), []];
             }
+        }
+        // Filter before ordering and pagination so even a cursor cannot reveal a hidden visit.
+        if (!$this->includeExaminations) {
+            if ($section === 'examination') {
+                return ['items' => [], 'next' => null];
+            }
+            unset($definitions['examination']);
         }
         $parts = [];
         $binds = [];
@@ -176,6 +187,9 @@ final class PatientWorkspaceHistoryService
         }
         $result = ['examinations' => [],'appointments' => [],'treatments' => []];
         foreach (['examination' => 'examinations','appointment' => 'appointments','treatment' => 'treatments'] as $type => $plural) {
+            if ($type === 'examination' && !$this->includeExaminations) {
+                continue;
+            }
             $ids = [];
             foreach ($keys as $key) {
                 if (($key['event_type'] ?? null) === $type) {
@@ -242,6 +256,10 @@ final class PatientWorkspaceHistoryService
         }
         $latest = [];
         $sections = ['examination'=>['examinations','examination_date'], 'appointment'=>['appointments','appointment_date'], 'treatment'=>['treatments','start_date']];
+        $counts = ['examinations' => 0];
+        if (!$this->includeExaminations) {
+            unset($sections['examination']);
+        }
         if (!$includeLatest && $completeTimeline !== null) {
             foreach ($sections as [$table]) $counts[$table] = count($completeTimeline[$table]);
             $activeCount = count(array_filter($completeTimeline['treatments'],
@@ -253,7 +271,8 @@ final class PatientWorkspaceHistoryService
                 ->select("COUNT(t.id) treatments, COUNT(CASE WHEN t.status IN ('completed','cancelled') THEN NULL ELSE t.id END) active_count", false)
                 ->groupBy(['p.id','p.clinic_id']);
             if ($this->db->fieldExists('deleted_at', 'patients')) $query->where('p.deleted_at', null);
-            foreach (['appointments','examinations'] as $table) {
+            foreach ($sections as [$table]) {
+                if ($table === 'treatments') continue;
                 $query->selectSubquery($this->db->table($table)->selectCount('id')
                     ->where(['clinic_id'=>$clinicId,'patient_id'=>$patientId]), $table);
             }
@@ -341,6 +360,9 @@ final class PatientWorkspaceHistoryService
         }
         $charges = $result = [];
         foreach (['examination' => ['examination_date','examination_id','examinations'],'treatment' => ['start_date','treatment_name','treatments']] as $type => [$dateField,$labelField,$plural]) {
+            if ($type === 'examination' && !$this->includeExaminations) {
+                continue;
+            }
             $order = $type === 'treatment' && $this->includeFinance ? 'ccl.id DESC,h.id DESC' : 'h.id ASC';
             $withCharges = $type === 'treatment' && $this->includeFinance;
             $projection = 'h.id,h.'.$dateField.' AS clinical_date,h.'.$labelField.' AS label,COUNT(*) OVER(PARTITION BY h.'.$dateField.') AS record_count,ROW_NUMBER() OVER(PARTITION BY h.'.$dateField.' ORDER BY '.$order.') AS rn'

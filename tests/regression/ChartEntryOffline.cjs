@@ -1,5 +1,5 @@
 // Synthetic chart views only. No listener, database or requests outside the fixture.
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const {execFileSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 
@@ -194,7 +194,7 @@ async function check(browser, locale, mode, width, viewOnly = false) {
     });
     await page.goto(origin);
     assert.deepEqual(errors, []);
-    const tooth = locale === 'ar' ? 'السن' : 'Tooth';
+    const tooth = locale === 'ar' ? 'سنّ المخطط' : 'Chart tooth';
     const names = await page.locator('.tooth-hit[role=button][tabindex="0"]').evaluateAll(nodes =>
         nodes.map(n => [Number(n.parentElement.dataset.tooth), n.getAttribute('aria-label')]));
     assert.equal(names.length, 32);
@@ -210,6 +210,13 @@ async function check(browser, locale, mode, width, viewOnly = false) {
     const dialog = page.getByRole('dialog', {name:tooth+' 9 (FDI 21)',exact:true});
     const hit = page.locator('#tooth-9 .tooth-hit');
     const edit = page.locator('#teethTableBody button');
+    await hit.focus();
+    await hit.dispatchEvent('mouseleave');
+    const cue = page.locator('#odontogramTooltip');
+    assert.ok((await cue.innerText()).startsWith(tooth+' 9 (FDI 21) - '));
+    assert.ok(await cue.evaluate(el =>
+        el.getBoundingClientRect().bottom <= document.querySelector('.chart-svg-scroll').getBoundingClientRect().top
+    ), 'the tooth name and condition must stay clear of the dental drawing');
     if (viewOnly) {
         assert.equal(await page.locator('#batchModeToggleBtn, #batchModal, #toothForm [type=submit], #toothForm [onclick*="reset"]').count(),0);
         await hit.press('Enter');
@@ -260,8 +267,7 @@ async function check(browser, locale, mode, width, viewOnly = false) {
 }
 
 (async()=>{
-    const browser = await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['ar','en']) for (const mode of ['chart','chart-exam'])
             for (const width of [390,1366]) await check(browser,locale,mode,width);

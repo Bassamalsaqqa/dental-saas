@@ -900,7 +900,8 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             $this->db->table($table)->where('clinic_id', $this->clinic)->update(['created_by'=>$clerk]);
         }
         $this->db->table('appointments')->where('id', $booking)->update(['appointment_date'=>'2040-01-01','chair_name'=>'Booked provider']);
-        $history = new \App\Services\PatientWorkspaceHistoryService($this->db);
+        // setUp grants examinations.view to the clinician in this scenario.
+        $history = new \App\Services\PatientWorkspaceHistoryService($this->db, includeExaminations: true);
         $summary = fn() => $history->summary($this->clinic, $this->patient, '2026-11-20','14:30:00');
         self::assertNull($summary()['last_completed_appointment']);
         foreach (['cancelled','no_show','completed','completed'] as $i=>$status) {

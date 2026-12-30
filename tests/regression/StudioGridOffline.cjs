@@ -173,7 +173,8 @@ function renderPanel(lang, invoice) {
                     'liquidity_account'=>'safe_cash', 'creator_first_name'=>'Demo']];
                 $liquidity_account_options = ['safe_cash'=>lang('Finance.liquidityAccount.safe_cash')];
                 $receipt_balances = [3107=>0];
-                $reversible = [3107=>true];
+                $can_reverse = true;
+                $voidable = $reversible = [3107=>['amount'=>100]];
                 include APPPATH.'Views/finance/show.php';
             }
         })->paidInvoice();
@@ -210,12 +211,12 @@ async function checkPanel(browser, lang, invoice) {
     assert.equal(await region.locator('tbody td').first().getAttribute('data-field-label'),identity);
     assert.equal(await region.locator('tbody td').last().getAttribute('data-field-label'),ar?'الإجراءات':'Actions');
     if (invoice) {
-        assert.equal(await region.locator('#receipt-3107 td:first-child > .grid-cell > bdi').innerText(),'2026-12-18');
-        assert.equal(await region.locator('.receipt-copy bdi[dir=ltr]').innerText(),'#3107');
+        assert.equal(await region.locator('#receipt-3107 td:first-child > .grid-cell > bdi:first-child').innerText(),'2026-12-18');
+        assert.equal(await region.locator('#receipt-3107 td:first-child bdi[dir=ltr]').innerText(),'#3107');
     }
     const actions = invoice ? [
-        ['.receipt-copy[href="/finance/17/invoice?receipt=3107"]',ar?'عرض الإيصال #3107':'Open receipt #3107'],
-        ['[data-finance-void-payment="3107"]',ar?'إلغاء دفعة سُجّلت بالخطأ':'Void mistaken payment']
+        ['.receipt-copy[href="/finance/17/invoice?receipt=3107"]',ar?'عرض الإيصال':'Open receipt'],
+        ['[data-finance-void-payment="3107"]',ar?'إلغاء دفعة سُجّلت بالخطأ':'Cancel mistaken payment']
     ] : [
         ['[data-record-link][href*="appointment/301"]',ar?'Demo One APT-301 · عرض':'Demo One APT-301 · View'],
         ['.visit-rebook[href*="rebook_from=301"]',ar?'حجز موعد بديل':'Book a replacement'],

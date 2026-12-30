@@ -61,7 +61,7 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?php endif ?>
 <form class="studio-form booking-form" method="post" action="<?= base_url($editing?'appointment/'.(int)$appointment['id'].'/update':'appointment/store') ?>" data-unsaved-form<?= !empty($recovery['draft']) ? ' data-recovered' : '' ?>><?= csrf_field() ?>
 <?= view('components/studio_context') ?>
-<?php foreach(['return_to','examination_id','clinical_procedure_id'] as $key): $value = $$key ?? null; if(!empty($value)): ?><input type="hidden" name="<?= $key ?>" value="<?= esc($value,'attr') ?>"><?php endif;endforeach; ?>
+<?php foreach(['return_to','examination_id','clinical_procedure_id','follow_up_visit','follow_up_treatment'] as $key): $value = $$key ?? null; if(!empty($value)): ?><input type="hidden" name="<?= $key ?>" value="<?= esc($value,'attr') ?>"><?php endif;endforeach; ?>
 <?php if (!empty($rebook_source)): ?>
     <input type="hidden" name="rebook_from" value="<?= (int) $rebook_source['id'] ?>">
     <input type="hidden" name="rebook_revision" value="<?= esc(\App\Services\AppointmentStageReview::revision($rebook_source), 'attr') ?>">
@@ -95,7 +95,7 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?php elseif ($editing): ?>
     <input type="hidden" name="record_revision" value="<?= esc($record_revision ?? '', 'attr') ?>">
 <?php endif ?>
-<?php include APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?>
+<?php $fullBookingPage = true; include APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?>
 <footer class="form-actions"><a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a><?php if (!$needsSetup): ?><button class="button primary" type="submit"><?= esc(lang($amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentUpdate' : 'Studio.book'))) ?></button><?php endif ?></footer></form>
 <?php if ($bookingIntake && !$needsSetup): ?>
     <?= view('patient/partials/studio_intake_dialog', ['studioIcon'=>$studioIcon, 'fromBooking'=>true]) ?>

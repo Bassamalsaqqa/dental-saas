@@ -2,6 +2,10 @@
 <?php
 include APPPATH . 'Views/layouts/partials/view_permissions.php';
 $canViewFinance = $v4Can('finance', 'view');
+$canViewExams = $v4Can('examinations', 'view');
+$directoryRef = preg_match('/^patients\?list_ref=([a-f0-9]{32})&row=' . (int) $patient['id'] . '$/D', $return_to ?? '', $directoryMatch)
+    ? $directoryMatch[1] : '';
+$editReturn = 'patient/' . (int) $patient['id'] . ($directoryRef ? '?list_ref=' . $directoryRef : '');
 if (!$canViewFinance) {
     $finances = $finance_settlements = $money_trail = [];
 }
@@ -264,6 +268,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?php include APPPATH.'Views/components/clinic_dates.php'; ?>
 
 <div class="patient-workspace patient-view" data-patient-return-base="<?= esc('patient/'.(int)$patient['id'],'attr') ?>"
+     <?php if ($directoryRef): ?>data-directory-ref="<?= esc($directoryRef, 'attr') ?>"<?php endif ?>
      <?php if (!empty($removal_revision)): ?>data-removal-revision="<?= esc($removal_revision, 'attr') ?>"<?php endif ?>>
     <div class="patient-record">
         <?php include APPPATH.'Views/patient/partials/workspace_identity.php'; ?>
@@ -277,7 +282,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                 <?= csrf_field() ?>
                 <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
                 <input type="hidden" name="record_revision" value="<?= esc(\App\Libraries\PatientProfileReview::revision($patient), 'attr') ?>">
-                <input type="hidden" name="return_to" data-patient-return value="<?= esc('patient/' . (int) $patient['id']) ?>">
+                <input type="hidden" name="return_to" data-patient-return data-profile-edit value="<?= esc($editReturn, 'attr') ?>">
                 <section class="patient-edit-fields">
 <div class="patient-fields">
                         <div>
@@ -331,7 +336,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             ob_start();
             ?>
             <div >
-                <a href="<?= base_url('patient/' . (int) $patient['id'] . '/edit?' . http_build_query(['return_to' => 'patient/' . (int) $patient['id']])) ?>" >
+                <a data-profile-edit data-patient-context-link href="<?= esc(base_url('patient/' . (int) $patient['id'] . '/edit?' . http_build_query(['return_to' => $editReturn])), 'attr') ?>">
 
                     <span><?= esc(lang('UI.openFullPage')) ?></span>
                 </a>
@@ -419,6 +424,10 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <!-- Tab Navigation -->
             <div class="patient-shell-nav">
                 <div>
+                    <label class="patient-section-choice" hidden>
+                        <?= esc(lang('PatientHistory.sections')) ?>
+                        <select id="patient-section"></select>
+                    </label>
                     <nav aria-label="<?= esc(lang('UI.patientProfileWorkspace')) ?>" role="tablist">
                         <button type="button" data-patient-tab="details"
                                 id="details-tab"
@@ -438,6 +447,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                                 class="tab-button">
                             <span ><?= esc(lang('UI.patientTabTimeline')) ?></span>
                         </button>
+                        <?php if ($canViewExams): ?>
                         <button type="button" data-patient-tab="examinations"
                                 id="examinations-tab"
                                 role="tab"
@@ -447,6 +457,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                                 class="tab-button">
                             <span ><?= esc(lang('UI.patientTabExams')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['examinations'] ?? count($examinations)) ?></span>
                         </button>
+                        <?php endif; ?>
                         <button type="button" data-patient-tab="appointments"
                                 id="appointments-tab"
                                 role="tab"
@@ -548,6 +559,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                 <?php endif; ?>
 
                 <?php foreach (['timeline', 'examinations', 'appointments', 'treatments'] as $section): ?>
+                    <?php if ($section === 'examinations' && !$canViewExams) continue; ?>
                     <?php if (isset($workspaceHistoryPages[$section]) || ($section === 'timeline' && !isset($workspace_history))): ?>
                         <?php include APPPATH.'Views/patient/partials/workspace_'.$section.'.php'; ?>
                     <?php else: ?>

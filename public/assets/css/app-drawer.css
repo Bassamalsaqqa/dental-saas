@@ -93,7 +93,7 @@
 }
 
 .app-drawer__panel--compact {
-    width: min(520px, 96vw);
+    width: min(528px, 96vw);
 }
 
 .app-drawer__panel--form {

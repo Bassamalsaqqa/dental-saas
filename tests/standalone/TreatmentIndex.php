@@ -3,7 +3,27 @@
 namespace CodeIgniter\Exceptions {
     class PageNotFoundException extends \RuntimeException {}
 }
+namespace CodeIgniter\Database {
+    class BaseConnection {
+        public function tableExists($name) {
+            return in_array($name, ['inventory_usage','inventory','inventory_stock_movements','inventory_batches'], true);
+        }
+        public function table($name) {
+            if ($name !== 'settings') throw new \Error('Settings scope');
+            return $this;
+        }
+        public function where($criteria) {
+            if ($criteria !== ['clinic_id'=>1, 'setting_key'=>'timezone']) throw new \Error('Clinic timezone scope');
+            return $this;
+        }
+        public function get() { return $this; }
+        public function getRowArray() { return []; }
+    }
+}
 namespace App\Services {
+    class ClinicTemporalPolicyService {
+        public static function now($zone) { return new \DateTimeImmutable('2026-12-29', $zone); }
+    }
     class ProviderDirectoryService {
         public function listForClinic($id) {
             \recordRead('doctors', $id);
@@ -19,6 +39,20 @@ namespace App\Services {
     }
 }
 namespace App\Models {
+    class InventoryModel {
+        public function __construct(private $owner) {}
+        public function select($fields) { return $this->owner->select($fields); }
+    }
+    class InventoryBatchModel {
+        public function expiryByItem($clinic, $ids) {
+            if ($clinic !== 1 || array_diff($ids, [2, 3])) throw new \Error('Batch scope');
+            return [];
+        }
+        public static function expiryAlerts($item, $date) {
+            if ($date !== '2026-12-29') throw new \Error('Clinic day');
+            return [];
+        }
+    }
     class ClinicUserModel {
         public function getActiveUserDirectoryByClinic($id) {
             \recordRead('providers', $id);
@@ -43,12 +77,15 @@ namespace {
     require __DIR__.'/../_support/fixtures/PatientWorkflowPresenter.php';
     ob_end_clean();
     require APPPATH.'Libraries/TreatmentCatalog.php';
+    require APPPATH.'Libraries/PatientHistoryReturn.php';
     require APPPATH.'Services/ClinicalChargeLineService.php';
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require APPPATH.'Services/InventoryUsageOptions.php';
+    require APPPATH.'Services/ExaminationError.php';
     require_once APPPATH.'Libraries/StudioContext.php';
-    require APPPATH.'Libraries/FormRetry.php';
+    require_once APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Controllers/Treatment.php';
 
@@ -58,7 +95,9 @@ namespace {
     }
     class IndexFixture extends App\Controllers\Treatment {
         public array $data, $filters = [], $fields = [];
-        public function __construct() { $this->request = $this->inventoryModel = $this->treatmentModel = $this; }
+        public function __construct() { $this->request = $this->treatmentModel = $this;
+            $this->db = new CodeIgniter\Database\BaseConnection();
+            $this->inventoryModel = new App\Models\InventoryModel($this); }
         public function getGet($key) { return ['search'=>'Demo','status'=>'active','type'=>'filling'][$key] ?? null; }
         public function getTreatmentStatsByClinic($id) {
             recordRead('stats', $id);
@@ -83,9 +122,9 @@ namespace {
         public function orderBy($key, $direction) { $this->order[] = [$key,$direction]; return $this; }
         public function like($key, $value) { return $this->where('like', [$key,$value]); }
         public function findAll($limit = null, $offset = null) {
-            $expected = ['clinic_id'=>1,'status'=>'active','quantity >'=>0];
+            $expected = ['clinic_id'=>1,'status'=>'active'];
             if ($this->params) $expected['like'] = ['item_name','Stock'];
-            if ($this->filters !== $expected || $this->fields !== ['id','item_name','quantity','unit','unit_price']
+            if ($this->filters !== $expected || $this->fields !== ['id','item_name','quantity','unit','unit_price','status','expiry_date']
                 || $this->order !== [['item_name','ASC'],['id','ASC']] || $limit !== 6
                 || $offset !== ($this->params ? 5 : 0)) throw new Error('Stock query');
             return $offset ? stockRows() : array_merge(stockRows(),stockRows(),stockRows());
@@ -103,7 +142,7 @@ namespace {
     $browse = (new StockFixture([]))->create();
     $search = (new StockFixture(['q'=>' Stock ','page'=>'2']))->edit(301);
     if (count($browse['results']) !== 5 || !$browse['pagination']['more'] || $search['pagination']['more']
-        || $search['results'][0] !== ['id'=>2,'text'=>'Stock A · 4 box','price'=>'3.50']) throw new Error('Stock page');
+        || $search['results'][0] !== ['id'=>2,'text'=>"Stock A · \u{2066}#2\u{2069} · 4 box",'quantity'=>4,'price'=>'3.50','warning'=>'']) throw new Error('Stock page');
     function stockRows() {
         return [
             ['id'=>2,'item_name'=>'Stock A','quantity'=>4,'unit'=>'box','unit_price'=>'3.50','notes'=>'unused'],

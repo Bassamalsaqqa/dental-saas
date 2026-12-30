@@ -1,10 +1,12 @@
 <?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$tr=static fn(string $key,array $params=[])=>lang('Prescription.'.$key,$params); ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-directory.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-records.css') ?>?v=<?= esc(asset_version('assets/css/studio-records.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-clinical-form.css') ?>?v=<?= esc(asset_version('assets/css/studio-clinical-form.css')) ?>">
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-clinical-registry.css') ?>?v=<?= esc(asset_version('assets/css/studio-clinical-registry.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php $canCreate = $v4Can('prescriptions', 'create'); ?>
-<header class="page-title-row registration-heading"><h1><?= esc($tr('management_title')) ?></h1><?php if ($canCreate && ($treatingDoctors ?? null) !== []): ?><a class="button primary" data-native-create="prescription-create-dialog" href="<?= base_url('prescription/create?return_to=prescriptions') ?>"><?= $studioIcon('plus') ?><?= esc($tr('new_prescription')) ?></a><?php endif; ?></header>
+<header class="page-title-row registration-heading"><h1><?= esc(lang('UI.menuPrescriptions')) ?></h1><?php if ($canCreate && ($treatingDoctors ?? null) !== []): ?><a class="button primary" data-native-create="prescription-create-dialog" href="<?= base_url('prescription/create?return_to=prescriptions') ?>"><?= $studioIcon('plus') ?><?= esc($tr('new_prescription')) ?></a><?php endif; ?></header>
+<?php $currentRegister = 'prescriptions'; require APPPATH.'Views/components/clinical_register_links.php'; ?>
 <?php $retryModal = old('source_modal') === 'studio_prescription_create'; ?>
 <?php if ($canCreate && (($treatingDoctors ?? null) === [] || (!isset($treatingDoctors) && $retryModal))): ?>
     <?= view('prescription/partials/studio_form_fields', array_merge($this->getData(), [
@@ -16,7 +18,11 @@
     <p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p>
 <?php endif ?>
 <?php if(!empty($error)): ?><p class="form-notice form-notice--error" role="alert"><?= esc($error) ?></p><?php endif; ?>
-<dl class="workspace-counts operational-counts"><?php foreach(['total_prescriptions','active_prescriptions','expired_prescriptions'] as $key): ?><div><dt><?= esc($tr($key)) ?></dt><dd><?= (int)($$key??0) ?></dd></div><?php endforeach; ?></dl>
+<dl class="prescription-counts">
+    <?php foreach (['total_prescriptions'=>'Studio.rxTotal','active_prescriptions'=>'Prescription.status_active','expired_prescriptions'=>'Prescription.status_expired'] as $key=>$label): ?>
+        <div><dt><?= esc(lang($label)) ?></dt><dd><?= (int)($$key ?? 0) ?></dd></div>
+    <?php endforeach ?>
+</dl>
 <section class="form-section records-surface"><div class="records-controls"><div class="form-field records-search"><label for="records-search"><?= esc(lang('Studio.searchDirectory')) ?></label><input type="search" id="records-search" autocomplete="off"></div><div class="form-field"><label for="records-size"><?= esc(lang('Studio.pageSize')) ?></label><select id="records-size"><?php include APPPATH . 'Views/components/page_sizes.php'; ?></select></div><button class="button secondary" type="button" data-records-csv><?= esc(lang('Studio.exportCurrentRecords')) ?> · CSV</button><?php if ($v4Can('prescriptions','print')): ?><button class="button secondary" type="button" data-records-print><?= esc(lang('Studio.printPdf')) ?></button><?php endif ?></div><p class="directory-error" data-records-error role="alert" hidden></p><button class="button secondary" type="button" data-records-retry hidden><?= esc(lang('Studio.retry')) ?></button>
 <?php if ($v4Can('prescriptions','print')): ?>
 <template id="rx-print"><?= view('components/clinical_print', ['printPath' => 'prescription/0']) ?></template>

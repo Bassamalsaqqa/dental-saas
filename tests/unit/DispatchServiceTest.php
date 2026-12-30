@@ -22,7 +22,11 @@ final class DispatchServiceTest extends CIUnitTestCase
         $notificationModel = new NotificationModel();
         $notificationId = 0;
 
+        $session = session();
+        $originalClinicId = $session->get('active_clinic_id');
+
         try {
+            $session->set('active_clinic_id', $clinicId);
             $notificationId = (int) $notificationModel->withoutTenantScope()->insert([
                 'clinic_id' => $clinicId,
                 'channel_type' => 'email',
@@ -49,6 +53,7 @@ final class DispatchServiceTest extends CIUnitTestCase
             $this->assertSame('phpunit-dispatcher', $row['locked_by']);
             $this->assertNotNull($row['locked_at']);
         } finally {
+            $session->set('active_clinic_id', $originalClinicId);
             if ($notificationId > 0) {
                 $notificationModel->withoutTenantScope()->where('id', $notificationId)->delete();
             }
@@ -86,12 +91,7 @@ final class DispatchServiceTest extends CIUnitTestCase
             ]);
             $this->assertGreaterThan(0, $notificationId);
 
-            $service = new class extends DispatchService {
-                public function claimNotification(int $notificationId, int $clinicId, string $dispatcherId, string $channelType): bool
-                {
-                    return true;
-                }
-            };
+            $service = new DispatchService();
 
             $this->setProperty($service, 'planGuard', new class extends PlanGuard {
                 public function __construct()

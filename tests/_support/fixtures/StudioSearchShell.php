@@ -21,16 +21,18 @@ function session($key = null) {
 function form_open() { return '<form class="access-form">'; }
 function form_input($field) { return sprintf('<input id="%1$s" name="%1$s" type="%2$s" dir="ltr">', $field['id'], $field['type']); }
 function form_close() { return '</form>'; }
-function has_permission() { return true; }
+function has_permission($module, $action) {
+    return ($GLOBALS['argv'][3] ?? '') !== 'intake-only' || $module !== 'patients' || $action !== 'view';
+}
 function asset_version() { return 'test'; }
 function config() { return (object)['enabled'=>false]; }
 function csrf_field() {}
 function csrf_header() { return 'test'; }
 function csrf_hash() { return 'test'; }
-function csrf_token() { return 'test'; }
+function csrf_token() { return ($GLOBALS['argv'][2] ?? '') === 'clinic' ? 'csrf' : 'test'; }
 function base_url($path = '') { return 'http://127.0.0.1:57526/' . $path; }
 function uri_string() { return match ($GLOBALS['argv'][2] ?? '') {
-    'platform' => 'controlplane/plan-requests', 'secondary' => 'settings', default => 'patients',
+    'clinic' => 'controlplane/clinics/23', 'platform' => 'controlplane/plan-requests', 'secondary' => 'settings', default => 'patients',
 }; }
 function current_url() { return new class {
     function __toString() { return base_url(uri_string()); }
@@ -64,7 +66,7 @@ foreach (['UI','Studio','Auth'] as $group) $labels[$group] = require APPPATH."La
             return;
         }
         $user = ['first_name'=>'Test', 'last_name'=>'Operator'];
-        if (uri_string() === 'controlplane/plan-requests') {
+        if (str_starts_with(uri_string(), 'controlplane/')) {
             include APPPATH.'Views/layouts/studio_control_plane.php';
         } else {
             include APPPATH.'Views/layouts/studio.php';

@@ -16,7 +16,6 @@ $exitClinic = ($is_super_admin ?? false) === true && session('global_mode') === 
     ? \App\Services\PlatformClinicPreview::forSession()
     : null;
 [$primaryLinks, $moreLinks] = \App\Libraries\PlatformNavigation::menu($cpPath);
-$useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 'controlplane/users', 'controlplane/plans', 'controlplane/plan-requests', 'controlplane/invoices', 'controlplane/roles', 'controlplane/operations', 'controlplane/whatsapp', 'controlplane/activity-log'], true);
 ?>
 <!doctype html>
 <html lang="<?= esc($cpLocale) ?>" dir="<?= $cpLocale==='ar'?'rtl':'ltr' ?>">
@@ -44,7 +43,7 @@ $useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 
 <a href="#main" class="skip">
 <?= esc(lang('Studio.skip')) ?>
 </a>
-<div class="application platform-shell<?= $useDock ? ' with-dock' : '' ?>" id="application">
+<div class="application platform-shell with-dock" id="application">
 <div class="workspace" id="studio-workspace">
 <?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>
 <main id="main" class="canvas">
@@ -55,7 +54,12 @@ $useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 
 </p>
 </div>
 <?php endif; ?>
-<?= $this->renderSection('content') ?>
+<?php
+$studioContent = (string) $this->renderSection('content');
+$deferGrid = !str_contains($studioContent, '<table');
+echo $studioContent;
+unset($studioContent);
+?>
 </main>
 </div>
 </div>
@@ -80,7 +84,7 @@ $useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 
 </header>
 <div class="command-field">
 <?= $studioIcon('search') ?>
-<input id="platform-search" type="search" autocomplete="off" aria-label="<?= esc(lang('UI.cpSearchPlaceholder')) ?>" data-recent-label="<?= esc(lang('UI.cpRecentSection'),'attr') ?>"
+<input id="platform-search" autofocus type="search" autocomplete="off" aria-label="<?= esc(lang('UI.cpSearchPlaceholder')) ?>" data-recent-label="<?= esc(lang('UI.cpRecentSection'),'attr') ?>"
        data-clinics="<?= esc(lang('UI.cpClinicsSection'), 'attr') ?>"
        data-users="<?= esc(lang('UI.cpUsersSection'), 'attr') ?>"
        data-pages="<?= esc(lang('UI.cpNavigationSection'), 'attr') ?>" data-url="<?= base_url('controlplane/search/global') ?>" data-base="<?= base_url() ?>" data-empty="<?= esc(lang('UI.cpNoResults'),'attr') ?>" data-error="<?= esc(lang('UI.cpSearchFailed'),'attr') ?>" data-start="<?= esc(lang('UI.cpTypeToSearch'),'attr') ?>">
@@ -103,7 +107,9 @@ $useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 
      data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>"
      data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-time="<?= esc(lang('Studio.chooseTime'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
 <script src="<?= base_url('assets/js/studio-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-controls.js')) ?>" defer></script>
+<?php if ($deferGrid): ?><template id="studio-grid-module"><?php endif ?>
 <script src="<?= base_url('assets/js/studio-grid.js') ?>?v=<?= esc(asset_version('assets/js/studio-grid.js')) ?>" defer></script>
+<?php if ($deferGrid): ?></template><?php endif ?>
 <?= view('components/studio_password_controls') ?>
 </body>
 </html>

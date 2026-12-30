@@ -185,15 +185,34 @@ function paging(busy) {
     }
 }
 
+// Announce a zero-match search next to the field, even when the paging
+// footer is below export controls and the phone dock.
+const emptySearch = document.createElement('p');
+emptySearch.className = 'records-no-match';
+emptySearch.setAttribute('role', 'status');
+if (search && remote) search.after(emptySearch);
+
 function pagination() {
     const begin = total ? page * length + 1 : 0, end = Math.min((page + 1) * length, total);
-    count.textContent = total ? begin + '–' + end + ' / ' + total : labels.empty;
+    const noMatch = !total && emptySearch.isConnected;
+    emptySearch.textContent = noMatch ? labels.empty : '';
+    count.textContent = total ? begin + '–' + end + ' / ' + total : noMatch ? '' : labels.empty;
+    source.hidden = noMatch;
+    if (noMatch && document.activeElement === search) {
+        const viewport = window.visualViewport;
+        const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+        if (emptySearch.getBoundingClientRect().bottom > bottom - 100) {
+            search.parentElement.scrollIntoView({block:'center', behavior:'instant'});
+        }
+    }
     element.hidden = total === 0;
     paging(false);
     annotate();
 }
 
 function updating() {
+    source.hidden = false;
+    emptySearch.textContent = '';
     pending?.abort();
     pending = null;
     lockExports(true);
@@ -252,7 +271,7 @@ async function draw() {
         render(data.data);
         pagination();
         lockExports(!all.length);
-        if (!all.length) count.textContent = labels.empty;
+        if (!all.length && !emptySearch.isConnected) count.textContent = labels.empty;
     } catch {
         if (retired || pending !== controller) return;
         const previousLabel = labels.previousResults || status?.previous;
@@ -292,6 +311,7 @@ return {
         page = 0;
     },
     clear() {
+        emptySearch.textContent = '';
         pending?.abort();
         pending = null;
         element.removeAttribute('aria-busy');

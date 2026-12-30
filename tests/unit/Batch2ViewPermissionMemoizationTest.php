@@ -122,7 +122,7 @@ PHP;
     private function sqliteSchemaHelper(): string
     {
         return <<<'PHP'
-$setupPermDb = static function (): \CodeIgniter\Database\SQLite3\Connection {
+$setupPermDb = static function (?array $grants = null): \CodeIgniter\Database\SQLite3\Connection {
     $db = \Config\Database::connect(['DBDriver' => 'SQLite3', 'database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true], false);
     $db->initialize();
     if ($db->connID instanceof \SQLite3) {
@@ -150,11 +150,14 @@ $setupPermDb = static function (): \CodeIgniter\Database\SQLite3\Connection {
         ['prescriptions', 'view'], ['prescriptions', 'create'],
         ['finance', 'view'], ['finance', 'edit'], ['finance', 'create'],
         ['reports', 'view'], ['inventory', 'view'], ['users', 'view'], ['users', 'roles'], ['activity_log', 'view'], ['settings', 'view'],
+        ['users', 'create'], ['patients', 'delete'], ['finance', 'delete'], ['finance', 'reports'],
     ];
     foreach ($mods as $i => [$m, $a]) {
         $pid = $i + 1;
         $db->query("INSERT INTO permissions (id, module, action, sort_order) VALUES (?, ?, ?, ?)", [$pid, $m, $a, $pid]);
-        $db->query("INSERT INTO role_permissions (role_id, permission_id, granted) VALUES (3, ?, 1)", [$pid]);
+        if ($grants === null || !empty($grants[$m . '.' . $a])) {
+            $db->query("INSERT INTO role_permissions (role_id, permission_id, granted) VALUES (3, ?, 1)", [$pid]);
+        }
         $db->query("INSERT INTO role_permissions (role_id, permission_id, granted) VALUES (5, ?, 1)", [$pid]);
     }
     $db->query("INSERT INTO clinic_users (id, user_id, clinic_id, role_id, status) VALUES (1, 1, 7, 3, 'active'), (2, 2, 7, 4, 'active'), (3, 2, 8, 5, 'active')");
@@ -187,7 +190,7 @@ $finances = [];
 $treatments = [];
 for ($i = 1; $i <= $_ROWS; $i++) {
     $finances[] = [
-        'id' => $i, 'transaction_id' => 'INV-' . $i, 'transaction_type' => 'invoice',
+        'id' => $i, 'transaction_id' => 'INV-' . $i, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
         'amount' => 100.0, 'total_amount' => 100.0, 'amount_paid' => 20.0, 'balance_due' => 80.0,
         'payment_status' => 'partial', 'payment_method' => 'cash', 'transaction_date' => '2026-12-06',
         'description' => 'Item ' . $i, 'service_type' => 'treatment',
@@ -213,6 +216,7 @@ $data = [
         'medical_history' => '', 'allergies' => '', 'notes' => '',
     ],
     'workspace_history' => [
+        'limit' => 100,
         'query' => ['q' => '', 'start' => null, 'end' => null],
         'pages' => [
             'timeline' => ['items' => [], 'next' => null],
@@ -234,6 +238,7 @@ $data = [
         'same_day' => [],
     ],
     'examinations' => [], 'appointments' => [], 'finances' => $finances, 'finance_settlements' => [],
+    'patient_account' => ['open' => $_ROWS, 'eligible' => array_fill_keys(array_column($finances, 'id'), '80.00 ILS')],
     'money_trail' => ['has_records' => true, 'summary' => ['provider_currency_summary' => \App\Services\ProviderCurrencySummary::summarize([])]],
     'odontogram' => [], 'odontogram_stats' => ['healthy_count' => 32, 'treated_count' => 0, 'needs_treatment_count' => 0],
     'treatments' => $treatments, 'prescriptions' => [],
@@ -276,6 +281,7 @@ echo json_encode([
     'permQueryCount' => count($permQueries),
     'ionUsersCount' => count($ionUsersQueries),
     'hasRecordPayment' => str_contains($html, 'record-payment'),
+    'payLinks' => substr_count($html, 'data-ledger-action="pay"'),
 ]);
 PHP;
         return $this->runCliScript($cli);
@@ -295,10 +301,16 @@ PHP;
         $this->assertSame(0, $res25['ionUsersCount']);
         $this->assertTrue($res2['hasRecordPayment']);
         $this->assertTrue($res25['hasRecordPayment']);
+        $this->assertSame(2, $res2['payLinks']);
+        $this->assertSame(25, $res25['payLinks']);
 
         $cli = $this->commonBootstrapPreamble() . $this->sqliteSchemaHelper() . <<<'PHP'
 // Context invalidation test on ONE shared renderer via explicit BaseController::view()
 $db = $setupPermDb();
+// The final context needs an actual platform operator and a visit bound to the target clinic.
+$db->query('INSERT INTO users VALUES (3, 1)');
+$db->query("INSERT INTO roles VALUES (6, NULL, 1, 'super_admin', 'Platform admin')");
+$db->query('INSERT INTO user_roles VALUES (1, 3, 6, 1, NULL)');
 $injectDb($db);
 $sharedRenderer = \Config\Services::renderer($_BATCH2_APP . '/Views/', null, false);
 \Config\Services::injectMock('renderer', $sharedRenderer);
@@ -324,7 +336,8 @@ $contexts = [
     ['user_id' => 2, 'active_clinic_id' => 7, 'global_mode' => false, 'is_impersonating' => false],
     ['user_id' => 2, 'active_clinic_id' => 8, 'global_mode' => false, 'is_impersonating' => false],
     ['user_id' => 2, 'active_clinic_id' => 8, 'global_mode' => true, 'is_impersonating' => false],
-    ['user_id' => 2, 'active_clinic_id' => 8, 'global_mode' => false, 'is_impersonating' => true],
+    ['user_id' => 3, 'active_clinic_id' => 8, 'global_mode' => false, 'is_impersonating' => true,
+        'impersonated_clinic_id' => 8, 'impersonation_visit' => \App\Libraries\ImpersonationVisit::create(3, 8)],
 ];
 $ctxResults = [];
 try {
@@ -501,7 +514,7 @@ PHP;
             . '$_ALLOW = ' . ($defaultAllow ? 'true' : 'false') . ";\n"
             . '$_MAP = ' . var_export($map, true) . ";\n"
             . '$_UNMEMO = ' . ($unmemoized ? 'true' : 'false') . ";\n"
-            . $this->commonBootstrapPreamble() . <<<'PHP'
+            . $this->commonBootstrapPreamble() . $this->sqliteSchemaHelper() . <<<'PHP'
 $appConfig = new \Config\App();
 $req = new \CodeIgniter\HTTP\IncomingRequest($appConfig, new \CodeIgniter\HTTP\SiteURI($appConfig, 'patient/1'), null, new \CodeIgniter\HTTP\UserAgent());
 $req->setLocale($_LOC);
@@ -526,6 +539,7 @@ $patientData = $common + [
         'medical_history' => '', 'allergies' => '', 'notes' => '',
     ],
     'workspace_history' => [
+        'limit' => 100,
         'query' => ['q' => '', 'start' => null, 'end' => null],
         'pages' => ['timeline' => ['items' => [], 'next' => null], 'examinations' => ['items' => [], 'next' => null], 'appointments' => ['items' => [], 'next' => null], 'treatments' => ['items' => [['event_type' => 'treatment', 'id' => 1, 'event_at' => '2026-12-06 10:00:00', 'source_rank' => 1, 'source_order' => 1]], 'next' => null]],
         'rows' => [
@@ -537,7 +551,8 @@ $patientData = $common + [
         'same_day' => [],
     ],
     'examinations' => [], 'appointments' => [],
-    'finances' => [['id' => 1, 'transaction_id' => 'INV-1', 'transaction_type' => 'invoice', 'amount' => 100.0, 'total_amount' => 100.0, 'amount_paid' => 20.0, 'balance_due' => 80.0, 'payment_status' => 'partial', 'payment_method' => 'cash', 'transaction_date' => '2026-12-06']],
+    'patient_account' => ['open' => 1, 'eligible' => [1 => '80.00 ILS']],
+    'finances' => [['id' => 1, 'transaction_id' => 'INV-1', 'transaction_type' => 'invoice', 'booked_currency' => 'ILS', 'amount' => 100.0, 'total_amount' => 100.0, 'amount_paid' => 20.0, 'balance_due' => 80.0, 'payment_status' => 'partial', 'payment_method' => 'cash', 'transaction_date' => '2026-12-06']],
     'finance_settlements' => [],
     'money_trail' => ['has_records' => true, 'summary' => ['provider_currency_summary' => \App\Services\ProviderCurrencySummary::summarize([])]],
     'odontogram' => [], 'odontogram_stats' => ['healthy_count' => 32, 'treated_count' => 0, 'needs_treatment_count' => 0],
@@ -567,13 +582,19 @@ $finShowData = $common + [
     'payments' => [['id' => 1, 'payment_date' => '2026-12-06', 'type' => 'payment', 'payment_method' => 'cash', 'creator_first_name' => 'Dr', 'creator_last_name' => 'QA', 'currency' => 'ILS', 'exchange_rate' => 1, 'amount_original' => 100.0, 'amount' => 100.0, 'notes' => 'N1']],
     'provider_payouts' => [['id' => 1, 'provider_type' => 'user', 'provider_user_id' => 5, 'provider_name_snapshot' => 'Dr QA', 'split_mode' => 'percent', 'split_value' => 40, 'provider_share_amount' => 40.0, 'provider_paid_amount' => 0.0, 'provider_balance_due' => 40.0, 'status' => 'unpaid', 'currency' => 'ILS', 'notes' => '', 'payments' => []]],
     'provider_payout_summary' => \App\Services\ProviderCurrencySummary::summarize([['id' => 1, 'provider_type' => 'user', 'provider_user_id' => 5, 'provider_name_snapshot' => 'Dr QA', 'split_mode' => 'percent', 'split_value' => 40, 'provider_share_amount' => 40.0, 'provider_paid_amount' => 0.0, 'provider_balance_due' => 40.0, 'status' => 'unpaid', 'currency' => 'ILS', 'notes' => '', 'payments' => []]]),
-    'provider_payout_payment_history' => [], 'paid_total' => 100.0, 'refundable_cash' => 400.0,
+    'provider_payout_payment_history' => [], 'paid_total' => 100.0, 'refundable_cash' => 100.0,
+    'booked_unit' => 'ILS', 'can_reverse' => true,
     'patient' => ['id' => 1, 'patient_id' => 'P-1', 'first_name' => 'Amal', 'last_name' => 'QA', 'phone' => '0599000001'],
     'supplier' => null, 'examination' => null, 'check_attachment' => null, 'finance_attachment' => null,
     'billed_clinical_charge_lines' => [], 'billed_inventory_usage_rows' => [],
     'supports_payment_exchange_fields' => false, 'base_currency' => 'ILS', 'currency_options' => ['ILS'],
     'liquidity_account_options' => ['safe_cash' => 'Safe Cash'], 'check_outgoing_liquidity_options' => ['bank' => 'Bank'], 'return_to' => null,
 ];
+
+// Keep receipt eligibility identical across roles so the view must still check finance.edit.
+$finShowData['payments'][0]['booked_unit'] = 'ILS';
+$finShowData['reversible'] = \App\Models\FinancePaymentModel::reversibleReceipts($finShowData['payments'], $finShowData['paid_total']);
+$finShowData['voidable'] = $finShowData['reversible'];
 
 $dayboardData = [
     'selected_date' => '2026-12-06',
@@ -591,17 +612,19 @@ $finIndexData = $common + [
 ];
 
 $norm = static fn(string $html): string => preg_replace(
-    ['/name="checkout_request_key" value="[a-f0-9]{48}"/', '/finance-calc\.js\?v=\d+/'],
-    ['name="checkout_request_key" value="FIXED_KEY"', 'finance-calc.js?v=FIXED_TS'],
+    ['/(name="(?:checkout_request_key|request_key)" value=")[a-f0-9]{48}"/',
+        '/(name="print_request" value=")[a-f0-9]{32}"/', '/finance-calc\.js\?v=\d+/'],
+    ['$1FIXED_KEY"', '$1FIXED_KEY"', 'finance-calc.js?v=FIXED_TS'],
     $html
 );
-$extra = $_UNMEMO ? [
-    'v4Can' => static fn(string $m, string $a): bool => (bool) has_permission($m, $a),
-    'v4PermissionContext' => '1:7:0:0',
-] : [];
+// Only the controller opens a render-bound permission scope. A raw render uses has_permission().
+$db = $setupPermDb($_ALLOW ? null : $_MAP);
+$injectDb($db);
+$ctrl = $makeCtrl();
 
 $hashes = [];
 $flags = [];
+$usedFallback = [];
 foreach ([
     'patient_show' => ['patient/show', $patientData],
     'finance_show' => ['finance/show', $finShowData],
@@ -609,18 +632,23 @@ foreach ([
     'finance_index' => ['finance/index', $finIndexData],
 ] as $k => [$viewName, $vData]) {
     $r = \Config\Services::renderer($_BATCH2_APP . '/Views/', null, false);
-    $html = $norm($r->setData($extra + $vData)->render($viewName));
+    \Config\Services::injectMock('renderer', $r);
+    Batch2PermSpy::$counts = [];
+    $html = $norm($_UNMEMO ? $r->setData($vData)->render($viewName) : $ctrl->renderView($viewName, $vData));
+    $usedFallback[$k] = Batch2PermSpy::$counts !== [];
     $hashes[$k] = hash('sha256', $html);
     if ($k === 'patient_show') {
         $flags['hasRecordPayment'] = str_contains($html, 'record-payment');
         $flags['hasEditPatient'] = str_contains($html, 'patientProfileEditDrawer');
     } elseif ($k === 'finance_show') {
-        $flags['hasVoidPayment'] = str_contains($html, 'data-finance-void-payment');
+        $flags['hasVoidPayment'] = preg_match('/<button\b[^>]*\bdata-finance-void-payment="\d+"/', $html) === 1;
     } elseif ($k === 'doctor_dayboard') {
         $flags['hasDayboardReassign'] = str_contains(html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'appointment/1/edit');
     }
 }
-echo json_encode(['hashes' => $hashes, 'flags' => $flags]);
+$injectDb(null);
+$db->close();
+echo json_encode(compact('hashes', 'flags', 'usedFallback'));
 PHP;
         return $this->runCliScript($cli);
     }
@@ -641,6 +669,8 @@ PHP;
                 $unmemo = $this->renderParityCase($loc, $rCfg['default'], $rCfg['map'], true);
                 $this->assertArrayHasKey('hashes', $memo);
                 $this->assertArrayHasKey('hashes', $unmemo);
+                $this->assertSame(array_fill_keys(array_keys($memo['hashes']), false), $memo['usedFallback']);
+                $this->assertSame(array_fill_keys(array_keys($unmemo['hashes']), true), $unmemo['usedFallback']);
                 $this->assertSame($unmemo['hashes'], $memo['hashes'], "Byte-identical HTML parity failed for {$loc}/{$rName}");
 
                 $allowed = ($rName === 'allowed');

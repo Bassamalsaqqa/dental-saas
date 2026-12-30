@@ -6,13 +6,17 @@
 <?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<?php require APPPATH . 'Views/components/studio_money_config.php'; ?>
+<?php
+require APPPATH . 'Views/components/studio_money_config.php';
+$overviewStart = $overview_start ?? date('Y-m-01');
+$overviewEnd = $overview_end ?? date('Y-m-d');
+$analysisPeriod = http_build_query(['start_date' => $overviewStart, 'end_date' => $overviewEnd]);
+?>
 <div class="money-workspace money-overview" data-money-view="<?= esc(lang('Finance.view'), 'attr') ?>">
 <header class="money-heading"><div><h1><?= esc(lang('Studio.moneyWorkspace')) ?></h1><p><?= esc(lang('Studio.moneyContext')) ?></p></div></header>
-<?= view('components/studio_workflow_navigation',['teamEarnings'=>!empty($teamEarnings),'workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?>
+<?= view('components/studio_workflow_navigation',['teamEarnings'=>!empty($teamEarnings),'workflowArea'=>'money','analysisPeriod'=>$analysisPeriod,'can_access_finance_reports'=>$can_access_finance_reports??false]) ?>
 <?php if(empty($financeRetry) && session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 <?php
-$overviewStart = $overview_start ?? date('Y-m-01');
 $canReceive = $moneyConfig['permissions']['edit'];
 include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
 $canCorrectInvoice = $canReceive && $moneyConfig['permissions']['view'] && !session('global_mode')
@@ -20,7 +24,6 @@ $canCorrectInvoice = $canReceive && $moneyConfig['permissions']['view'] && !sess
 $canRefund = $canCorrectInvoice && \App\Libraries\ImpersonationVisit::allowsClinicWork($studioImpersonating);
 $canCorrectReceipts = $canRefund && ($receipt_corrections_enabled ?? false) === true;
 $canRecord = $v4Can('finance', 'create');
-$overviewEnd = $overview_end ?? date('Y-m-d');
 ?>
 <div class="money-action-bar">
 <?php if ($canReceive || $canRecord): ?>
@@ -48,7 +51,11 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <?php endif ?>
 <?php if ($moneyConfig['statsUrl']): ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
-    <header><h2 id="money-overview-title" tabindex="-1"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" aria-describedby="money-stats-feedback" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
+    <header><h2 id="money-overview-title" tabindex="-1"><?= esc(lang('Finance.clinicOverview')) ?></h2>
+        <?php if (!empty($can_access_finance_reports) && $v4Can('finance', 'reports')): ?>
+            <a class="button secondary" href="<?= esc(base_url('finance/reports?' . $analysisPeriod), 'attr') ?>"><?= esc(lang('Studio.financialAnalysis')) ?></a>
+        <?php endif ?>
+        <button class="button secondary money-stats-retry" aria-describedby="money-stats-feedback" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
     <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>#money-overview-title">
         <?php foreach (['start_date' => [$overviewStart, 'startDate'], 'end_date' => [$overviewEnd, 'endDate']] as $name => [$value, $label]): ?>
             <div class="form-field"><label for="money-<?= $name ?>"><?= esc(lang('Finance.' . $label)) ?></label><input type="date" name="<?= $name ?>" id="money-<?= $name ?>" value="<?= esc($value, 'attr') ?>" required dir="ltr"></div>

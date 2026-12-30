@@ -31,7 +31,7 @@ final class ProviderBridge
     {
         $deadline = hrtime(true) + $seconds * 1000000000;
         $process = proc_open($cmd, [['pipe','r'],['pipe','w'],STDERR], $pipes, $cwd,
-            array_intersect_key(getenv(), array_flip(['HOME','TMPDIR','PATH','NODE_PATH','PLAYWRIGHT_BROWSERS_PATH','DENTA_LIVE'])));
+            array_intersect_key(getenv(), array_flip(['HOME','TMPDIR','PATH','NODE_PATH','CHROMIUM','PLAYWRIGHT_BROWSERS_PATH','DENTA_LIVE'])));
         if (!is_resource($process)) throw new \RuntimeException('Browser launch failed');
         $exit = null;
         try {

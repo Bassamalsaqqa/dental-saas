@@ -77,7 +77,13 @@
   button.setAttribute('aria-label', (document.getElementById('studio-control-labels')?.dataset.date || 'Choose date') + (label ? ': ' + label : ''));
   const calendar = icons?.querySelector('.si-calendar');
   if (calendar) button.append(calendar.cloneNode(true));
-  else button.textContent = button.getAttribute('aria-label');
+  else {
+   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+   path.setAttribute('d','M3 5h18v16H3zM3 10h18M8 2v6M16 2v6');
+   path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','2');
+   svg.append(path);button.append(svg);
+  }
   input.before(wrap); wrap.append(input, button); button.disabled = input.disabled || input.readOnly;
   button.addEventListener('click', () => { if (input.disabled || input.readOnly) return; try { input.showPicker(); } catch { input.focus(); } });
  }
@@ -140,8 +146,13 @@
   return ()=>restore.forEach(reset=>reset());
  }
  window.StudioControls={...window.StudioControls,bindFieldError};
+ const grid = document.getElementById('studio-grid-module');
  function enhance(root) {
   if (root.nodeType !== 1 && root !== document) return;
+  if (grid?.isConnected && (root.matches?.('table') || root.querySelector('table'))) {
+   if (document.querySelector('script[src*="/studio-grid.js"]')) grid.remove();
+   else grid.replaceWith(document.importNode(grid.content, true));
+  }
   if(root.matches?.('[data-native-errors],.form-notice--error'))bindErrorSummary(root);root.querySelectorAll?.('[data-native-errors],.form-notice--error').forEach(bindErrorSummary);
   if(root.matches?.('input[type=time]'))bindTime(root);root.querySelectorAll?.('input[type=time]').forEach(bindTime);
   if(root.matches?.(iconSelector))bindIcon(root);root.querySelectorAll?.(iconSelector).forEach(bindIcon);
@@ -177,80 +188,53 @@
  }
  window.addEventListener('resize', positionOpenPanels);
  window.addEventListener('scroll', event => { if (!event.target.matches?.('[data-studio-menu-panel]')) positionOpenPanels(); }, true);
- enhance(document);
+ const theme = document.querySelector('meta[name=theme-color]');
+ if (theme) theme.content = getComputedStyle(document.documentElement).getPropertyValue('--color-frame').trim();
 
  // Move the permitted links themselves so only one presentation can receive focus.
  const nav = document.getElementById('studio-nav');
  const toggle = document.querySelector('[data-sidebar-toggle]');
  if (nav && toggle && canPopover) {
-  const wide = matchMedia('(min-width:1280px)');
-  const phone = matchMedia('(max-width:800px)');
+  const wide = matchMedia('(min-width:1051px)');
   const list = nav.querySelector('.studio-nav-list');
   const more = nav.querySelector('[data-nav-open]');
   const panel = nav.querySelector('.more-menu');
   const item = more?.parentElement;
-  const shortcuts = [...list.children].filter(li => li !== item);
   const groups = panel ? [...panel.querySelectorAll('section')] : [];
-  const first = document.createElement('ul');
-  const label = more?.querySelector('span');
-  const original = label?.textContent;
   const key = 'studio.compactNavigation';
   let compact = false;
   try { compact = localStorage.getItem(key) === '1'; } catch {}
-  const toolbar = nav.closest('.toolbar');
-  const banner = document.querySelector('[data-studio-impersonation]');
-  function alignSidebar() {
-   if (!nav.classList.contains('sidebar')) return;
-   const top = Math.max(0, toolbar.getBoundingClientRect().bottom, banner?.getBoundingClientRect().bottom || 0);
-   nav.style.setProperty('--sidebar-top', top + 'px');
-  }
-  const sizes = new ResizeObserver(alignSidebar);
-  sizes.observe(toolbar);
-  if (banner) sizes.observe(banner);
-  window.addEventListener('scroll', alignSidebar, {passive:true});
+  const fitsSidebar = () => wide.matches && innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) >= 60;
   function layout() {
-   const sidebar = wide.matches && !compact;
+   const sidebar = fitsSidebar();
    const active = document.activeElement;
    const restore = nav.contains(active) || active === toggle;
    if (panel && open(panel)) panel.hidePopover();
    nav.classList.toggle('sidebar', sidebar);
-   toggle.hidden = !wide.matches;
-   toggle.setAttribute('aria-expanded', String(sidebar));
-   toggle.querySelector('span').textContent = sidebar ? toggle.dataset.hide : toggle.dataset.show;
+   nav.classList.toggle('compact', sidebar && compact);
+   toggle.hidden = !sidebar;
+   toggle.setAttribute('aria-expanded', String(sidebar && !compact));
+   toggle.ariaLabel = toggle.nextElementSibling.textContent = compact ? toggle.dataset.show : toggle.dataset.hide;
    if (panel) {
-    if (sidebar) {
+    if (sidebar && item.isConnected) {
      item.remove();
-     list.append(...shortcuts);
      nav.append(...groups);
-    } else {
+    } else if (!sidebar && !item.isConnected) {
      list.append(item);
      panel.append(...groups);
-     if (phone.matches) {
-      list.prepend(...shortcuts);
-      first.remove();
-     } else {
-      panel.querySelector('header').after(first);
-      first.append(...shortcuts);
-     }
-     const text = phone.matches ? original : more.dataset.menu;
-     label.textContent = text;
-     if (more.dataset.current) {
-      label.textContent += ' · ' + more.dataset.current;
-      more.setAttribute('aria-label', label.textContent);
-     }
     }
    }
    if (restore) {
     const fallback = sidebar ? toggle : more || list.querySelector('a');
     (active.getClientRects().length ? active : fallback)?.focus();
    }
-   if (sidebar) {
-    alignSidebar();
+   if (sidebar) requestAnimationFrame(() => {
+    if (!nav.classList.contains('sidebar')) return;
     const current = nav.querySelector('[aria-current]');
     if (current && current.offsetTop + current.offsetHeight > nav.clientHeight) {
      nav.scrollTop = current.offsetTop - nav.clientHeight / 2;
     }
-   }
+   });
   }
   toggle.addEventListener('click', () => {
    compact = !compact;
@@ -266,10 +250,18 @@
    if (panel && open(panel)) { panel.hidePopover(); more.focus(); }
   });
   wide.addEventListener('change', layout);
-  phone.addEventListener('change', layout);
+  // A text-size change can leave too little room for the rail at the same viewport width.
+  const watch = new ResizeObserver(() => {
+   if (nav.classList.contains('sidebar') !== fitsSidebar()) requestAnimationFrame(() => {
+    if (nav.classList.contains('sidebar') !== fitsSidebar()) layout();
+   });
+  });
+  watch.observe(document.documentElement);
+  watch.observe(toggle.closest('.brand-row'));
   layout();
  }
 
+ enhance(document);
  const pending = new Set(); let scheduled = false;
  new MutationObserver(records => {
   // Removing an open row can skip the native toggle event.

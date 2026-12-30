@@ -32,6 +32,15 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 {
     private int $secondPatient;
     private string $apiToken;
+    private ?\Config\FinanceCheckout $originalCheckout = null;
+
+    private function mockReceiptReview(): void
+    {
+        $this->originalCheckout = config('FinanceCheckout');
+        $fixture = clone $this->originalCheckout;
+        $fixture->receiptLinksEnabled = true;
+        \CodeIgniter\Config\Factories::injectMock('config', 'FinanceCheckout', $fixture);
+    }
 
     private function verifiedDatabase(): \CodeIgniter\Database\BaseConnection
     {
@@ -102,6 +111,9 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     protected function tearDown(): void
     {
+        if ($this->originalCheckout !== null) {
+            \CodeIgniter\Config\Factories::injectMock('config', 'FinanceCheckout', $this->originalCheckout);
+        }
         if (!$this->db) {
             ApiRuntimeContext::clear();
             \CodeIgniter\Test\CIUnitTestCase::tearDown();
@@ -1205,6 +1217,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     #[\PHPUnit\Framework\Attributes\TestWith(['classify'])]
     public function testCompletedReceiptReviewRecoversWithoutReconfirmingOrConsumingReplay(string $operation): void
     {
+        $this->mockReceiptReview();
         $today = gmdate('Y-m-d');
         $id = $this->insertFinance($operation === 'classify' ? [] : [
             'transaction_date' => $today, 'paid_date' => $today, 'created_at' => $today . ' 10:00:00',
@@ -1689,8 +1702,86 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('', $restricted->evaluate("string($start)"));
     }
 
+    public function testExistingCreditCanBeReleasedReappliedAndVoidedWithoutAnotherCollection(): void
+    {
+        $this->mockReceiptReview();
+        $today = gmdate('Y-m-d');
+        $terms = ['transaction_date'=>$today, 'created_at'=>$today.' 10:00:00'];
+        $receipt = $this->insertFinance($terms + ['transaction_id'=>'ADVANCE', 'paid_date'=>$today]);
+        $invoice = $this->insertFinance($terms + [
+            'transaction_id'=>'OPEN', 'transaction_type'=>'invoice', 'payment_status'=>'pending',
+            'amount_paid'=>'0.00', 'balance_due'=>'100.00', 'paid_date'=>null,
+        ]);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $balance = fn() => (new \App\Services\InvoiceCorrectionService($this->db))
+            ->position($this->clinic, $invoice)['outstanding_cents'];
+        $cash = fn() => (new \App\Services\FinanceCashReadService($this->db))
+            ->dailyOwnerReceipts($this->clinic, $today)['day']['totals']['net'];
+        foreach (['account_apply'=>[0,10000], 'release'=>[10000,10000], 'reapply'=>[0,10000],
+            'release_again'=>[10000,10000], 'void'=>[10000,0]] as $step=>$expected) {
+            $apply = in_array($step, ['account_apply','reapply'], true);
+            $input = ['key'=>bin2hex(random_bytes(16)), 'reason'=>'Synthetic credit correction'];
+            if ($apply) {
+                $input += ['operation'=>'account_apply', 'invoice'=>$invoice, 'unit'=>'ILS',
+                    'splits'=>[['receipt'=>$receipt,'amount'=>'100.00']]];
+            } else {
+                $input += $step === 'void' ? ['operation'=>'void']
+                    : ['operation'=>'release','from'=>$invoice,'amount'=>'100.00'];
+            }
+            $submit = fn($revision) => $apply
+                ? $service->applyCredit($this->clinic, $this->actor, $this->patient, $input, $revision)
+                : $service->execute($this->clinic, $this->actor, $receipt, $input, $revision);
+            $revision = $submit(null)['current'];
+            self::assertFalse($submit($revision)['replayed']);
+            self::assertTrue($submit($revision)['replayed']);
+            self::assertSame($expected, [$balance(), $cash()], $step);
+            $scope = ['clinic_id'=>$this->clinic];
+            $payments = $this->db->table('finance_payments')->where($scope)->get()->getResultArray();
+            if ($step !== 'void') {
+                self::assertSame([], $payments, $step);
+            } else {
+                self::assertCount(1, $payments);
+                self::assertSame('void', $payments[0]['type']);
+                self::assertSame($receipt, (int) $payments[0]['finance_id']);
+                self::assertSame('100.00', $payments[0]['amount']);
+            }
+        }
+        foreach (['receipt_apply'=>2,'receipt_release'=>2,'void'=>1] as $action=>$count) {
+            self::assertSame($count, $this->db->table('activity_logs')->where($scope + ['action'=>$action])->countAllResults(), $action);
+        }
+    }
+
+    public function testDisabledReceiptReviewRefusesChangesWithoutConsumingHistory(): void
+    {
+        $checkout = config('FinanceCheckout');
+        $previous = $checkout->receiptLinksEnabled;
+        $checkout->receiptLinksEnabled = false;
+        try {
+            $id = $this->insertFinance(['transaction_id'=>'DISABLED-REVIEW']);
+            $scope = ['clinic_id'=>$this->clinic,'id'=>$id];
+            $read = fn() => $this->db->table('finances')->where($scope)->get()->getRowArray();
+            $original = $read();
+            foreach (['classify','void'] as $operation) {
+                $result = $this->webPost("finance/$id/receipt-link", [
+                    'operation'=>$operation, 'key'=>bin2hex(random_bytes(16)),
+                    'classification'=>'patient_advance', 'reason'=>'Review requested',
+                    'rendered_clinic_id'=>(string)$this->clinic,
+                ]);
+                $result->assertStatus(403);
+                self::assertStringContainsString(esc(lang('ReceiptLink.writesDisabled')), $result->getBody());
+                self::assertSame($original, $read());
+                self::assertSame(0, $this->db->table('finance_receipt_links')->where([
+                    'clinic_id'=>$this->clinic, 'receipt_id'=>$id,
+                ])->countAllResults());
+            }
+        } finally {
+            $checkout->receiptLinksEnabled = $previous;
+        }
+    }
+
     public function testOperatorCannotVoidOwnHistoricalReceipt(): void
     {
+        $this->mockReceiptReview();
         $id = $this->insertFinance(['transaction_id'=>'OWN-HISTORICAL']);
         $response = $this->webPost("finance/$id/receipt-link", [
             'key'=>bin2hex(random_bytes(16)), 'operation'=>'void', 'reason'=>'Wrong receipt',
@@ -1708,6 +1799,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     public function testReplacementReplayPreservesOneCollectionAndIndependentNewPayments(): void
     {
+        $this->mockReceiptReview();
         $today = gmdate('Y-m-d');
         $original = $this->insertFinance(['transaction_id' => 'ORIGINAL', 'transaction_date'=>$today, 'paid_date'=>$today]);
         $before = $this->db->table('finances')->where('id', $original)->get()->getRowArray();

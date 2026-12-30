@@ -1720,29 +1720,52 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_EXCEPTION exception=RuntimeException');
             $this->assertNoSentinelInCapturedLogs(['SENTINEL_COMMIT_FAIL']);
 
-            // 5. Healthy confirmed commit -> returns patient_id (AJAX) and booking redirect (non-AJAX)
-            $this->clearCapturedLogs();
-            session()->set('ui_locale', 'en');
-            $okDb = $makeQuotaOkDb();
-            $instancesRef->setValue(null, ['tests' => $okDb, 'default' => $okDb]);
-            $controllerOk = new Patient();
-            $mockPatOk = $this->createMock(PatientModel::class);
-            $mockPatOk->method('emailExistsInClinic')->willReturn(false);
-            $mockPatOk->expects($this->once())->method('insert')->willReturn(707);
-            $mockPatOk->method('getInsertID')->willReturn(707);
-            $mockLoggerHealthy = $this->createMock(ActivityLogger::class);
-            $mockLoggerHealthy->expects($this->once())->method('logPatientActivity')->willReturn(901);
-            $this->setProtected($controllerOk, Patient::class, 'patientModel', $mockPatOk);
-            $this->setProtected($controllerOk, Patient::class, 'activityLogger', $mockLoggerHealthy);
+            // 5. A confirmed write must stay confirmed if the optional booking handoff fails.
+            foreach ([null, 'patients', 'appointments'] as $failureAt) {
+                $this->clearCapturedLogs();
+                session()->set('ui_locale', 'en');
+                $okDb = $makeQuotaOkDb();
+                $instancesRef->setValue(null, ['tests' => $okDb, 'default' => $okDb]);
+                $controllerOk = new Patient();
+                $mockPatOk = $this->createMock(PatientModel::class);
+                $mockPatOk->method('emailExistsInClinic')->willReturn(false);
+                $mockPatOk->expects($this->once())->method('insert')->willReturn(707);
+                $mockPatOk->method('getInsertID')->willReturn(707);
+                $mockLoggerHealthy = $this->createMock(ActivityLogger::class);
+                $mockLoggerHealthy->expects($this->once())->method('logPatientActivity')->willReturn(901);
+                $this->setProtected($controllerOk, Patient::class, 'patientModel', $mockPatOk);
+                $this->setProtected($controllerOk, Patient::class, 'activityLogger', $mockLoggerHealthy);
 
-            $this->attachRequest($controllerOk, 'patient/store', $validPost, [], true, 'en');
-            $okAjax = $controllerOk->store();
-            $okJson = json_decode((string) $okAjax->getBody(), true);
-            $this->assertTrue($okJson['success']);
-            $this->assertSame(707, $okJson['patient_id']);
-            $this->assertSame(1, $okDb->commitCalls);
-            $this->assertSame(0, $okDb->rollbackCalls);
-            $this->assertSame(0, $okDb->transDepth);
+                $this->attachRequest($controllerOk, 'patient/store', $validPost, [], true, 'en');
+                $permissions = $this->createMock(\App\Services\PermissionService::class);
+                $checks = [];
+                $permissions->expects($this->exactly($failureAt === 'patients' ? 1 : 2))->method('hasPermission')
+                    ->willReturnCallback(static function ($actor, $module, $action) use (&$checks, $failureAt) {
+                        $checks[] = [$actor, $module, $action];
+                        if ($failureAt === $module) {
+                            throw new \RuntimeException('SENTINEL_HANDOFF_FAILURE');
+                        }
+                        return true;
+                    });
+                $this->setProtected($controllerOk, BaseController::class, 'permissionService', $permissions);
+                $okAjax = $controllerOk->store();
+                $okJson = json_decode((string) $okAjax->getBody(), true);
+                $this->assertTrue($okJson['success']);
+                $this->assertSame(707, $okJson['patient_id']);
+                $this->assertSame($failureAt === 'patients' ? [[42, 'patients', 'view']]
+                    : [[42, 'patients', 'view'], [42, 'appointments', 'create']], $checks);
+                $this->assertSame($failureAt === null, $okJson['can_book']);
+                $this->assertSame($failureAt === null, $okJson['can_view_patient']);
+                $this->assertSame(1, $okDb->commitCalls);
+                $this->assertSame(0, $okDb->rollbackCalls);
+                $this->assertSame(0, $okDb->transDepth);
+                $this->assertFalse(\App\Libraries\BookingPatient::registeredHere(707));
+                if ($failureAt !== null) {
+                    $this->assertCapturedLogMatches('error', 'event=PATIENT_REGISTRATION_HANDOFF_FAILED');
+                }
+                $this->assertNoSentinelInCapturedLogs(['SENTINEL_HANDOFF_FAILURE']);
+                $this->assertStringNotContainsString('SENTINEL_HANDOFF_FAILURE', $okAjax->getBody());
+            }
         } finally {
             $instancesRef->setValue(null, $savedInstances);
         }

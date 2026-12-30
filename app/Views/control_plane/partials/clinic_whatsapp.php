@@ -43,7 +43,7 @@ $limits = ['daily_limit'=>'Daily', 'monthly_limit'=>'Monthly', 'per_hour_limit'=
         <p class="clinic-note"><?= $cl('RemovePauseHelp') ?></p>
         <?php $clinicEnd($cl('RemovePause')); ?>
     <?php endif ?>
-    <?php if ($paused): ?><details class="clinic-sender"><summary><?= $cl('UpdateReason') ?></summary><?php endif ?>
+    <?php if ($paused): ?><div class="clinic-sender"><h3><?= $cl('UpdateReason') ?></h3><?php endif ?>
     <?php $pauseTitle = $cl($paused ? 'UpdateReason' : 'EmergencyPause'); ?>
     <?php $clinicForm('controlplane/whatsapp/emergency-pause', $pauseTitle); $policyContext(); ?>
     <input type="hidden" name="suspend" value="1">
@@ -52,10 +52,10 @@ $limits = ['daily_limit'=>'Daily', 'monthly_limit'=>'Monthly', 'per_hour_limit'=
         <input id="clinic-pause-reason" name="suspended_reason" maxlength="255" dir="auto" value="<?= esc($waPolicy['suspended_reason'] ?? '', 'attr') ?>">
     </div>
     <?php $clinicEnd($pauseTitle); ?>
-    <?php if ($paused): ?></details><?php endif ?>
+    <?php if ($paused): ?></div><?php endif ?>
 
-    <details class="clinic-sender">
-        <summary><?= $cl('SenderDetails') ?></summary>
+    <div class="clinic-sender">
+        <h3><?= $cl('SenderDetails') ?></h3>
         <div class="clinic-contact-facts">
             <?php foreach (['clinic_name'=>'SenderName', 'clinic_phone'=>'Phone', 'clinic_address'=>'Address'] as $field=>$label): ?>
                 <div>
@@ -65,7 +65,7 @@ $limits = ['daily_limit'=>'Daily', 'monthly_limit'=>'Monthly', 'per_hour_limit'=
                 </div>
             <?php endforeach ?>
         </div>
-    </details>
+    </div>
     <?php if (!$readable): ?>
         <p class="form-notice form-notice--error"><?= esc(lang('Studio.psPolicyUnreadable')) ?></p>
     <?php else: ?>

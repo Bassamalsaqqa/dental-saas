@@ -115,7 +115,11 @@ class DispatchService
             }
             $summary['channels'][$noteChannel]['processed']++;
 
-            if (!$this->claimNotification((int) $note['id'], $clinicId, $dispatcherId, $noteChannel)) {
+            // A restarted worker may have the same process name. Each lease needs its own identity.
+            $owner = mb_substr($dispatcherId, 0, 30) . ':' . bin2hex(random_bytes(12));
+            $scope = ['clinic_id' => $clinicId, 'channel_type' => $noteChannel];
+            $lease = $scope + ['status' => 'processing', 'locked_by' => $owner];
+            if (!$this->claimNotification((int) $note['id'], $clinicId, $owner, $noteChannel)) {
                 $summary['skipped_claim']++;
                 continue;
             }
@@ -133,7 +137,7 @@ class DispatchService
                 $channelContexts[$noteChannel] = $context;
 
                 if (!$context['feature_enabled']) {
-                    $this->finalizeNotification((int) $note['id'], 'blocked', 'PLAN_FEATURE_DISABLED_AT_DISPATCH');
+                    $this->finalizeNotification((int) $note['id'], $lease, 'blocked', 'PLAN_FEATURE_DISABLED_AT_DISPATCH');
                     $finalized = true;
                     $summary['blocked']++;
                     $summary['channels'][$noteChannel]['blocked']++;
@@ -141,7 +145,7 @@ class DispatchService
                 }
 
                 if (!$context['channel_ready']) {
-                    $this->finalizeNotification((int) $note['id'], 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH');
+                    $this->finalizeNotification((int) $note['id'], $lease, 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH');
                     $finalized = true;
                     $summary['failed']++;
                     $summary['channels'][$noteChannel]['failed']++;
@@ -149,16 +153,20 @@ class DispatchService
                 }
 
                 if ($noteChannel === 'whatsapp' && !$this->planGuard->allowsQueuedWhatsApp($clinicId)) {
-                    $this->finalizeNotification((int) $note['id'], 'blocked', 'PLAN_QUOTA_EXCEEDED_AT_DISPATCH');
+                    $this->finalizeNotification((int) $note['id'], $lease, 'blocked', 'PLAN_QUOTA_EXCEEDED_AT_DISPATCH');
                     $finalized = true;
                     $summary['blocked']++;
                     $summary['channels'][$noteChannel]['blocked']++;
                     continue;
                 }
 
-                $attemptId = $this->createAttemptRecord($note, $clinicId);
+                $attemptId = $this->createAttemptRecord($note, $lease);
+                if ($attemptId === false) {
+                    $summary['skipped_claim']++;
+                    continue;
+                }
                 if ($attemptId === null) {
-                    $this->finalizeNotification((int) $note['id'], 'failed', 'NOTIFICATION_ATTEMPT_INSERT_FAILED');
+                    $this->finalizeNotification((int) $note['id'], $lease, 'failed', 'NOTIFICATION_ATTEMPT_INSERT_FAILED');
                     $finalized = true;
                     $summary['failed']++;
                     $summary['channels'][$noteChannel]['failed']++;
@@ -170,21 +178,21 @@ class DispatchService
                 if (($driverResult['notification_status'] ?? null) === 'sent') {
                     // A receipt must never enter the retryable runtime-failure path.
                     $finalized = true;
-                    $scope = ['clinic_id' => $clinicId, 'channel_type' => $noteChannel];
                     $notificationId = (int) $note['id'];
                     $this->persistReceipt($this->attemptModel, $attemptId, $this->attemptData($driverResult),
                         $scope + ['notification_id' => $notificationId, 'status' => 'sending']);
                     $this->persistReceipt($this->notificationModel, $notificationId, [
                         'status' => 'sent', 'failure_reason' => null, 'locked_at' => null, 'locked_by' => null,
-                    ], $scope + ['status' => 'processing', 'locked_by' => $dispatcherId]);
+                    ], $lease);
                     $summary['sent']++;
                     $summary['channels'][$noteChannel]['sent']++;
                     continue;
                 }
-                $this->attemptModel->update($attemptId, $this->attemptData($driverResult));
+                $this->attemptModel->where($scope + ['notification_id' => (int) $note['id'], 'status' => 'sending'])
+                    ->update($attemptId, $this->attemptData($driverResult));
 
                 $this->finalizeNotification(
-                    (int) $note['id'],
+                    (int) $note['id'], $lease,
                     (string) ($driverResult['notification_status'] ?? 'failed'),
                     $driverResult['failure_reason'] ?? null
                 );
@@ -202,7 +210,7 @@ class DispatchService
 
                 if (!$finalized) {
                     try {
-                        $this->finalizeNotification((int) $note['id'], 'failed', 'DISPATCH_RUNTIME_EXCEPTION');
+                        $this->finalizeNotification((int) $note['id'], $lease, 'failed', 'DISPATCH_RUNTIME_EXCEPTION');
                     } catch (\Throwable $finalizeError) {
                         log_message('critical', 'NOTIFICATION_LOCK_RELEASE_FAILED');
                     }
@@ -228,15 +236,12 @@ class DispatchService
         // receipt before workflow validation or another transport invocation.
         if ($candidate['status'] === 'processing') {
             $scope = ['clinic_id' => $clinicId, 'channel_type' => $channelType];
-            $receipt = (new NotificationAttemptModel())->where($scope + ['notification_id' => $notificationId])
-                ->whereIn('status', ['sent', 'delivered', 'read'])->orderBy('id', 'DESC')->first();
-            if ($receipt) {
+            $resolution = $this->existingDelivery($candidate);
+            if ($resolution !== null) {
                 $updated = (new NotificationModel())->where($scope + [
                     'status' => 'processing', 'locked_at' => $candidate['locked_at'], 'locked_by' => $candidate['locked_by'],
                 ])->where('locked_at < DATE_SUB(NOW(), INTERVAL ' . $this->staleLockMinutes . ' MINUTE)', null, false)
-                    ->update($notificationId, [
-                        'status' => $receipt['status'], 'failure_reason' => null, 'locked_at' => null, 'locked_by' => null,
-                    ]);
+                    ->update($notificationId, $resolution);
                 if (!$updated) {
                     log_message('critical', 'NOTIFICATION_RECEIPT_WRITE_UNCONFIRMED');
                 }
@@ -330,8 +335,26 @@ class DispatchService
         ];
     }
 
-    private function createAttemptRecord(array $note, int $clinicId): ?int
+    private function existingDelivery(array $notification): ?array
     {
+        $id = (int) $notification['id'];
+        $history = (new NotificationAttemptModel())->deliveryHistory((int) $notification['clinic_id'], [$id]);
+        $attempts = $history[$id][$notification['channel_type']] ?? [];
+        $release = ['locked_at' => null, 'locked_by' => null];
+        foreach ($attempts as $attempt) {
+            if (in_array($attempt['status'], ['sent', 'delivered', 'read'], true)) {
+                return $release + ['status' => $attempt['status'], 'failure_reason' => null];
+            }
+        }
+        return NotificationService::requiresDeliveryCheck($notification, $attempts)
+            ? $release + ['status' => 'failed', 'failure_reason' => 'DISPATCH_OUTCOME_UNKNOWN']
+            : null;
+    }
+
+    /** False means the lease was lost or a previous handoff exists. Null means persistence failed. */
+    private function createAttemptRecord(array $note, array $lease): int|false|null
+    {
+        $clinicId = $lease['clinic_id'];
         $idempotencyKey = $this->generateIdempotencyKey((int) $note['id'], $clinicId, (string) $note['channel_type']);
 
         $attempt = [
@@ -345,17 +368,44 @@ class DispatchService
             'created_at' => date('Y-m-d H:i:s'),
         ];
 
-        try {
-            $attemptId = $this->attemptModel->insert($attempt);
-        } catch (\Throwable) {
-            $attemptId = false;
+        // Serialize the last ownership check with reclaim. Commit the sending record
+        // before contacting a provider, never hold a database lock across transport.
+        if ($this->db->transDepth !== 0 || !$this->db->transBegin()) {
+            throw new \RuntimeException('Dispatch requires its own transaction.');
         }
-        if ((int) $attemptId <= 0) {
+        try {
+            $sql = $this->db->table('notifications')->where($lease + ['id' => (int) $note['id']])
+                ->where('locked_at >= DATE_SUB(NOW(), INTERVAL ' . $this->staleLockMinutes . ' MINUTE)', null, false)
+                ->getCompiledSelect();
+            $current = $this->db->query($sql . ' FOR UPDATE')->getRowArray();
+            if (!$current) {
+                $this->db->transRollback();
+                return false;
+            }
+            // An earlier owner can commit an attempt between discovery and claim.
+            $resolution = $this->existingDelivery($current);
+            if ($resolution !== null) {
+                if (!$this->notificationModel->where($lease)->update((int) $note['id'], $resolution)) {
+                    throw new \RuntimeException('Delivery reconciliation failed.');
+                }
+                $attemptId = false;
+            } else {
+                $attemptId = (int) $this->attemptModel->insert($attempt);
+                if ($attemptId < 1) {
+                    throw new \RuntimeException('Attempt write failed.');
+                }
+            }
+            if (!$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new \RuntimeException('Unconfirmed attempt write.');
+            }
+            return $attemptId;
+        } catch (\Throwable) {
+            if ($this->db->transDepth > 0) {
+                $this->db->transRollback();
+            }
             log_message('error', 'NOTIFICATION_ATTEMPT_INSERT_FAILED');
             return null;
         }
-
-        return (int) $attemptId;
     }
 
     private function persistReceipt(NotificationAttemptModel|NotificationModel $model, int $id, array $data, array $scope): void
@@ -423,7 +473,7 @@ class DispatchService
         ];
     }
 
-    private function finalizeNotification(int $notificationId, string $status, ?string $failureReason): void
+    private function finalizeNotification(int $notificationId, array $lease, string $status, ?string $failureReason): void
     {
         $data = [
             'status' => $status,
@@ -437,7 +487,7 @@ class DispatchService
             $data['failure_reason'] = null;
         }
 
-        $this->notificationModel->update($notificationId, $data);
+        $this->notificationModel->where($lease)->update($notificationId, $data);
     }
 
     private function generateIdempotencyKey(int $notificationId, int $clinicId, string $channelType): string

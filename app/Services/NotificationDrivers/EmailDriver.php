@@ -2,21 +2,19 @@
 
 namespace App\Services\NotificationDrivers;
 
+use App\Libraries\DeliveryAwareEmail;
 use App\Models\ClinicUserModel;
 use App\Models\PatientModel;
-use App\Models\UserModel;
 
 class EmailDriver
 {
     protected ClinicUserModel $clinicUserModel;
     protected PatientModel $patientModel;
-    protected UserModel $userModel;
 
     public function __construct()
     {
         $this->clinicUserModel = new ClinicUserModel();
         $this->patientModel = new PatientModel();
-        $this->userModel = new UserModel();
     }
 
     /**
@@ -30,7 +28,7 @@ class EmailDriver
         $payload = json_decode($notification['payload_json'] ?? '{}', true) ?? [];
         $recipientEmail = $this->resolveRecipientEmail($notification, $clinicId);
 
-        if (empty($recipientEmail)) {
+        if (!filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {
             return [
                 'notification_status' => 'blocked',
                 'failure_reason' => ($notification['recipient_type'] ?? '') === 'patient'
@@ -59,13 +57,13 @@ class EmailDriver
         $fromEmail = $config['smtp_from_email'] ?? ($config['smtp_user'] ?? '');
         $fromName = $config['smtp_from_name'] ?? 'Clinic Notification';
 
-        if (empty($fromEmail)) {
+        if (!filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
             return [
                 'notification_status' => 'failed',
                 'failure_reason' => 'SMTP_FROM_ADDRESS_MISSING',
                 'attempt_status' => 'failed_permanent',
                 'error_code' => 'SMTP_FROM_ADDRESS_MISSING',
-                'error_message' => 'SMTP from address is not configured.',
+                'error_message' => 'SMTP from address is missing or invalid.',
                 'retryable' => false,
             ];
         }
@@ -75,41 +73,39 @@ class EmailDriver
         $emailService->setSubject($payload['subject'] ?? 'Notification');
         $emailService->setMessage($payload['body'] ?? ($payload['message'] ?? ''));
 
+        $sent = false;
+        $error = 'SMTP_OUTCOME_UNKNOWN';
         try {
-            if ($emailService->send()) {
-                return [
-                    'notification_status' => 'sent',
-                    'failure_reason' => null,
-                    'attempt_status' => 'sent',
-                    'error_code' => null,
-                    'error_message' => null,
-                    'retryable' => false,
-                ];
+            $sent = $emailService->send();
+            if ($emailService instanceof DeliveryAwareEmail) {
+                $error = $emailService->dataOutcome() ?? 'SMTP_NOT_SUBMITTED';
             }
-
-            $debugger = $emailService->printDebugger(['headers']);
-            $errorMsg = substr(strip_tags($debugger), 0, 255);
-
+        } catch (\Throwable) {
+            $error = $emailService instanceof DeliveryAwareEmail
+                ? ($emailService->dataOutcome() ?? 'SMTP_EXCEPTION') : 'SMTP_EXCEPTION';
+        }
+        // A successful DATA reply survives even if the connection fails during QUIT.
+        if ($error === 'SMTP_ACCEPTED' || ($sent && !$emailService instanceof DeliveryAwareEmail)) {
             return [
-                'notification_status' => 'failed',
-                'failure_reason' => 'SMTP_SEND_FAILED: ' . $errorMsg,
-                'attempt_status' => 'failed',
-                'error_code' => 'SMTP_SEND_FAILED',
-                'error_message' => $errorMsg,
-                'retryable' => false,
-            ];
-        } catch (\Throwable $e) {
-            $msg = substr($e->getMessage(), 0, 200);
-
-            return [
-                'notification_status' => 'failed',
-                'failure_reason' => 'SMTP_EXCEPTION: ' . $msg,
-                'attempt_status' => 'failed',
-                'error_code' => 'SMTP_EXCEPTION',
-                'error_message' => $msg,
+                'notification_status' => 'sent',
+                'failure_reason' => null,
+                'attempt_status' => 'sent',
+                'error_code' => null,
+                'error_message' => null,
                 'retryable' => false,
             ];
         }
+
+        return [
+            'notification_status' => 'failed',
+            'failure_reason' => $error,
+            'attempt_status' => 'failed',
+            'error_code' => $error,
+            'error_message' => in_array($error, ['SMTP_NOT_SUBMITTED', 'SMTP_REJECTED'], true)
+                ? 'The mail service did not accept the message.'
+                : 'The mail service could not confirm delivery.',
+            'retryable' => false,
+        ];
     }
 
     private function resolveRecipientEmail(array $notification, int $clinicId): ?string
@@ -118,11 +114,7 @@ class EmailDriver
         $recipientId = (int) ($notification['recipient_id'] ?? 0);
 
         if ($type === 'user') {
-            $user = $recipientId ? $this->userModel->find($recipientId) : null;
-            if ($user && $this->clinicUserModel->isUserInClinic($clinicId, (int) $user['id'])) {
-                return $user['email'] ?? null;
-            }
-            return null;
+            return $this->clinicUserModel->notificationRecipient($clinicId, $recipientId)['email'] ?? null;
         }
 
         if ($type === 'patient') {

@@ -37,8 +37,15 @@ async function verify(dir) {
   const fetch=(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}));
   const context={window,document,fetch,URL,Event:class{},AbortController:class{constructor(){this.signal={};}abort(){}},console};
   vm.runInNewContext(fs.readFileSync('public/assets/js/contextual-workspace.js','utf8'),context);
-  window.initContextualAppointmentForms({querySelectorAll:()=>[wrap]});
-  assert.equal(requests.length,1);
+  const scope = {querySelectorAll:()=>[wrap]};
+  const hidden = '.app-drawer[aria-hidden="true"]';
+  const drawer = {};
+  wrap.closest = selector => selector === hidden ? drawer : null;
+  window.initContextualAppointmentForms(scope);
+  assert.equal(requests.length,0,'Opening the patient page must not fetch hidden booking slots');
+  wrap.closest = () => null;
+  window.initContextualAppointmentForms(scope);
+  assert.equal(requests.length,1,'Opening the drawer fetches availability once');
   let url=new URL(requests[0].url);
   assert.equal(url.pathname,'/denta/appointment/available-time-slots');
   assert.equal(url.searchParams.get('provider_user_id'),'41');

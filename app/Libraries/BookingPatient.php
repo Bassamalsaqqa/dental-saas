@@ -8,6 +8,25 @@ namespace App\Libraries;
 final class BookingPatient
 {
     private const PREFIX = 'booking_patient_';
+    private const REGISTERED = 'booking_registered_';
+
+    /** A confirmed registration can be handed to booking without directory access. */
+    public static function rememberRegistration(int $patientId): void
+    {
+        $session = session();
+        $key = self::REGISTERED . $patientId;
+        $entries = array_filter($session->getTempKeys(), static fn($k) =>
+            $k !== $key && str_starts_with($k, self::REGISTERED));
+        foreach (array_slice($entries, 0, -7) as $old) {
+            $session->removeTempdata($old);
+        }
+        $session->setTempdata($key, StudioContext::marker(), 900);
+    }
+
+    public static function registeredHere(int $patientId): bool
+    {
+        return session()->getTempdata(self::REGISTERED . $patientId) === StudioContext::marker();
+    }
 
     private function __construct(
         public readonly string $reference,

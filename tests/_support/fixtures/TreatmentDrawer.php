@@ -16,7 +16,10 @@ if ($moneyVariant !== 'blank') {
 }
 $draft = has_permission('treatments','create') ? \App\Services\TreatmentStock::drawerDraft(101) : [];
 $model = new class {
-    public function select($columns) { return $this; }
+    public function select($columns) {
+        if ($columns !== 'id, item_name, quantity, unit, unit_price, status, expiry_date') throw new RuntimeException('Unexpected stock fields');
+        return $this;
+    }
     public function where($key,$value) { $this->filters[$key]=$value; return $this; }
     private array $filters = [];
     public function whereIn($key,$ids) {
@@ -24,7 +27,7 @@ $model = new class {
         return $this;
     }
     public function findAll($limit) {
-        if ($limit !== 2 || $this->filters !== ['clinic_id'=>1,'status'=>'active','quantity >'=>0]) throw new RuntimeException('Scope');
+        if ($limit !== 2 || $this->filters !== ['clinic_id'=>1,'status'=>'active']) throw new RuntimeException('Scope');
         return [['id'=>5,'item_name'=>'Box','quantity'=>10,'unit'=>'pcs','unit_price'=>'2.50']];
     }
 };
@@ -32,7 +35,7 @@ echo view('patient/partials/context_quick_drawers', [
     'patient'=>$patient, 'is_rtl'=>$locale==='ar', 'patient_treatment_draft'=>$draft,
     'treatingDoctors'=>$moneyVariant === 'missing' ? [] : [['user_id'=>7,'name'=>'A'],['user_id'=>8,'name'=>'B']],
     'patient_command_treatment_types'=>['filling'=>'Filling'],
-    'patient_command_inventory_items'=>\App\Services\TreatmentStock::selected(1,$draft['usage_items'] ?? [],$model),
+    'patient_command_inventory_items'=>\App\Services\TreatmentStock::selected(1,$draft['usage_items'] ?? [],$model,true),
 ]);
 echo view('patient/partials/workspace_treatments', ['canViewFinance'=>false,'treatments'=>[]]);
 ?>

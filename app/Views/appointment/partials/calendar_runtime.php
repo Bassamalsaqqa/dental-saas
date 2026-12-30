@@ -14,7 +14,11 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('calendar-fallback').hidden = true;
     document.getElementById('calendar-daily').hidden = true;
     document.querySelector('.calendar-workspace').classList.add('calendar-enhanced');
-    const isCompactViewport = calendarEl.getBoundingClientRect().width < 680;
+    // Seven days, the time gutter and two simultaneous bookings must fit.
+    // Measure the actual column, including a wide sidebar or enlarged type.
+    const useCalendarList = () => calendarEl.getBoundingClientRect().width
+        < 58 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const isCompactViewport = useCalendarList();
     let calendarLayoutCompact = isCompactViewport;
     const getCalendarHeight = function() {
         const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 720;
@@ -283,6 +287,7 @@ document.addEventListener('DOMContentLoaded', function() {
         aspectRatio: 1.45,
         dayMaxEvents: 5,
         eventMinHeight: 22,
+        slotEventOverlap: false,
         moreLinkClick: 'listDay',
         eventDisplay: 'block',
         nowIndicator: true,
@@ -335,7 +340,7 @@ document.addEventListener('DOMContentLoaded', function() {
         clearTimeout(calendarResizeTimer);
         calendarResizeTimer = setTimeout(function() {
             const nextHeight = getCalendarHeight();
-            const compact = calendarEl.getBoundingClientRect().width < 680;
+            const compact = useCalendarList();
             if (compact !== calendarLayoutCompact) {
                 calendar.setOption('headerToolbar',{left:'prev,next today',center:'title',right:modes(compact)});
                 calendarLayoutCompact=compact;
@@ -568,13 +573,23 @@ document.addEventListener('DOMContentLoaded', function() {
 
         const time = document.createElement('div');
         time.className = 'appointment-calendar-event__time';
-        time.textContent = info.timeText || formatEventTime(event.start);
+        time.dir = 'ltr';
+        time.textContent = info.view?.type === 'timeGridWeek'
+            ? formatEventTime(event.start) : info.timeText || formatEventTime(event.start);
         wrapper.appendChild(time);
 
         const title = document.createElement('div');
         title.className = 'appointment-calendar-event__title';
+        title.dir = 'auto';
         title.textContent = event.title || '';
         wrapper.appendChild(title);
+        if (info.view?.type === 'timeGridWeek' && event.extendedProps.room_label) {
+            const room = document.createElement('bdi');
+            room.className = 'appointment-calendar-event__room';
+            room.dir = 'auto';
+            room.textContent = event.extendedProps.room_label;
+            wrapper.appendChild(room);
+        }
 
         const meta = document.createElement('div');
         meta.className = 'appointment-calendar-event__meta';
@@ -583,13 +598,22 @@ document.addEventListener('DOMContentLoaded', function() {
         const status = event.extendedProps.status || '';
         const doctor = event.extendedProps.doctor_name || '';
 
-        [formatAppointmentType(event.extendedProps.appointment_type), duration, formatStatus(status), doctor, event.extendedProps.room_label ? `${appointmentI18n.roomLabel}: ${event.extendedProps.room_label}` : ''].filter(Boolean).forEach(function(value) {
+        [formatAppointmentType(event.extendedProps.appointment_type), duration, formatStatus(status), doctor].filter(Boolean).forEach(function(value) {
             const pill = document.createElement('span');
             pill.className = 'appointment-calendar-event__pill';
+            pill.dir = 'auto';
             pill.textContent = value;
             meta.appendChild(pill);
         });
 
+        if (event.extendedProps.room_label) {
+            const pill = document.createElement('span');
+            pill.className = 'appointment-calendar-event__pill';
+            const room = document.createElement('bdi');
+            room.textContent = event.extendedProps.room_label;
+            pill.append(appointmentI18n.roomLabel + ': ', room);
+            meta.appendChild(pill);
+        }
         if (meta.childNodes.length > 0) {
             wrapper.appendChild(meta);
         }

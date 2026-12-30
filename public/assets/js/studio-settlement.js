@@ -27,6 +27,12 @@ function bind(form,context){for(const key of ['request_key','settlement_revision
 function unitLabel(currency){
     return currency === 'UNKNOWN' ? config.labels.unknownUnit : currency;
 }
+// Group only the whole units of the supplied decimal. Keep all digits and form values intact.
+function displayAmount(value) {
+    const text = String(value);
+    if (!/^-?\d+(?:\.\d+)?$/.test(text)) return text;
+    return text.replace(/^-?\d+/, whole => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+}
 function present(form,context){
  const modal=form.closest('dialog')||form,facts=context.facts||{},unit=context.currency?' '+unitLabel(context.currency):'';
  let card=modal.querySelector('.finance-task-context');
@@ -40,10 +46,10 @@ function present(form,context){
  if(card){card.dataset.currentSettlementFacts='';card.setAttribute('aria-live','polite');const help=card.querySelector('p');if(help)help.textContent=config.labels.settlementReady;}
 
  for(const [key,value]of Object.entries(facts)){
-  for(const node of modal.querySelectorAll('[data-settlement-fact="'+key+'"],[data-supplier-fact="'+key+'"],[data-staff-fact="'+key+'"]'))node.textContent=value+unit;
+  for(const node of modal.querySelectorAll('[data-settlement-fact="'+key+'"],[data-supplier-fact="'+key+'"],[data-staff-fact="'+key+'"]'))node.textContent=displayAmount(value)+unit;
  }
- for(const node of modal.querySelectorAll('[data-supplier-fact=amount],[data-staff-fact=share]'))node.textContent=facts.total+unit;
- for(const node of modal.querySelectorAll('[data-money-outstanding]'))node.textContent=facts.due+unit;
+ for(const node of modal.querySelectorAll('[data-supplier-fact=amount],[data-staff-fact=share]'))node.textContent=displayAmount(facts.total)+unit;
+ for(const node of modal.querySelectorAll('[data-money-outstanding]'))node.textContent=displayAmount(facts.due)+unit;
  const amount=form.elements.namedItem('amount');
  if(amount&&facts.due!==undefined){
     const previousLimit=amount.max;
@@ -52,7 +58,7 @@ function present(form,context){
         amount.value=facts.due;
     }
  }
- for(const node of modal.querySelectorAll('[data-payout-maximum],#supplierPaymentHelp,#payoutAmountHelp'))node.textContent=config.labels.due+': '+facts.due+unit;
+ for(const node of modal.querySelectorAll('[data-payout-maximum],#supplierPaymentHelp,#payoutAmountHelp'))node.textContent=config.labels.due+': '+displayAmount(facts.due)+unit;
 }
 function scope(url){const destination=new URL(url,location.href);if(destination.origin!==location.origin||destination.username||destination.password)return null;const path=destination.pathname,base=new URL(config.base,location.href).pathname.replace(/\/$/,'');if(!path.startsWith(base+'/'))return null;const rest=path.slice(base.length+1);let match;if((match=rest.match(/^payouts\/(\d+)\/(payments|mark-paid)$/)))return{operation:match[2]==='payments'?'provider_payment':'provider_mark_paid',targets:[match[1]]};if((match=rest.match(/^(\d+)\/(payments(?:\/refund|\/\d+\/void)?|mark-paid|close-balance|update)$/))){const suffix=match[2],operation=suffix==='payments'?'payment':suffix==='payments/refund'?'refund':suffix.endsWith('/void')?'void':suffix==='mark-paid'?'mark_paid':suffix==='close-balance'?'close_balance':'update';return{operation,targets:[match[1]]};}return null;}
 async function forUrl(url, documentTask = false, review = '', allocation = '', targetReceiptId = '') {
@@ -69,7 +75,7 @@ async function forUrl(url, documentTask = false, review = '', allocation = '', t
 // Expense edits render their original settlement identity with the form. Never refresh it here.
 function describe(context) {
     const facts = context.facts || {}, labels = config.labels;
-    const amount = value => '\u2066' + (value ?? '—') + ' ' + unitLabel(context.currency) + '\u2069';
+    const amount = value => '\u2066' + displayAmount(value ?? '—') + ' ' + unitLabel(context.currency) + '\u2069';
     return [
         labels.current + ' \u2068' + context.transaction_id + '\u2069',
         labels.total + ' ' + amount(facts.total),
@@ -77,4 +83,4 @@ function describe(context) {
         labels.due + ' ' + amount(facts.due),
     ].join(' · ');
 }
-window.StudioSettlement={issue,fields,bind,scope,forUrl,describe,present,labels:config.labels};})();
+window.StudioSettlement={issue,fields,bind,scope,forUrl,describe,present,displayAmount,labels:config.labels};})();

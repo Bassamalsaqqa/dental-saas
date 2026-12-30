@@ -81,6 +81,14 @@ class WhatsAppDeliveryEventModel extends Model
 
     public function countSinceProcessed(string $since): int
     {
-        return (int) $this->where('processed_at >=', $since)->countAllResults();
+        $result = $this->selectCount('id', 'total')
+            ->where('processed_at >=', $since)
+            ->get();
+        $row = $result ? $result->getRowArray() : null;
+        if (!isset($row['total'])) {
+            throw new \CodeIgniter\Database\Exceptions\DatabaseException('WhatsApp count unavailable');
+        }
+
+        return (int) $row['total'];
     }
 }

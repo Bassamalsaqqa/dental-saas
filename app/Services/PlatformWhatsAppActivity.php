@@ -13,8 +13,8 @@ final class PlatformWhatsAppActivity
         $row = (new \App\Models\NotificationModel())->withoutTenantScope()
             ->select('notifications.status, notifications.payload_json, notifications.failure_reason,
                 a.id AS attempt_id, a.status AS attempt_status, a.error_code')
-            ->join('notification_attempts a', 'a.notification_id = notifications.id AND a.clinic_id = notifications.clinic_id
-                AND a.channel_type = notifications.channel_type', 'left')
+            ->join('notification_attempts a', "a.notification_id = notifications.id AND a.clinic_id = notifications.clinic_id
+                AND a.channel_type = 'whatsapp'", 'left')
             ->where([
                 'notifications.id'=>$id, 'notifications.clinic_id'=>$clinic, 'notifications.channel_type'=>'whatsapp',
                 'notifications.recipient_type'=>'external', 'notifications.initiated_by_user_id'=>$actor,

@@ -250,16 +250,24 @@ final class DeveloperSandboxTrialControllerTest extends TestCase
             $id++;
         }
 
-        $res = DeveloperSandboxTrialController::verifyMigrationBatches($rows, 90, DeveloperSandboxExecutor::MODE_ALL_SOURCE);
+        $res = DeveloperSandboxTrialController::verifyMigrationBatches($rows, 101, DeveloperSandboxExecutor::MODE_ALL_SOURCE);
         $this->assertTrue($res['valid'], implode('; ', $res['errors']));
-        $this->assertSame(90, $res['count']);
-        $this->assertCount(90, $res['batches']);
+        $this->assertSame(101, $res['count']);
+        $this->assertCount(101, $res['batches']);
+        $siblings = array_keys(array_filter($rows, static fn ($r) => $r['version'] === '2026-12-27-030000'));
+        $this->assertCount(2, $siblings);
+        $duplicate = $rows;
+        $duplicate[$siblings[0]]['class'] = $rows[$siblings[1]]['class'];
+        $invalid = DeveloperSandboxTrialController::verifyMigrationBatches($duplicate, 101, DeveloperSandboxExecutor::MODE_ALL_SOURCE);
+        $this->assertFalse($invalid['valid']);
+        $this->assertStringContainsString('Duplicate migration class', implode(' ', $invalid['errors']));
+        $this->assertStringContainsString('KeepInvoiceLinePrice', implode(' ', $invalid['errors']));
         $baselineRows = array_values(array_filter($rows, static fn ($row) => !in_array($row['version'] . '_' . substr($row['class'], strrpos($row['class'], '\\') + 1) . '.php', DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS, true)));
         $baseline = DeveloperSandboxTrialController::verifyMigrationBatches($baselineRows);
         $this->assertTrue($baseline['valid'], implode('; ', $baseline['errors']));
         $this->assertCount(77, $baselineRows);
         $withoutRoom = array_slice($rows, 0, -1);
-        $this->assertFalse(DeveloperSandboxTrialController::verifyMigrationBatches($withoutRoom, 90, DeveloperSandboxExecutor::MODE_ALL_SOURCE)['valid']);
+        $this->assertFalse(DeveloperSandboxTrialController::verifyMigrationBatches($withoutRoom, 101, DeveloperSandboxExecutor::MODE_ALL_SOURCE)['valid']);
         $withRoom = $baselineRows;
         $withRoom[] = $rows[array_search('2026-12-02-000001', array_column($rows, 'version'), true)];
         $rejected = DeveloperSandboxTrialController::verifyMigrationBatches($withRoom);
@@ -462,7 +470,9 @@ final class DeveloperSandboxTrialControllerTest extends TestCase
 
         $res = DeveloperSandboxTrialController::verifyRbacDynamic($dbPerms, $dbRoles, $dbRolePerms);
         $this->assertTrue($res['valid'], implode('; ', $res['errors']));
-        $this->assertSame(42, $res['permissions_count']);
+        $this->assertArrayHasKey('finance.export', $permNameToId);
+        $this->assertCount(43, $permNameToId);
+        $this->assertSame(count($permNameToId), $res['permissions_count']);
         $this->assertSame(8, $res['roles_count']);
         $this->assertTrue($res['role_permissions_checked']);
     }

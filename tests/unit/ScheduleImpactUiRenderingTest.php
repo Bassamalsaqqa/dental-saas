@@ -167,13 +167,21 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
 
     private function countUnsafeInjectionNodes(\DOMXPath $xpath): int
     {
+        // The brand uses a different viewBox. Accept only the exact shared artwork
+        // in the toolbar and keep every workspace and event-attribute check below.
+        $brand = $xpath->query('//header[@class="toolbar"]//*[@class="brand"]/svg');
+        if ($brand->length > 0) {
+            self::assertSame(1, $brand->length);
+            [, $expected] = $this->parse(file_get_contents(APPPATH . 'Views/layouts/partials/studio_mark.php'));
+            self::assertSame($expected->query('//svg')->item(0)->C14N(), $brand->item(0)->C14N());
+        }
         $query = implode('|', [
             '//div[contains(concat(" ",normalize-space(@class)," ")," impact-workspace ")]//svg',
             '//div[contains(concat(" ",normalize-space(@class)," ")," impact-workspace ")]//img',
             '//div[contains(concat(" ",normalize-space(@class)," ")," impact-workspace ")]//script',
             '//div[contains(concat(" ",normalize-space(@class)," ")," impact-workspace ")]//*[@onload or @onerror or @onclick or @onmouseover or @data-xss]',
             '//svg[@data-xss or @onload or @onerror or @onclick or @onmouseover]',
-            '//svg[not(@aria-hidden="true") or not(@viewbox="0 0 24 24") or not(contains(concat(" ",normalize-space(@class)," ")," si "))]',
+            '//svg[not(parent::*[@class="brand" and ancestor::header[@class="toolbar"]])][not(@aria-hidden="true") or not(@viewbox="0 0 24 24") or not(contains(concat(" ",normalize-space(@class)," ")," si "))]',
             '//img[@src="impact-hostile" or @data-xss or @onerror]',
             '//script[@data-xss or contains(text(),"impactBad()")]',
             '//*[@data-xss]',

@@ -1,8 +1,8 @@
 /* A separate, supervised device. The visible record ends with the patient session. */
 * { box-sizing:border-box }
 html { color-scheme:light }
-body { margin:0; background:var(--color-canvas); color:var(--color-ink); font:var(--studio-font-18,18px)/1.6 Manrope,"Noto Sans Arabic",sans-serif; overflow-wrap:anywhere }
-html[lang^=ar] body { font-family:"Noto Sans Arabic",Manrope,sans-serif }
+body { margin:0; background:var(--color-canvas); color:var(--color-ink); font:var(--studio-font-18,18px)/1.6 Manrope,"IBM Plex Sans Arabic",sans-serif; overflow-wrap:anywhere }
+html[lang^=ar] body { font-family:"IBM Plex Sans Arabic",Manrope,sans-serif }
 body:has(dialog[open]) { overflow:hidden }
 button,input,select { font:inherit; color:inherit; max-width:100% }
 button,summary { cursor:pointer }
@@ -19,19 +19,19 @@ h3 { font-size:var(--studio-font-19,19px); margin-block-start:18px }
 .kiosk-header { background:var(--color-surface); padding:12px max(4vw,calc((100% - 1240px)/2)); gap:8px 18px; border-bottom:1px solid var(--color-line) }
 .kiosk-clinic-brand { justify-content:flex-start; font-weight:750; margin-inline-end:auto }
 .kiosk-clinic-brand img { width:48px; height:48px; object-fit:contain }
-.kiosk-brand-mark { color:var(--color-frame); font-size:1.45rem; font-weight:800; letter-spacing:-.065em }
+.kiosk-brand-mark { display:inline-flex; align-items:center; color:var(--color-frame); font-size:1.45rem; font-weight:800; letter-spacing:-.065em }
 .kiosk-language { color:var(--color-frame); font-weight:750; display:inline-flex; align-items:center; min-height:44px; padding:6px }
 .kiosk-main { width:min(100% - 32px,560px); margin:clamp(18px,4vh,44px) auto; display:grid; grid-template-columns:minmax(0,1fr); gap:18px }
 .kiosk-wide { width:min(100% - 32px,820px) }
-.kiosk-panel,.kiosk-modal { background:var(--color-surface); color:var(--color-ink); padding:clamp(18px,3vw,30px); border-radius:18px; min-width:0 }
+.kiosk-panel,.kiosk-modal { background:var(--color-surface); color:var(--color-ink); padding:clamp(18px,3vw,30px); border-radius:var(--radius-panel); min-width:0 }
 .kiosk-panel h2 { margin-bottom:10px }
 .kiosk-form { display:grid; grid-template-columns:minmax(0,1fr); gap:15px; min-width:0 }
 .kiosk-form label { display:block; font-size:var(--studio-font-18,18px); font-weight:730 }
-.kiosk-form input,.kiosk-form select { background:var(--color-control); border:1px solid var(--color-line-strong); min-height:54px; border-radius:10px; padding:10px 14px; width:100%; min-width:0 }
+.kiosk-form input,.kiosk-form select { background:var(--color-control); border:0; min-height:54px; border-radius:var(--radius-control); padding:10px 14px; width:100%; min-width:0 }
 #kiosk-pin,#kioskPhoneInput { letter-spacing:.04em; font-size:var(--studio-font-24,24px); text-align:center; font-variant-numeric:tabular-nums }
 .kiosk-form input::placeholder { color:var(--color-ink-muted); font-size:var(--studio-font-17,17px); letter-spacing:normal; opacity:1 }
 .kiosk-keypad { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
-.kiosk-key,.kiosk-button,.kiosk-panel summary { border:0; border-radius:10px; font-weight:750; line-height:1.45; padding:10px 14px; min-height:50px; overflow-wrap:anywhere }
+.kiosk-key,.kiosk-button,.kiosk-panel summary { border:0; border-radius:var(--radius-control); font-weight:750; line-height:1.45; padding:10px 14px; min-height:50px; overflow-wrap:anywhere }
 .kiosk-key { min-height:clamp(54px,7.2vh,70px); background:var(--color-surface-tonal); font-size:var(--studio-font-25,25px); padding:6px }
 .kiosk-key[data-key=clear],.kiosk-key[data-key=back] { font-size:var(--studio-font-17,17px) }
 .kiosk-button { display:inline-flex; align-items:center; justify-content:center; background:var(--color-action); color:var(--color-on-action); text-decoration:none; gap:8px; text-align:center }
@@ -70,3 +70,23 @@ h3 { font-size:var(--studio-font-19,19px); margin-block-start:18px }
     .kiosk-modal-actions .kiosk-button,.kiosk-record form,.kiosk-record .kiosk-button { width:100% }
     .kiosk-plan-item strong { flex-basis:100% }
 }
+
+.kiosk-brand-mark svg { width:42px; height:42px; margin-right:8px; background:var(--color-frame); border-radius:12px; padding:3px }
+.kiosk-entry:not([hidden]) {
+    display:flex; flex-direction:column; justify-content:center;
+    min-height:100svh; background:var(--color-frame-deep); padding:22px 0;
+}
+.kiosk-entry .kiosk-header,.kiosk-entry .kiosk-main { width:min(100% - 28px,32rem); margin:0 auto }
+.kiosk-entry .kiosk-header { padding:0 0 16px; background:transparent; border:none; color:var(--color-on-frame) }
+.kiosk-entry .kiosk-brand-mark { color:inherit; font-size:1.8rem }
+.kiosk-entry .kiosk-brand-mark span { color:var(--color-selected) }
+.kiosk-entry .kiosk-brand-mark svg { background:none; padding:0 }
+.kiosk-clinic-brand img { border-radius:12px; background:var(--color-surface) }
+.kiosk-entry .kiosk-language { border-radius:var(--radius-control); background:var(--color-surface); padding-inline:14px; text-decoration:none }
+.kiosk-entry .kiosk-main { background:var(--color-surface); border-radius:var(--radius-panel); padding:clamp(18px,4vw,28px); gap:16px }
+.kiosk-entry h1 { text-align:start }
+.kiosk-entry .kiosk-form { padding:0 }
+.kiosk-entry .kiosk-language:focus-visible { outline-color:var(--color-selected) }
+.kiosk-form input:focus { background:var(--color-frame); color:var(--color-on-frame); caret-color:var(--caret) }
+.kiosk-form input:focus::placeholder { color:var(--color-on-frame-muted) }
+@media (forced-colors:active) { .kiosk-form input { border:1px solid } }

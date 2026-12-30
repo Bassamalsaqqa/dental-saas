@@ -3,7 +3,7 @@
 .studio form[data-patient-create-form][aria-busy="true"] .button[aria-disabled="true"]{background:var(--color-surface-strong);color:var(--color-ink-muted);box-shadow:none;cursor:progress}
 .studio .hidden{display:none!important}
 .studio-form{display:grid;gap:18px}
-.form-section{background:var(--paper);border-radius:16px;padding:var(--ui-panel-space,24px)}
+.form-section{background:var(--paper);border-radius:var(--radius-panel);box-shadow:var(--elevation-panel);padding:var(--ui-panel-space,24px)}
 .form-section header{margin-bottom:18px}
 .form-section h2{font-size:var(--studio-font-22,22px)}
 .form-section :where(p){font-size:var(--studio-font-16,16px);color:var(--muted-foreground);line-height:1.7}
@@ -17,8 +17,8 @@
 .form-field--wide{grid-column:1/-1}
 .form-field>label{font-size:var(--studio-font-17,17px);font-weight:700;color:var(--ink)}
 .form-field>label>span{color:var(--color-danger)}
-.form-field input,.form-field textarea,.form-field select{width:100%;min-width:0;font-family:var(--font);border:0;border-radius:9px;background:var(--color-control);color:var(--ink);padding:9px 12px;font-size:var(--studio-font-17,17px);line-height:1.5;box-shadow:none}
-.form-field select{appearance:auto;cursor:pointer;min-height:44px}
+.form-field input,.form-field textarea,.form-field select{width:100%;min-width:0;font-family:var(--font);border:1px solid var(--color-line-strong);border-radius:var(--radius-control);background:var(--color-control);color:var(--ink);padding:9px 12px;font-size:var(--studio-font-17,17px);line-height:1.5;box-shadow:none}
+.form-field select{cursor:pointer;min-height:44px}
 .form-field textarea{resize:vertical;min-height:90px}
 .form-field input:focus-visible,.form-field textarea:focus-visible,.form-field select:focus-visible{background:var(--color-control)}
 .form-field input[aria-invalid=true],.form-field select[aria-invalid=true],.form-field .border-red-500{background:var(--color-danger-soft)}
@@ -202,7 +202,7 @@
 /* Use the available field width in both the page and the booking dialog.
    Give the native date segments and the full choice label their own rows. */
 @container intake (max-width:29rem) {
-    .studio-form [data-intake-identity]>header { gap:6px; margin-block-end:10px }
+    .studio-form [data-intake-identity]>header { gap:8px; margin-block-end:10px }
     [data-intake-identity]>header .button { width:100% }
     .studio-form [data-intake-identity] .registration-fields { gap:10px 12px }
     .studio-form [data-intake-identity] .registration-fields>.form-field { gap:4px }
@@ -237,7 +237,7 @@
 
 .booking-form,.booking-heading { max-inline-size:72rem; margin-inline:auto }
 .booking-person>header,.booking-plan>header {
-    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 12px
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px
 }
 .booking-plan>header a { min-block-size:40px; display:flex; align-items:center; color:var(--color-link); font-weight:700 }
 .booking-plan>header a:hover { text-decoration:underline }

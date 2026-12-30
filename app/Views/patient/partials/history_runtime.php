@@ -103,7 +103,7 @@
             sessionStorage.removeItem('patientHistorySwitch');
             if (pending?.context && pending.context === window.StudioHeaders?.['X-Studio-Context']
                 && pending.path === location.pathname && pending.tab === initialTab && initialTab === requestedPatientTab) {
-                const tab = document.getElementById(initialTab + '-tab');
+                const tab = patientSectionTarget(document.getElementById(initialTab + '-tab'));
                 tab?.focus({preventScroll:true});
                 if (Number.isFinite(pending.top)) {
                     window.scrollTo({top:pending.top, behavior:'instant'});
@@ -114,12 +114,14 @@
         } catch {}
         // A direct record link should land on its content without stealing focus from a
         // recovered form, drawer, fragment target or browser Back restoration.
-        if (location.hash || performance.getEntriesByType('navigation')[0]?.type === 'back_forward') return;
+        if (performance.getEntriesByType('navigation')[0]?.type === 'back_forward') return;
+        // A server-rendered pager targets the full tab even when the compact chooser is active.
+        if (location.hash && !['#patient-section', '#' + initialTab + '-tab'].includes(location.hash)) return;
         const fileTarget = initialTab === 'attachments'
             ? document.querySelector('[data-file-feedback]') || document.querySelector('[data-file-selection]')
             : null;
         if (fileTarget || (initialTab !== 'details' && initialTab === requestedPatientTab)) {
-            const target = fileTarget || document.getElementById(initialTab + '-tab');
+            const target = fileTarget || patientSectionTarget(document.getElementById(initialTab + '-tab'));
             requestAnimationFrame(() => {
                 if (document.activeElement !== document.body || !target?.getClientRects().length) return;
                 target.focus({preventScroll:true});
@@ -127,6 +129,11 @@
             });
         }
     });
+
+    function patientSectionTarget(tab) {
+        const chooser = document.getElementById('patient-section');
+        return chooser?.getClientRects().length ? chooser : tab;
+    }
 
     function showTab(tabName, event = null) {
         if (event) document.dispatchEvent(new Event('studio:history-navigation'));
@@ -149,7 +156,7 @@
                     context: window.StudioHeaders?.['X-Studio-Context'], path: url.pathname, tab: tabName, top: shortcut ? null : window.scrollY,
                 }));
             } catch {
-                url.hash = tabName + '-tab';
+                url.hash = patientSectionTarget(document.getElementById(tabName + '-tab'))?.id || '';
             }
             window.location.assign(url);
             return false;
@@ -216,7 +223,7 @@
             filterTable(tabName);
         }
         if (shortcut) {
-            const destination = document.getElementById(trigger.dataset.patientFocus) || selectedTab;
+            const destination = document.getElementById(trigger.dataset.patientFocus) || patientSectionTarget(selectedTab);
             destination?.focus({preventScroll:true});
             destination?.scrollIntoView({block:'start', behavior:'instant'});
         } else if (event) {
@@ -372,7 +379,7 @@
             url.searchParams.set('ledger_sort', skipSource ? columnIndex + 1 : columnIndex);
             url.searchParams.set('ledger_dir', direction);
             url.searchParams.delete('ledger_page');
-            url.hash = 'finances-tab';
+            url.hash = patientSectionTarget(document.getElementById('finances-tab'))?.id || '';
             if (pager.dispatchEvent(new CustomEvent('studio:ledger-sort', {cancelable:true, detail:url}))) {
                 location.assign(url);
             }

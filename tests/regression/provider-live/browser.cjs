@@ -3,8 +3,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const recovery = require('../ProviderRecoveryBrowser.cjs');
 const origin = 'http://127.0.0.1:57591';
-const cache = process.env.DENTA_LIVE;
-const map = JSON.parse(fs.readFileSync(path.join(cache,'static-map.json')));
 const input = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
 async function verify(step) {
     console.log(step);
@@ -13,27 +11,41 @@ async function verify(step) {
 
 (async () => {
     const {locale,width,password,email,patient,alternate,line,manual,csrf,csrfCookie} = JSON.parse((await input.next()).value);
-    const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
+    const browser = await require('playwright-core').chromium.launch({
+        chromiumSandbox:true, executablePath:process.env.CHROMIUM
+    });
     try {
         const page = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
         page.setDefaultTimeout(60000);
+        const errors = [];
         await page.context().route('**/*', route => {
             const url = new URL(route.request().url());
             if (url.origin === origin) return route.continue();
-            if (route.request().isNavigationRequest()) return route.abort();
-            const asset = Object.hasOwn(map,url.href) && map[url.href];
-            if (asset) return route.fulfill({path:path.join(cache,'static-cache',path.basename(asset))});
+            errors.push('Unexpected external request');
             return route.abort();
         });
-        const errors = [];
+        page.on('response', response => {
+            const url = new URL(response.url());
+            if (url.pathname.startsWith('/assets/') && response.status() >= 400) {
+                errors.push('Asset ' + response.status() + ' ' + url.pathname);
+            }
+        });
         page.on('pageerror', e=>errors.push(e.message));
         const checks = async () => {
             for (const file of ['StudioWorkflowBrowser','StudioInteractionBrowser']) {
                 if (file==='StudioInteractionBrowser' && page.url().includes('/finance/create')) continue;
                 const result = await page.evaluate(fs.readFileSync(path.join(__dirname,'..',file+'.js'),'utf8'));
-                // The generic ledger checks require 100+ bills. This fixture starts with none.
-                const emptyLedger = file==='StudioInteractionBrowser' && !await page.locator('#ledger-pages').count();
-                assert.deepEqual(result.failures,emptyLedger?['first ledger page','ledger return']:[]);
+                assert.deepEqual(result.failures,[]);
+                if (file==='StudioInteractionBrowser') {
+                    // The real workspace loads the ledger only after the first selection.
+                    assert.equal(result.destination,'finances');
+                    await page.waitForURL(url=>url.pathname==='/patient/'+patient && url.searchParams.get('tab')==='finances');
+                    const empty = page.locator('#finances-content [data-ledger-empty][role=status]');
+                    await empty.waitFor({state:'visible'});
+                    assert.equal(await empty.locator('p').innerText(), locale==='ar'
+                        ? 'لا توجد سجلات مالية لهذا المريض.' : 'No financial records found for this patient.');
+                    assert.equal(await page.locator('#ledger-pages, #finances-content .patient-record-row').count(),0);
+                }
             }
         };
         await page.goto(origin+'/auth/login');
@@ -96,9 +108,18 @@ async function verify(step) {
                 const final = response.request();
                 assert(final.redirectedFrom()===request && request.redirectedTo()===final);
                 assert(final.isNavigationRequest() && final.frame()===page.mainFrame() && final.method()==='GET');
-                assert.equal(page.url(),destination.href);
+                const address = new URL(destination);
+                if (await page.locator('a[data-retry-language]').count()) {
+                    // Studio retires one-use references from history after the server receives them.
+                    for (const key of ['retry','result']) {
+                        if (!address.searchParams.has(key)) continue;
+                        assert.match(address.searchParams.get(key),/^[a-f0-9]{32}$/);
+                        address.searchParams.delete(key);
+                    }
+                }
+                assert(page.url()===address.href, 'Unexpected address after validation recovery');
                 destination.hash='';
-                assert.equal(response.url(),destination.href);
+                assert(response.url()===destination.href, 'Redirect target did not match the response');
                 const sent = await new Response(request.postDataBuffer(),{headers:request.headers()}).formData();
                 const wire = (await request.headerValue('cookie') || '').split(/;\s*/);
                 for (const name of ['ci_session_saas',csrfCookie]) {
@@ -140,7 +161,7 @@ async function verify(step) {
                 assert(!(await sibling.evaluate(f=>[...new FormData(f).values()].includes('First'))));
             }
             if (scenario==='type' || scenario==='patient') {
-                if (scenario==='type') await page.selectOption('#entry-type','refund');
+                if (scenario==='type') await page.selectOption('#entry-type','invoice');
                 else {
                     await page.fill('#patientSelect-search','Alternate');
                     await page.locator('#patientSelect-options [role=option]').filter({hasText:'Alternate'}).click();
@@ -173,10 +194,14 @@ async function verify(step) {
             const saved = await verify(scenario);
             assert(['/patient/'+patient,'/finance/'+saved.bill].includes(new URL(page.url()).pathname));
             if (scenario==='drawerMethod') {
-                await page.goto(origin+'/finance/'+saved.bill+'/edit');
-                const ids = await page.locator('form:has([data-provider-version])').evaluate(form=>
-                    [...new FormData(form)].filter(([key])=>key.startsWith('provider_payout_id')).map(([,id])=>id));
+                await page.goto(origin+'/finance/'+saved.bill);
+                const ids = await page.locator('.fr-provider-record[id^="provider-allocation-"]').evaluateAll(
+                    rows => rows.map(row=>row.id.slice('provider-allocation-'.length)));
                 assert.deepEqual(ids,saved.ids);
+                await page.goto(origin+'/finance/'+saved.bill+'/edit');
+                // A posted payment exposes only the versioned metadata editor.
+                assert.match(await page.inputValue('input[name=parent_version]'),/^[a-f0-9]{64}$/);
+                assert.equal(await page.locator('[name^=provider_payout_id], [name=provider_split_version], [name=amount_original], [name=exchange_rate], [name=patient_id]').count(),0);
                 await verify('reject');
             }
         }

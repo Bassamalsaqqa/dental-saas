@@ -827,7 +827,12 @@ final class WhatsAppWebhookTest extends CIUnitTestCase
             $this->assertIsArray($notification);
             $this->assertSame('failed_permanent', $attempt['status']);
             $this->assertSame('131047', (string) ($attempt['error_code'] ?? ''));
-            $this->assertSame('Re-engagement message', (string) ($attempt['error_message'] ?? ''));
+            // Only the numeric provider code survives webhook minimization.
+            $this->assertSame('WhatsApp delivery failed', (string) ($attempt['error_message'] ?? ''));
+            $event = $eventModel->where('provider_event_id', $providerMessageId)->first();
+            $this->assertIsArray($event);
+            $this->assertStringNotContainsString('Re-engagement message', $event['payload_json']);
+            $this->assertSame('131047', (string) json_decode($event['payload_json'], true, flags: JSON_THROW_ON_ERROR)['status']['errors'][0]['code']);
             $this->assertSame('failed', $notification['status']);
             $this->assertStringContainsString('WA_WEBHOOK_FAILED:131047', (string) ($notification['failure_reason'] ?? ''));
         } finally {

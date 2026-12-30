@@ -747,7 +747,7 @@ final class DeveloperSandboxRunContext
  *  - Checks every query, DDL, insert, and migration result for false/null.
  *  - Inspects MigrationRunner history delta (+1 per migration) and rejects lock contention or no-progress.
  *  - On partial failure, halts execution and persists evidence to durable journal.
- *  - Application tables: 68 (baseline) or 82 (all-source). Total tables including marker: 69 or 83.
+ *  - Application tables: 68 (baseline) or 88 (projected all-source). Total tables including marker: 69 or 89.
  *  - Table counts alone do NOT certify column/index/FK parity with production.
  */
 class DeveloperSandboxExecutor
@@ -761,9 +761,9 @@ class DeveloperSandboxExecutor
     ];
 
     public const EXPECTED_APP_TABLES_BASELINE = 68;
-    public const EXPECTED_APP_TABLES_ALL_SOURCE = 82;
+    public const EXPECTED_APP_TABLES_ALL_SOURCE = 88;
     public const EXPECTED_TOTAL_TABLES_BASELINE = 69; // 68 app tables + 1 _dev_sandbox_marker
-    public const EXPECTED_TOTAL_TABLES_ALL_SOURCE = 83; // 82 app tables + 1 _dev_sandbox_marker
+    public const EXPECTED_TOTAL_TABLES_ALL_SOURCE = 89; // 88 app tables + 1 _dev_sandbox_marker
 
     public const EXCLUDED_MIGRATIONS = [
         '2026-09-26-000001_AddDynamicDoctorScheduling.php',
@@ -779,6 +779,17 @@ class DeveloperSandboxExecutor
         '2026-12-13-000001_OptionalDoctorLogin.php',
         '2026-12-13-000002_ClinicalDoctorAttribution.php',
         '2026-12-13-000003_LinkDoctorEmployees.php',
+        '2026-12-20-000001_ScopeRoleNamesToClinic.php',
+        '2026-12-22-000001_LinkStandaloneReceipts.php',
+        '2026-12-26-230000_AddSubscriptionGrace.php',
+        '2026-12-27-010000_CreateFinancePeriods.php',
+        '2026-12-27-020000_AddProviderEarningBasis.php',
+        '2026-12-27-030000_KeepInvoiceLinePrice.php',
+        '2026-12-27-030000_RecordProviderDifferences.php',
+        '2026-12-27-040000_AddScopedFinancePermissions.php',
+        '2026-12-27-050000_KeepClinicalVersions.php',
+        '2026-12-27-060000_KeepTreatmentEarningTerms.php',
+        '2026-12-27-070000_AddClinicMembershipRoles.php',
     ];
 
     public const REVIEWED_FEATURE_COMMIT = '7427b4a43984666596455103fee00ab40e6633d7';
@@ -899,7 +910,22 @@ class DeveloperSandboxExecutor
         '2026-12-13-000003_LinkDoctorEmployees.php' => '05b0cd2f061d1f2221c7f5999b46cc637a4dc81eca362630471d0a2ccf235228',
     ];
 
-    public const CURRENT_REVIEWED_MIGRATION_MANIFEST = self::REVIEWED_MIGRATION_MANIFEST + self::REVIEWED_ROOM_SOURCE_EXTENSION + self::REVIEWED_ACTOR_SOURCE_EXTENSION + self::REVIEWED_DOCTOR_SOURCE_EXTENSION;
+    // Source inventory only. The historical bootstrap excludes every member.
+    public const REVIEWED_DECEMBER_SOURCE_EXTENSION = [
+        '2026-12-20-000001_ScopeRoleNamesToClinic.php' => '2d317a478fc90a236e5e31d8c5f09247521e60623c7987b6d05687c6870b96eb',
+        '2026-12-22-000001_LinkStandaloneReceipts.php' => '7bd86ee5d465bed9dddd1cf9a5b3751a9bc6213d3788e2058c383753b083594b',
+        '2026-12-26-230000_AddSubscriptionGrace.php' => '0fb5d1d6cac22adabd716447c0ba3ac50ddce73b0df356e91483dc9a2db1e8e8',
+        '2026-12-27-010000_CreateFinancePeriods.php' => '35afde282c94501bc9bb7e97911a18ce894b6c1a2836d713c68346492709c8b6',
+        '2026-12-27-020000_AddProviderEarningBasis.php' => '29c08c2b42eeed3ec1333e1e8e8fbf1e2fe619f460e0d737aa6aad524c304110',
+        '2026-12-27-030000_KeepInvoiceLinePrice.php' => '2abf4c7b1738ef275def05d097b2ebc765700e56a2b23afcd2e6e0487bc140ce',
+        '2026-12-27-030000_RecordProviderDifferences.php' => 'a83d4139a9c0d0f83af7bb4c2606256be0e092b5c79c222d9a7bb59e46b4b1e7',
+        '2026-12-27-040000_AddScopedFinancePermissions.php' => 'b5d7a2c8956162adacdacca196ad4b5465d71ec1f8f8a2981d9b24abed6338c7',
+        '2026-12-27-050000_KeepClinicalVersions.php' => '8aa24ee232df39027135a81c10620c3888cf2ad940cb278fa04077df5fa09f71',
+        '2026-12-27-060000_KeepTreatmentEarningTerms.php' => '88467d129009c9c708f02163676050faea1497b35fc94c889d3defb28dc4a464',
+        '2026-12-27-070000_AddClinicMembershipRoles.php' => '02548769884cb5c742b3f2a5beec15420f08b9f8ce125ca257e55048d2490269',
+    ];
+
+    public const CURRENT_REVIEWED_MIGRATION_MANIFEST = self::REVIEWED_MIGRATION_MANIFEST + self::REVIEWED_ROOM_SOURCE_EXTENSION + self::REVIEWED_ACTOR_SOURCE_EXTENSION + self::REVIEWED_DOCTOR_SOURCE_EXTENSION + self::REVIEWED_DECEMBER_SOURCE_EXTENSION;
 
     /**
      * Verify all migration files against historical pins plus separate current room and actor source pins.
@@ -1094,6 +1120,11 @@ class DeveloperSandboxExecutor
     ): DeveloperSandboxRunContext {
         if (!in_array($mode, self::SUPPORTED_MODES, true)) {
             throw new \InvalidArgumentException("CRITICAL REFUSAL: Unsupported mode '{$mode}'.");
+        }
+        // CI4 can distinguish the two 2026-12-27-030000 classes, but the
+        // executor's replay checks and physical schema authority cannot.
+        if ($mode === self::MODE_ALL_SOURCE) {
+            throw new \RuntimeException('CRITICAL REFUSAL: all-source execution is NOT_IMPLEMENTED. Inventory only.');
         }
         $targetDb = DeveloperSandboxPreflight::APPROVED_DEFAULT_SANDBOX_DB;
 
@@ -1547,6 +1578,12 @@ class DeveloperSandboxExecutor
             throw new \RuntimeException("CRITICAL REFUSAL: Pre-mutation migration manifest verification failed: " . implode("; ", $manifestCheck['errors']));
         }
 
+        $mode = $context->getMode();
+        $plan = $this->resolveMigrationPlan($mode);
+        if ($mode === self::MODE_ALL_SOURCE) {
+            throw new \RuntimeException('CRITICAL REFUSAL: all-source execution is NOT_IMPLEMENTED. Inventory only.');
+        }
+
         if ($migrationAdapter === null) {
             if ($db instanceof \CodeIgniter\Database\ConnectionInterface) {
                 $migrationAdapter = new CodeIgniterMigrationRunnerAdapter(null, $db);
@@ -1561,8 +1598,6 @@ class DeveloperSandboxExecutor
             }
         }
 
-        $mode = $context->getMode();
-        $plan = $this->resolveMigrationPlan($mode);
         $appliedCount = 0;
 
         foreach ($plan as $fileName => $meta) {

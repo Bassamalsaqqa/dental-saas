@@ -27,14 +27,14 @@ module.exports = async function mobileRender(test, binary, exercise) {
         page.setDefaultTimeout(5000);
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
-        let html, documentUrl;
+        let html, documentUrl, availability;
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
             if (url.href === documentUrl && route.request().method() === 'GET') return route.fulfill({contentType:'text/html',body:html});
             if (/^\/assets\/(css|js)\/[\w.-]+\.(css|js)$/.test(url.pathname))
                 return route.fulfill({path:path.join(root,'public',url.pathname)});
             if (url.pathname === '/appointment/available-time-slots')
-                return route.fulfill({json:[{value:'10:00',display:'10:00'}],headers:{'Access-Control-Allow-Origin':'https://fixture.invalid','Access-Control-Allow-Headers':'X-Requested-With'}});
+                return route.fulfill({json:availability,headers:{'Access-Control-Allow-Origin':'https://fixture.invalid','Access-Control-Allow-Headers':'X-Requested-With'}});
             return route.abort();
         });
         for (const locale of ['en','ar']) for (const width of [320,360,390]) {
@@ -42,8 +42,13 @@ module.exports = async function mobileRender(test, binary, exercise) {
             const dirAttr = locale === 'ar' ? 'rtl' : 'ltr';
             const open = async (surface, fragment) => {
                 const fixture = JSON.parse(fs.readFileSync(path.join(dir, surface+'-'+locale+'.json')));
+                const {ids, room} = fixture.expected;
+                availability = ids && room ? [
+                    {value:'10:00', display:'10:00', available_provider_ids:ids, available_room_ids:[room]},
+                    {value:'11:00', display:'11:00', available_provider_ids:[ids[0]], available_room_ids:[room]},
+                ] : [];
                 html = fragment ? fragment(fixture.html,dirAttr) : fixture.html;
-                documentUrl = fixture.expected.url ? new URL(fixture.expected.url, "https://example.com").href : "https://fixture.invalid/";
+                documentUrl = fixture.expected.url || fragment ? new URL(fixture.expected.url || '/', "https://example.com").href : "https://fixture.invalid/";
                 await page.goto(documentUrl);
                 const size = await page.evaluate(() => [innerWidth,document.documentElement.dir,document.documentElement.scrollWidth]);
                 assert.deepEqual(size.slice(0,2),[width,dirAttr],surface);

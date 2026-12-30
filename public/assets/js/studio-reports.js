@@ -167,6 +167,9 @@ if (document.hidden) conceal();
 function updateNotice(panel) {
     if (panel.hidden) return;
     const drill = states.get(panel.dataset.panel).applied.drill;
+    for (const row of document.querySelectorAll('[data-report-drill]')) {
+        row.setAttribute('aria-pressed', String(row === drill?.source));
+    }
     document.querySelector('.report-drill-notice').hidden = !drill;
     document.querySelector('[data-report-drill-label]').textContent = drill ? L.drill + ' · ' + drill.label : '';
 }
@@ -204,7 +207,9 @@ function render(panel, data, requested) {
         columns.forEach((column, index) => {
             const cell = document.createElement('td');
             const content = document.createElement(index === 0 && record.row_href ? 'a' : 'span');
-            content.textContent = displayValue(column.key, record[column.key] ?? '');
+            const value = displayValue(column.key, record[column.key] ?? '');
+            content.textContent = String(value).trim() ? value : (content.tagName === 'A' ? L.open : L.unavailable);
+            content.dir = /^[^\p{L}]*[0-9]/u.test(content.textContent) ? 'ltr' : 'auto';
             if (content.tagName === 'A') {
                 content.href = record.row_href;
                 content.target = '_blank';

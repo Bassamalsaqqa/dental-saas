@@ -1,10 +1,10 @@
 // From the repository root with playwright-core installed and CHROMIUM set. No server or sign-in.
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 
 const origin = 'https://desk.invalid';
-const assets = new Map(['css/studio-theme.css', 'css/studio-access.css', 'css/studio-scale.css', 'js/studio-access.js']
+const assets = new Map(['css/studio-fonts.css', 'css/studio-theme.css', 'css/studio-access.css', 'css/studio-scale.css', 'js/studio-access.js']
     .map(path => [origin + '/assets/' + path + '?v=test', 'public/assets/' + path]));
 
 async function checkLayout(page, label) {
@@ -61,12 +61,20 @@ async function checkScreen(browser, locale, view, error) {
         .replace('<link rel="icon" href="https://desk.invalid/assets/images/favicon.png">', '<link rel="icon" href="data:,">');
     const context = await browser.newContext({offline:true, serviceWorkers:'block'});
     context.setDefaultTimeout(4000);
-    const issues = [], missing = new Set(assets.keys());
+    const issues = [], missing = new Set(assets.keys()), submissions = [];
     await context.route('**/*', route => {
         const request = route.request(), url = request.url();
+        if (url === origin + '/test/repeat' && request.method() === 'POST' && request.isNavigationRequest()) {
+            submissions.push(request.postData());
+            return route.fulfill({status:204});
+        }
         if (request.method() === 'GET') {
             if (url === origin + '/' && request.isNavigationRequest()) {
                 return route.fulfill({contentType:'text/html; charset=utf-8', body:html});
+            }
+            const asset = new URL(url);
+            if (asset.origin === origin && /^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(asset.pathname)) {
+                return route.fulfill({path:'public'+asset.pathname});
             }
             if (assets.has(url)) {
                 missing.delete(url);
@@ -100,7 +108,39 @@ async function checkScreen(browser, locale, view, error) {
             if (error) assert.equal(await main.locator('form').count(), 0);
             else assert(await main.getByRole('form', {name}).getByRole('button', {name}).isVisible());
         }
+        if (view === 'reset_password' && !error) {
+            const result = await page.evaluate(async () => {
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = '/test/repeat';
+                const field = document.createElement('select');
+                field.name = 'method';
+                field.append(new Option('Cash', 'cash'));
+                const button = document.createElement('button');
+                button.textContent = 'Continue';
+                form.append(field, button);
+                document.body.append(form);
+                // Use the browser's submission algorithm. Synthetic submit events
+                // alone can navigate Firefox but do not submit on other engines.
+                const send = () => {
+                    let submission;
+                    window.addEventListener('submit', event => { submission = event; }, {capture:true, once:true});
+                    form.requestSubmit(button);
+                    return !submission.defaultPrevented;
+                };
+                form.addEventListener('submit', event => event.preventDefault(), {once:true});
+                const sequence = [form.method === field, send(), send(), send()];
+                await new Promise(resolve => setTimeout(resolve, 20));
+                sequence.push(form.getAttribute('aria-busy'), send(), new FormData(form).get('method'));
+                window.dispatchEvent(new Event('pageshow'));
+                sequence.push(form.getAttribute('aria-busy'), button.textContent);
+                form.remove();
+                return sequence;
+            });
+            assert.deepEqual(result, [true, false, true, false, 'true', false, 'cash', null, 'Continue']);
+        }
         await checkLayout(page, label);
+        assert.deepEqual(submissions, view === 'reset_password' && !error ? ['method=cash'] : []);
         assert.deepEqual(issues, []);
     } catch (err) {
         throw new Error(label, {cause:err});
@@ -111,8 +151,7 @@ async function checkScreen(browser, locale, view, error) {
 
 (async () => {
     assert(process.env.CHROMIUM, 'Set CHROMIUM to an installed Chromium executable');
-    const browser = await chromium.launch({executablePath:process.env.CHROMIUM, chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
         for (const locale of ['en', 'ar']) {
             for (const view of ['reset_password', 'account_result', 'activate']) {

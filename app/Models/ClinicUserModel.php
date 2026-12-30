@@ -143,6 +143,22 @@ class ClinicUserModel extends TenantAwareModel
                     ->countAllResults() > 0;
     }
 
+    /** Resolve the current account and membership together at enqueue and dispatch. */
+    public function notificationRecipient(int $clinicId, int $userId): ?array
+    {
+        return $this->db->table('clinic_users')
+            ->select('users.id, users.email')
+            ->join('clinics', 'clinics.id = clinic_users.clinic_id')
+            ->join('users', 'users.id = clinic_users.user_id')
+            ->where([
+                'clinic_users.clinic_id' => $clinicId,
+                'clinic_users.user_id' => $userId,
+                'clinic_users.status' => 'active',
+                'clinics.status' => 'active',
+                'users.active' => 1,
+            ])->get(1)->getRowArray();
+    }
+
     /**
      * Count active users for a clinic.
      */

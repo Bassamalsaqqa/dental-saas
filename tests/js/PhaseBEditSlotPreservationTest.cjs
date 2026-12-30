@@ -344,6 +344,7 @@ const flush = () => new Promise(r => setImmediate(r));
     // A create-only user may submit a time but cannot read availability.
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'create-only'));
+      assert.doesNotMatch(parsed.html, /data-studio-patient-picker|api\/search\/patients/); checks++;
       assert.match(parsed.html, /<input type="time" id="appointmentTime" name="appointment_time" required/); checks++;
       assert.equal(parsed.config.manualTime, true); checks++;
       parsed.resourceEl.value = '11';
@@ -609,6 +610,34 @@ const flush = () => new Promise(r => setImmediate(r));
       time.value='11:00'; time.dispatchEvent({type:'change'});
       assert.ok(!time.error && feedback.hidden && !doctor.options[0].disabled && !room.options[1].disabled);
       checks += 25;
+    }
+
+    // Missing historical rooms are valid for notes only. An inactive choice
+    // cannot produce new slots and should never start a futile retry cycle.
+    for (const missing of [true, false]) {
+      const parsed = parseBookingHtml(renderScenario(locale, 'clinic-edit'));
+      const requests = [];
+      if (missing) {
+        parsed.roomEl.value = parsed.config.originalRoom = '';
+        parsed.configText = JSON.stringify(parsed.config);
+      } else {
+        parsed.resourceEl.options = [new MockElement('former', parsed.resourceEl.value, {'data-picker-retired':''})];
+      }
+      mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url, resolve})));
+      assert.equal(parsed.timeEl.value, '10:00');
+      assert(parsed.retryEl.hidden && parsed.feedbackEl.hidden);
+      assert.equal(requests.length, 0);
+      parsed.dateEl.value = '2026-12-08';
+      parsed.dateEl.dispatchEvent({type:'change'});
+      assert(parsed.timeEl.disabled);
+      assert.equal(parsed.timeEl.value, '');
+      if (missing) { assert.equal(parsed.roomEl.required, true); checks++; }
+      parsed.dateEl.value = parsed.config.originalDate;
+      parsed.dateEl.dispatchEvent({type:'change'});
+      assert.equal(parsed.timeEl.value, '10:00');
+      if (missing) { assert.equal(parsed.roomEl.required, false); checks++; }
+      assert.equal(requests.length, 0);
+      checks += 7;
     }
 
     // Failed availability leaves the saved slot usable for notes on the original schedule only.

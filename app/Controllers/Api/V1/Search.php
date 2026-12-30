@@ -43,12 +43,16 @@ class Search extends Controller
 
     public function patients()
     {
+        return $this->searchPatients($this->request->getGet('q'));
+    }
+
+    protected function searchPatients($query)
+    {
         [$clinicId, $error] = $this->getClinicIdOrError();
         if ($error) {
             return $error;
         }
 
-        $query = $this->request->getGet('q');
         // A zero limit disables SQL pagination in the framework.
         $limit = (int) ($this->request->getGet('limit') ?? 20);
         $limit = $limit > 0 ? min(100, $limit) : 20;

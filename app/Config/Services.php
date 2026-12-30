@@ -14,6 +14,19 @@ use CodeIgniter\Config\BaseService;
  */
 class Services extends BaseService
 {
+    // Keep CodeIgniter's shared service and mock contract. Notification delivery
+    // additionally needs to distinguish refusal from a lost SMTP acknowledgement.
+    public static function email($config = null, bool $getShared = true)
+    {
+        if ($getShared) {
+            return static::getSharedInstance('email', $config);
+        }
+        if (!$config instanceof Email && (!is_array($config) || $config === [])) {
+            $config = config(Email::class);
+        }
+        return new \App\Libraries\DeliveryAwareEmail($config);
+    }
+
     public static function logger(bool $getShared = true)
     {
         if ($getShared) {

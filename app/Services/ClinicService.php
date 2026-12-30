@@ -59,10 +59,7 @@ class ClinicService
         $this->session->set('clinic_visit_id', bin2hex(random_bytes(16)));
         $this->session->set('active_clinic_id', $membership['clinic_id']);
         $this->session->set('active_clinic_role_id', $membership['role_id']);
-        $this->session->set('active_clinic_membership_id', $membership['id']); // Recommendation #3
-        
-        // Regenerate ID for security
-        // $this->session->regenerate(); // Commented out to prevent session race conditions causing login loops
+        $this->session->set('active_clinic_membership_id', $membership['id']);
     }
 
     /**

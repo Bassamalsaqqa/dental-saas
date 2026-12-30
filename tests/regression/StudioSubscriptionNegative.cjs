@@ -13,7 +13,7 @@ module.exports = async function checkSubscriptionFailures(page, fixture) {
     const dates = 'direct subscription status and dates';
     const probes = [
         ['#clinic-subscription header .clinic-state', 'wrong', dates],
-        ['.clinic-heading details', 'button', 'no concealed workflows'],
+        ['.clinic-heading', 'button', 'informational clinic identity'],
     ];
     if (fixture.subscription_state !== 'missing') {
         probes.push([facts, 'empty', dates], [facts + ' > div:last-child dd', 'wrong', dates]);
@@ -24,7 +24,11 @@ module.exports = async function checkSubscriptionFailures(page, fixture) {
     for (const [selector, mutation, rule] of probes) {
         const restore = await page.locator(selector).evaluateHandle((original, mutation) => {
             const copy = original.cloneNode(true);
-            if (mutation === 'button') copy.append(document.createElement('button'));
+            if (mutation === 'button') {
+                const disclosure = document.createElement('details');
+                disclosure.append(document.createElement('button'));
+                copy.append(disclosure);
+            }
             else if (mutation === 'disable') copy.disabled = true;
             else copy.textContent = mutation === 'empty' ? '' : 'Incorrect';
             original.replaceWith(copy);

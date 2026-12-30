@@ -11,7 +11,7 @@
 
 ## Booking and transition
 
-New visits require patient, date, local time, duration, qualified doctor and active room. Select a sole option automatically and distinguish duplicate names by stable ID. With missing resources, direct the manager to setup. Keep existing appointments accessible. Never manufacture assignments from names or past capacity.
+New visits require patient, date, local time, duration, qualified doctor and active room. Require an explicit doctor and room choice even for a sole option. Distinguish duplicate names by stable ID. Keep choices already made on the calendar. With missing resources, direct the manager to setup. Keep existing appointments accessible. Never manufacture assignments from names or past capacity.
 
 Advice and the transactional writer use the same effective schedule. Lock the clinic before changing reservations, recheck actor and tenant authority, and validate the target in the clinic timezone. Reject invalid dates, ambiguous or nonexistent local times, intervals crossing midnight, unavailable resources and overlapping uses of either resource. Adjacent intervals are valid. A visit with incomplete assignments reserves one simultaneous place and any known resource. Capacity cannot exceed either available doctors or active rooms.
 

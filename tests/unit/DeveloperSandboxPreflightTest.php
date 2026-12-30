@@ -114,6 +114,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
             public int $migrationCount = 0;
             public int $cacheResets = 0;
             public bool $rolesKey = false;
+            public bool $missingRole = false;
             public array $clinicColumns = [
                 'patients' => 'NO', 'appointments' => 'NO', 'examinations' => 'NO', 'finances' => 'NO',
                 'treatments' => 'NO', 'prescriptions' => 'NO', 'inventory' => 'NO', 'inventory_usage' => 'NO',
@@ -186,6 +187,9 @@ final class DeveloperSandboxPreflightTest extends TestCase
                 }
 
                 if (str_contains($normalized, 'SELECT id FROM `roles`') && str_contains($normalized, 'slug')) {
+                    if ($this->missingRole) {
+                        return new class { public function getRowArray() { return null; } };
+                    }
                     return new class {
                         public function getRowArray() { return ['id' => 1]; }
                         public function getResultArray() { return []; }
@@ -1072,7 +1076,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $joinedAllSource = implode("\n", $outAllSource);
         $this->assertSame(0, $exitAllSource);
         $this->assertStringContainsString('Mode:               all-source', $joinedAllSource);
-        $this->assertStringContainsString('"current_source_included_count": 90', $joinedAllSource);
+        $this->assertStringContainsString('"current_source_included_count": 101', $joinedAllSource);
 
         // A file counted as included cannot also appear in the same plan's exclusions.
         foreach ([$joinedBaseline, $joinedAllSource] as $output) {
@@ -1100,7 +1104,12 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(85, DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST);
         $this->assertSame('7427b4a43984666596455103fee00ab40e6633d7', DeveloperSandboxExecutor::REVIEWED_FEATURE_COMMIT);
         $manifest = DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST;
-        $this->assertCount(90, $manifest);
+        $this->assertCount(101, $manifest);
+        $this->assertCount(24, DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS);
+        foreach (DeveloperSandboxExecutor::REVIEWED_DECEMBER_SOURCE_EXTENSION as $name => $hash) {
+            $this->assertContains($name, DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS);
+            $this->assertSame($hash, $manifest[$name]);
+        }
         foreach (DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST as $file => $hash) {
             $this->assertSame($hash, $manifest[$file]);
         }
@@ -1111,7 +1120,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $check = DeveloperSandboxExecutor::verifyMigrationManifestAgainstReviewed();
         $this->assertTrue($check['valid'], implode('; ', $check['errors']));
         $this->assertSame(85, $check['historical_reviewed_files']);
-        $this->assertSame(90, $check['total_reviewed_files']);
+        $this->assertSame(101, $check['total_reviewed_files']);
         $executor = new DeveloperSandboxExecutor();
         $baseline = $executor->resolveMigrationPlan();
         $all = $executor->resolveMigrationPlan(DeveloperSandboxExecutor::MODE_ALL_SOURCE);
@@ -1124,9 +1133,22 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertSame(array_keys(array_diff_key($manifest, array_flip(DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS))), array_keys($baseline));
     }
 
+    public function testAllSourceInventoryCannotAuthorizeExecution(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('all-source execution is NOT_IMPLEMENTED');
+        DeveloperSandboxExecutor::initializeVerifiedContext(new \stdClass(), [], [], DeveloperSandboxExecutor::MODE_ALL_SOURCE);
+    }
+
     public function testInvalidCurrentSourceInventoryRefusesBothPlansWithoutWrites(): void
     {
-        $room = '2026-12-02-000001_AddClinicSchedulingRooms.php';
+        foreach (['2026-12-02-000001_AddClinicSchedulingRooms.php', '2026-12-27-030000_RecordProviderDifferences.php'] as $room) {
+            $this->assertInvalidSourceRefused($room);
+        }
+    }
+
+    private function assertInvalidSourceRefused(string $room): void
+    {
         foreach (['tampered', 'missing', 'unreviewed'] as $case) {
             $dir = $this->trackTestDir(sys_get_temp_dir() . '/denta_manifest_' . bin2hex(random_bytes(6)));
             mkdir($dir, 0700);
@@ -1194,7 +1216,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(77, $baselinePlan, 'Production baseline mode must resolve exactly 77 migrations.');
 
         $allSourcePlan = $executor->resolveMigrationPlan('all-source');
-        $this->assertCount(90, $allSourcePlan, 'All-source mode must resolve all 90 migrations.');
+        $this->assertCount(101, $allSourcePlan, 'All-source mode must resolve all 101 migrations.');
 
         // Canonical settings definition
         $settings = $executor->getCanonicalSettingsDefinition();
@@ -1951,65 +1973,12 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertNull($executor->resolveRoleIdBySlug($mockDbNotFound, 'non_existent_role'));
 
         // 3. Stage 7 refuses to guess or fall back when role is missing
-        $mockDbStage7 = new class implements \Scripts\DeveloperSandboxTestConnectionStub {
-            private int $migCount = 0;
-            private array $latestRow = [];
-            public ?\Scripts\DeveloperSandboxRunContext $context = null;
-            public function listTables(): array { return []; }
-            public function query(string $sql, array $params = []) {
-                if (str_contains($sql, 'SELECT id FROM `roles`')) {
-                    if ($this->context !== null && $this->context->getCurrentPhase() === \Scripts\DeveloperSandboxRunContext::PHASE_STAGE6_DONE) {
-                        return new class { public function getRowArray() { return null; } };
-                    }
-                    return new class {
-                        public function getRowArray() { return ['id' => 1]; }
-                        public function getResultArray() { return []; }
-                    };
-                }
-                if (str_contains($sql, 'SELECT COUNT(*) as c FROM `migrations`')) {
-                    return new class($this->migCount) {
-                        private int $c;
-                        public function __construct(int $c) { $this->c = $c; }
-                        public function getRowArray() { return ['c' => $this->c]; }
-                    };
-                }
-                if (str_contains($sql, 'SELECT `id`, `version`, `class`') && str_contains($sql, 'FROM `migrations`')) {
-                    return new class($this->latestRow) {
-                        private array $row;
-                        public function __construct(array $row) { $this->row = $row; }
-                        public function getRowArray() { return $this->row; }
-                    };
-                }
-                if (str_contains($sql, '`migrations` WHERE `version`')) {
-                    return new class {
-                        public function getRowArray() { return null; }
-                        public function getResultArray() { return []; }
-                    };
-                }
-                return new class {
-                    public function getRowArray() { return ['id' => 1, '1' => 1]; }
-                    public function getResultArray() { return []; }
-                };
-            }
-            public function recordMigration(string $version, string $class): void {
-                $this->migCount++;
-                $this->latestRow = [
-                    'id' => $this->migCount,
-                    'version' => $version,
-                    'class' => $class,
-                    'group' => 'default',
-                    'namespace' => 'App',
-                    'time' => time(),
-                    'batch' => 1,
-                ];
-            }
-        };
-
+        $mockDbStage7 = $this->createUniversalMockDb();
         $tempDir7 = $this->trackTestDir($tempDir . '_role_fail');
         $context7 = DeveloperSandboxExecutor::createTestMockContext($mockDbStage7, DeveloperSandboxExecutor::MODE_PRODUCTION_BASELINE, $tempDir7);
-        $mockDbStage7->context = $context7;
         $this->advanceMockContextToPhase($executor, $context7, $mockDbStage7, \Scripts\DeveloperSandboxRunContext::PHASE_STAGE6_DONE);
 
+        $mockDbStage7->missingRole = true;
         $res7 = $executor->executeStage7_SeedDeveloperPersonasAndMemberships($context7, $mockDbStage7);
         $this->assertFalse($res7['success'], 'Stage 7 must fail when role cannot be resolved.');
         $this->assertStringContainsString('Failed resolving canonical role ID for role slug', $res7['message']);

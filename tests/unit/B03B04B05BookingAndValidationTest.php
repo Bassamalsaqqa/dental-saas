@@ -1112,6 +1112,16 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         }
     }
 
+    private function appointmentWithPatientAccess(): Appointment
+    {
+        $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
+        $permissions = $this->createMock(\App\Services\PermissionService::class);
+        $permissions->expects($this->atLeastOnce())->method('hasPermission')
+            ->with(42, 'patients', 'view')->willReturn(true);
+        $this->setProtected($controller, BaseController::class, 'permissionService', $permissions);
+        return $controller;
+    }
+
     public function testPastAppointmentSlotAdviceIntentStoreNavigationProcedureGuardAndCreatePrefill(): void
     {
         // Now is 2026-12-01 08:00:00 UTC; 2026-11-30 is yesterday.
@@ -1128,7 +1138,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $scheduling = new AppointmentSchedulingService($db, directoryService: $directory);
 
-        $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
+        $controller = $this->appointmentWithPatientAccess();
         $this->setProtected($controller, Appointment::class, 'db', $db);
         $this->setProtected($controller, Appointment::class, 'providerDirectoryService', $directory);
         $this->setProtected($controller, Appointment::class, 'schedulingService', $scheduling);
@@ -1413,7 +1423,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             }
         );
 
-        $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
+        $controller = $this->appointmentWithPatientAccess();
         $this->setProtected($controller, Appointment::class, 'db', $db);
         $this->setProtected($controller, Appointment::class, 'providerDirectoryService', $directory);
         $this->setProtected($controller, Appointment::class, 'schedulingService', $spyScheduling);

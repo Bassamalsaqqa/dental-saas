@@ -1,5 +1,6 @@
 <?php
 return [
+    'sections' => 'Patient sections',
     'search' => 'Search all records',
     'filterSaveFailed' => 'We couldn’t keep your filter changes. Cancel and open the record again to retry, or continue without saving the changes.',
     'openWithoutFilters' => 'Open without saving filters',

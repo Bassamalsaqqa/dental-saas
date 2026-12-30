@@ -41,6 +41,7 @@ async function check(browser, locale, width) {
         const req = route.request(), url = new URL(req.url());
         if (url.origin === origin && req.method() === 'GET') {
             if (url.pathname === '/patients') return route.fulfill({body:html,contentType:'text/html;charset=utf-8'});
+            if (/^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
             if (/^\/assets\/(css|js)\/[\w-]+\.(css|js)$/.test(url.pathname) || url.pathname === '/assets/images/favicon.png')
                 return route.fulfill({path:'public'+url.pathname});
             if (url.pathname === '/patient/get-statistics') return route.fulfill({json:{total_patients:rows.length}});
@@ -217,6 +218,10 @@ async function check(browser, locale, width) {
     assert(await page.locator('#directory-options:focus').isVisible());
     await page.fill('#directory-search','denied');
     await page.locator('#directory-retry').waitFor();
+    assert.equal(await cards.locator('p').count(), 0, 'A failed read is not an empty list');
+    assert.equal(await table.locator('tbody').textContent(), '');
+    assert.equal(await page.locator('#directory-count').textContent(), '');
+    assert(await page.locator('#directory-next').isDisabled());
     assert.equal(await cards.locator('article').count(), 0);
     assert.equal(await table.locator('[data-record]').count(), 0);
     await resize(1366);

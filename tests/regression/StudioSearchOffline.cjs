@@ -1,13 +1,50 @@
 const {statSync} = require('node:fs');
-const {chromium} = require('playwright-core');
+const launchOfflineBrowser = require('./StudioOfflineBrowser.cjs');
 const {execFileSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/PatientSearchResults.php']));
 
 (async () => {
-    const browser = await chromium.launch({executablePath:process.env.CHROMIUM, chromiumSandbox:true,
-        args:['--host-resolver-rules=MAP * ~NOTFOUND']});
+    const browser = await launchOfflineBrowser();
     try {
+        // Intake can be permitted independently of directory access. A first
+        // picker denial must leave this tab and the adjacent booking usable.
+        for (const reason of ['forbidden', 'tenant_context_changed']) {
+            const context = await browser.newContext({offline:true,serviceWorkers:'block'});
+            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php','ar','studio','intake-only'],{encoding:'utf8'});
+            let allowed = false;
+            await context.route('**/*', route => {
+                const url = new URL(route.request().url());
+                if (url.origin !== 'http://127.0.0.1:57526') return route.abort();
+                if (url.pathname === '/') return route.fulfill({body:html,contentType:'text/html'});
+                if (/^\/assets\/(css|js|fonts\/studio)\/[\w-]+\.(css|js|woff2|ttf)$/.test(url.pathname)) {
+                    return route.fulfill({path:'public'+url.pathname});
+                }
+                if (url.pathname === '/api/search/patients') return route.fulfill(allowed
+                    ? {json:{results:[{id:1, text:'Example'}]}}
+                    : {status:403, json:{error:{code:reason}}});
+                return route.abort();
+            });
+            const pages = [await context.newPage(), await context.newPage()];
+            for (const p of pages) {
+                await p.goto('http://127.0.0.1:57526/');
+                assert.equal(await p.locator('#patient-search').count(), 0);
+            }
+            const lookup = () => pages[1].evaluate(async () => {
+                try { return (await window.StudioPatients.find('/api/search/patients','example')).rows.length; }
+                catch (error) { return error.message; }
+            });
+            assert.equal(await lookup(),'denied');
+            if (reason === 'forbidden') {
+                for (const p of pages) assert.ok(await p.locator('#visit-changed').isHidden());
+                allowed = true;
+                assert.equal(await lookup(),1);
+                allowed = false;
+                assert.equal(await lookup(),'denied');
+            }
+            for (const p of pages) await p.locator('#visit-changed:modal').waitFor({timeout:4000});
+            await context.close();
+        }
         for (const locale of ['ar','en']) for (const width of [360,768,1366])
         for (const shell of ['login','studio']) {
             const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell],{encoding:'utf8'});
@@ -15,6 +52,7 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             const errors = [], blocked = [];
             let bytes = 0;
             const notifications = [];
+            let denyVerification = false;
             const delayed = width === 360;
             let release;
             let holdSearch;
@@ -26,10 +64,14 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 const url = new URL(route.request().url());
                 if (url.origin !== origin) {
                     blocked.push(url.href);
-                    if (delayed && url.hostname === 'fonts.googleapis.com') {
-                        return heldResponse.then(() => route.fulfill({contentType:'text/css',body:':root{--delayed-sheet:applied}'}));
-                    }
                     return route.abort();
+                }
+                if (/^\/assets\/fonts\/studio\/[\w-]+\.(woff2|ttf)$/.test(url.pathname)) {
+                    return route.fulfill({path:'public'+url.pathname});
+                }
+                if (url.pathname === '/assets/css/studio-fonts.css' && delayed) {
+                    bytes += statSync('public'+url.pathname).size;
+                    return heldResponse.then(() => route.fulfill({path:'public'+url.pathname}));
                 }
                 if (url.pathname === '/') return route.fulfill({body:html,contentType:'text/html'});
                 if (url.pathname === '/assets/images/favicon.png') {
@@ -49,6 +91,11 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                     errors.push(url.pathname);
                     return route.abort();
                 }
+                if (url.searchParams.get('studio') === 'verify') {
+                    return route.fulfill(denyVerification
+                        ? {status:403, json:{error:{code:'tenant_context_changed'}}}
+                        : {json:{current:true}});
+                }
                 if (url.searchParams.get('q') === 'empty') return route.fulfill({json:{results:[]}});
                 if (url.searchParams.get('q') === 'fail') return route.fulfill({status:503});
                 if (url.searchParams.get('q') === 'more') {
@@ -56,11 +103,11 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                     if (holdSearch) await holdSearch;
                     return route.fulfill({json:{results:[{id:next?44:33, text:next?'Demo Two':'Demo One'}], pagination:{more:!next}}});
                 }
-                return route.fulfill({json:patients});
+                return route.fulfill({json:patients,headers:{'X-Studio-Search':'current'}});
             });
             await page.goto(origin, {waitUntil:'commit'});
             if (delayed) {
-                // Keep the external stylesheet pending through the first genuine keyboard interaction.
+                // Keep the local font stylesheet pending through the first genuine keyboard interaction.
                 try {
                     await page.waitForLoadState('domcontentloaded');
                     const action = page.locator(shell==='login'?'#identity':'[data-nav-open]');
@@ -72,16 +119,24 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                         await page.keyboard.press('Escape');
                         await page.locator('[data-nav-open][aria-expanded=false]').waitFor({state:'attached'});
                     }
-                    await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
+                    if (await page.evaluate(() => PerformanceObserver.supportedEntryTypes.includes('paint'))) {
+                await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
+            } else {
+                await page.locator(shell === 'login' ? '#login-title' : '.brand svg').waitFor();
+            }
                 } finally { release(); }
-                await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--delayed-sheet') === 'applied');
+                await page.waitForFunction(() => document.getElementById('studio-fonts').media === 'all');
             }
             await page.waitForLoadState('load');
             const ar = locale === 'ar';
             assert.equal(await page.locator('html').getAttribute('dir'),ar?'rtl':'ltr');
-            await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
-            assert.equal(blocked.length,1);
-            assert.match(blocked[0], /^https:\/\/fonts\.googleapis\.com\/css2\?family=Manrope:.*Noto\+Sans\+Arabic/);
+            if (await page.evaluate(() => PerformanceObserver.supportedEntryTypes.includes('paint'))) {
+                await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
+            } else {
+                await page.locator(shell === 'login' ? '#login-title' : '.brand svg').waitFor();
+            }
+            assert.deepEqual(blocked, []);
+            await page.evaluate(() => document.fonts.ready);
             assert(await page.locator('svg:visible').count());
             assert.deepEqual(errors,[]);
             const returnFocus = width >= 1280 ? '[data-sidebar-toggle]' : '[data-nav-open]';
@@ -98,16 +153,41 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 assert.equal(await page.locator('#studio-nav [aria-current=page]').count(), 1);
                 assert.equal(await page.locator('#studio-nav a.nav-link').count(), 14);
             }
-            const session = await page.context().newCDPSession(page);
-            await session.send('DOM.enable');
-            await session.send('CSS.enable');
-            const {root} = await session.send('DOM.getDocument');
             const selector = shell === 'login' ? '#login-title' : '.nav-link[href$="/reports"] span';
-            const {nodeId} = await session.send('DOM.querySelector',{nodeId:root.nodeId,selector});
-            const {fonts} = await session.send('CSS.getPlatformFontsForNode',{nodeId});
-            assert(fonts.some(font => font.glyphCount > 0 && !font.isCustomFont));
-            console.log(shell,locale,width,bytes,'local CSS/JS bytes',fonts.map(f => f.familyName));
-            await session.detach();
+            // A newly opened popover can request a face absent from the initial viewport.
+            await page.locator(selector).waitFor({state:'visible'});
+            await page.evaluate(async () => {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                await document.fonts.ready;
+            });
+            if (!process.env.DENTA_TEST_ENGINE || process.env.DENTA_TEST_ENGINE === 'chromium') {
+                const session = await page.context().newCDPSession(page);
+                await session.send('DOM.enable');
+                await session.send('CSS.enable');
+                const {root} = await session.send('DOM.getDocument');
+                const {nodeId} = await session.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+                const {fonts} = await session.send('CSS.getPlatformFontsForNode',{nodeId});
+                assert(fonts.some(font => font.glyphCount > 0 && font.isCustomFont));
+                console.log(shell,locale,width,bytes,'local CSS/JS bytes',fonts.map(f => f.familyName));
+                await session.detach();
+            } else {
+                // Firefox and WebKit have no CDP. Check the loaded web face against
+                // the rendered label and compare its measured text with fallback.
+                const custom = await page.locator(selector).evaluate(node => {
+                    const style = getComputedStyle(node);
+                    const sample = node.textContent.trim();
+                    const context = document.createElement('canvas').getContext('2d');
+                    const measure = family => {
+                        context.font = style.fontWeight + ' 32px ' + family;
+                        return context.measureText(sample).width;
+                    };
+                    const name = document.documentElement.lang === 'ar' ? 'IBM Plex Sans Arabic' : 'Manrope';
+                    return style.fontFamily.includes(name) && [...document.fonts].some(
+                        font => font.family.includes(name) && font.status === 'loaded')
+                        && measure(style.fontFamily) !== measure('monospace');
+                });
+                assert(custom, 'Expected a local Studio face on ' + selector);
+            }
             if (shell === 'login') {
                 assert(bytes > 0 && bytes <= 23000);
                 assert(await page.locator('#login-title').isVisible());
@@ -134,6 +214,16 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 continue;
             }
             assert(bytes > 0 && bytes <= 136000);
+            assert.equal(await page.evaluate(() => !!window.StudioGrid), false, 'No table, no grid script');
+            await page.evaluate(() => {
+                const table = document.createElement('table');
+                table.className = 'studio-grid';
+                table.insertRow().insertCell().textContent = 'Sample';
+                document.querySelector('#main').append(table);
+            });
+            await page.locator('.grid-scroll table.studio-grid').waitFor();
+            assert.equal(await page.locator('script[src*="/studio-grid.js"]').count(),1);
+            assert(bytes <= 136000 + statSync('public/assets/js/studio-grid.js').size);
             const reports = page.locator('.nav-link[href$="/reports"]');
             assert.equal((await reports.textContent()).trim(),ar?'التقارير':'Reports');
             assert(await page.locator('.nav-link span').evaluateAll(nodes =>
@@ -198,6 +288,13 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             await page.locator('#patient-search').fill('empty');
             await page.locator('#search-results p').filter({hasText:ar?'لا توجد نتائج':'No matches'}).waitFor();
             assert.equal(await page.locator('.command-result').count(),0);
+            await input.fill('fail');
+            await page.locator('[data-search-status]').filter({hasText:ar?'تعذّر البحث. حاول مرة أخرى.':'Search failed. Try again.'}).waitFor();
+            assert.equal(await results.locator('p').count(),0,'a failed search cannot claim there are no matches');
+            const digits = page.waitForRequest(r => new URL(r.url()).searchParams.get('q') === '٠٥٩٩٠٠٧٠٢٠');
+            await input.fill('٠٥٩٩٠٠٧٠٢٠');
+            await digits;
+            await results.locator('a.command-result').first().waitFor();
             await page.keyboard.press('Escape');
             await page.locator(returnFocus + ':focus').waitFor();
             await page.locator('.search-trigger').press('Enter');
@@ -268,6 +365,15 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             assert.deepEqual(notifications,[marker,marker,marker]);
             await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
             assert.equal(await page.locator('.notification-item').count(), 0);
+            // The permission check fails after the first successful result response.
+            denyVerification = true;
+            await page.keyboard.press('Control+k');
+            await input.fill('Demo');
+            await page.locator('#visit-changed:modal a:focus').waitFor();
+            assert.equal(await results.locator('.command-result').count(),0);
+            assert.equal(await page.locator('[data-directory-link]').isVisible(),false);
+            await page.keyboard.press('Escape');
+            assert(await page.locator('#visit-changed:modal').isVisible());
             assert.deepEqual(errors,[]);
             await page.close();
             console.log('PASS',locale,width);

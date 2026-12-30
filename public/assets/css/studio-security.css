@@ -3,7 +3,7 @@
     position:sticky; inset-block-start:0; z-index:45; box-sizing:border-box;
     display:flex; align-items:center; justify-content:space-between; gap:16px;
     padding:12px 24px; background:#3b2814; color:#fff6e6;
-    font:600 1rem/1.5 Manrope,"Noto Sans Arabic",sans-serif; overflow-wrap:anywhere
+    font:600 1rem/1.5 Manrope,"IBM Plex Sans Arabic",sans-serif; overflow-wrap:anywhere
 }
 .studio-security-identity { display:flex; align-items:center; gap:12px; min-inline-size:0 }
 .studio-security-identity svg,.studio-security-clinic [dir=ltr] { flex:none }

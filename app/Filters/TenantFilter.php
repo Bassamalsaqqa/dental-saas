@@ -203,7 +203,8 @@ class TenantFilter implements FilterInterface
             }
 
             // HTML fallback
-            $session->setFlashdata('error', 'Access denied to this clinic.');
+            $this->applyStatusLocale($request, 'ui_locale');
+            $session->setFlashdata('error', lang('Studio.chooseClinicAgain'));
             return redirect()->to('/clinic/select');
         }
 

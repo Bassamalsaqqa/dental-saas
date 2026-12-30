@@ -1,34 +1,38 @@
 ---
 name: DENTA+ Studio
-description: English and Arabic clinic and Control Plane workspaces
+description: Arabic-first and English clinic and platform workspaces
 colors:
   frame: "#103e36"
-  primary: "#12654e"
+  primary: "#10634f"
   on-primary: "#ffffff"
-  secondary: "#bddacb"
-  canvas: "#f3f5ef"
+  secondary: "#cbded4"
+  selected: "#c9f4a7"
+  on-selected: "#103e36"
+  canvas: "#ebf1ee"
   surface: "#ffffff"
-  ink: "#142f2b"
-  muted-foreground: "#425f55"
-  focus: "#39794f"
+  field: "#e6efeb"
+  ink: "#132f2b"
+  muted-foreground: "#4b645e"
+  focus: "#146cbb"
 typography:
   body:
-    fontFamily: "Manrope, Noto Sans Arabic, sans-serif"
-    fontSize: "1.0625rem"
-    lineHeight: 1.55
+    fontFamily: Manrope, IBM Plex Sans Arabic, sans-serif
+    fontSize: 1.0625rem
+    lineHeight: 1.5
 rounded:
-  control: "11px"
-  panel: "18px"
+  control: 12px
+  panel: 20px
+  dialog: 24px
 spacing:
-  compact: "8px"
-  regular: "16px"
-  section: "24px"
+  compact: 8px
+  regular: 16px
+  section: 24px
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.on-primary}"
     rounded: "{rounded.control}"
-    padding: "10px 17px"
+    padding: 10px 16px
 ---
 # DENTA+ Studio
 
@@ -42,7 +46,7 @@ The tokens above reflect screen defaults. Use [theme roles](public/assets/css/st
 
 ## Typography
 
-Use [screen scale](public/assets/css/studio-scale.css) and responsive `--text-page`. Keep patient names prominent, metadata at least 14px and phone inputs at least 1rem on small screens. Lead Arabic with Noto Sans Arabic and normal tracking. Mirror layout with logical properties. Isolate the LTR brand, phones, dates and amounts. Use `bdi` for mixed names. Keep language switching one step.
+Use [screen scale](public/assets/css/studio-scale.css) and responsive `--text-page`. Keep patient names prominent, metadata at least 14px and phone inputs at least 1rem on small screens. Lead Arabic with IBM Plex Sans Arabic and normal tracking. Mirror layout with logical properties. Isolate the LTR brand, phones, dates and amounts. Use `bdi` for mixed names. Keep language switching one step.
 
 ## Layout
 
@@ -54,4 +58,4 @@ Separate sections with spacing and filled, borderless panels. Keep patterns off 
 
 ## Components
 
-Keep field boundaries and a visible focus ring on light and dark surfaces. Aim for 44px touch targets. Use named, familiar icons for utilities. Label care, identity, money and destructive actions with visible text. Omit decorative arrows and chevrons. Retain native select indicators. Preserve text selection, keyboard and modifier clicks on linked rows.
+Keep field boundaries and a visible focus ring on light and dark surfaces. Aim for 44px touch targets. Use named, familiar icons for utilities. Label care, identity, money and destructive actions with visible text. Omit disclosure triangles, carets and decorative chevrons. Use visible sections for routine tasks. Reserve labelled expanders with plus and minus for secondary details. Keep the native select and its keyboard behavior with the shared choice indicator. Preserve text selection, keyboard and modifier clicks on linked rows.

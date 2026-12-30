@@ -1562,7 +1562,7 @@ class Finance extends BaseController
             }
             $profile = $employee ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'finance') : null;
             if ($profile) {
-                return $this->redirectAfterWorkflow($profile, [], $profile)->with('success', lang('Finance.recordBillSaved'));
+                return $this->redirectAfterWorkflow($profile, [], $profile)->with('success', lang('Finance.salaryExpenseSaved'));
             }
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $financeId, ['finance', 'finance/payables', 'inventory/suppliers'])
@@ -3863,13 +3863,13 @@ class Finance extends BaseController
                 'TRANSFER_FUTURE_DATE' => 'FinanceTransfer.futureDateBlocked',
                 'TRANSFER_UNAUTHORIZED' => 'FinanceTransfer.unauthorized',
                 'SETTLEMENT_SCHEMA_REQUIRED' => 'FinanceTransfer.schemaUnavailable',
-                default => 'FinanceTransfer.unavailable',
+                default => 'FinanceTransfer.createUnconfirmed',
             }]);
         } catch (\DomainException $e) {
             return $this->retryTransfer(['amount' => $e->getMessage()]);
         } catch (\Throwable $e) {
             log_message('error', 'TRANSFER_STORE_FAILED: {type}', ['type' => get_class($e)]);
-            return $this->retryTransfer(['amount' => 'FinanceTransfer.unavailable']);
+            return $this->retryTransfer(['amount' => 'FinanceTransfer.createUnconfirmed']);
         }
 
         $notice = !empty($result['replayed'])

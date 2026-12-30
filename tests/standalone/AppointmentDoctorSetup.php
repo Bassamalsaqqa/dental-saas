@@ -378,9 +378,10 @@ namespace {
         check($users->prepare([], $return + $post)->store()->url === '/appointment/create', 'return token cannot provision');
         $html = $appointments->prepare($return + ['patient_id'=>99, 'date'=>'2027-06-01'])->create();
         foreach (['Test Patient', '2027-05-03', '"selectedTime":"10:15"', 'value="45" list="duration-presets"',
-            'value="32" selected','value="77" selected','value="cleaning" selected','Private &lt;note&gt; &amp; text'] as $fragment) {
+            'value="32" selected','value="77"','value="cleaning" selected','Private &lt;note&gt; &amp; text'] as $fragment) {
             check(str_contains($html, $fragment), "restored $fragment");
         }
+        check(!preg_match('~<option value="77"[^>]*selected~', $html), 'new doctor must be chosen explicitly');
         $form = postedFields($html);
         foreach (['return_to','examination_id','clinical_procedure_id'] as $key) {
             check($form[$key] === $page[$key], "scoped hidden $key");
@@ -395,6 +396,9 @@ namespace {
         $locale = $locale === 'ar' ? 'en' : 'ar';
         check(postedFields($appointments->prepare($return)->create()) === $form, 'language change preserves draft');
         $locale = $originalLocale;
+        $form['provider_user_id'] = '77'; // Receptionist explicitly chose this doctor.
+        check($form['appointment_time'] === '10:15', 'native booking restores the intended time for review');
+        $form['appointment_time'] = ''; // Clear the restored time to exercise the required-field retry.
         $form['notes'] = 'Edited & retained';
         $failed = $appointments->prepare([], $form + ['password'=>'unrelated'])->store();
         check($failed->url !== $redirect
@@ -424,6 +428,18 @@ namespace {
             && !str_contains($html, 'unrelated'), 'unlinked dialog keeps intake and no hidden links');
         check($users->prepare($dialog)->create()->url === '/appointment/create', 'cancel consumes setup');
         check(count($context['providers']) === 1, 'exactly one doctor');
+        $denied = 'patients.view';
+        require APPPATH . 'Views/layouts/partials/studio_icons.php';
+        $intake = ['booking_context'=>$context, 'bookingIntake'=>true, 'studioIcon'=>$studioIcon];
+        $restricted = view('appointment/partials/studio_booking_fields', $intake);
+        check(str_contains($restricted, 'data-booking-patient') && str_contains($restricted, 'data-booking-identity')
+            && !str_contains($restricted, 'data-studio-patient-picker') && !str_contains($restricted, 'api/search/patients')
+            && !str_contains($restricted, 'data-intake-url'), 'creation without directory access must not start a lookup');
+        $denied = '';
+        $regular = view('appointment/partials/studio_booking_fields', $intake);
+        check(str_contains($regular, 'data-studio-patient-picker') && str_contains($regular, 'data-intake-url'),
+            'authorized reception keeps search and pending intake');
+
 
         // A legacy modal and a full booking fail in different tabs. Neither may
         // write global values or borrow context from a new URL.

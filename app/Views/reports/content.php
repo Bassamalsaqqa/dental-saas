@@ -43,7 +43,8 @@ if ($activeReportType === 'overview') {
     if ($validReport && $canSeeFinance) {
         $scope = $reports['receipt_scope'];
         $revenueLabel = $scope['label'];
-        $amount = static fn($value) => $scope['currency'] === 'UNKNOWN' || $value === null
+        $receiptUnitKnown = !empty($scope['currency']) && $scope['currency'] !== 'UNKNOWN';
+        $amount = static fn($value) => !$receiptUnitKnown || $value === null
             ? $tf('providerCurrencyUnavailable') : formatCurrency($value);
         $metrics[] = [$revenueLabel . ' · ' . $tf('selectedPeriod'), $amount($summary['revenue_this_period']),
             lang('Reports.through', ['date'=>$cutoffDate]), $amount($summary['total_revenue'])];
@@ -314,8 +315,9 @@ foreach ($specific as $name => [$label, $options]):
         <tbody>
         <?php foreach ($comparisonLabels as $key => $label):
             $receipts = $key === 'revenue_this_period';
-            $current = $summary[$key] ?? null;
-            $previous = $reports['comparison']['summary'][$key] ?? null;
+            $canCompareUnit = !$receipts || $receiptUnitKnown;
+            $current = $canCompareUnit ? ($summary[$key] ?? null) : null;
+            $previous = $canCompareUnit ? ($reports['comparison']['summary'][$key] ?? null) : null;
             $delta = $current === null || $previous === null || ($receipts && $scope['excluded_period'] > 0)
                 ? null : $current - $previous;
             $format = static fn($value) => $value === null ? '—' : ($receipts ? formatCurrency($value) : number_format($value));
@@ -331,7 +333,7 @@ foreach ($specific as $name => [$label, $options]):
 </section>
 <?php endif ?>
 <div class="report-breakdowns">
-<?php foreach ($breakdowns as [$heading,$rows,$labelKey,$valueKey,$currency,$target]): ?>
+<?php $pointIndex = 0; foreach ($breakdowns as [$heading,$rows,$labelKey,$valueKey,$currency,$target]): ?>
     <section class="record-panel report-breakdown">
         <header><h2><?= esc($heading) ?></h2></header>
         <?php if ($labelKey === 'month' && !$currency): ?>
@@ -340,25 +342,57 @@ foreach ($specific as $name => [$label, $options]):
         <?php if (!$rows): ?>
             <p class="report-empty"><?= esc($tm('noBreakdownAvailable')) ?></p>
         <?php else:
-            $peak = max(1, ...array_map(static fn($row)=>abs((float)($row[$valueKey] ?? 0)), $rows)); ?>
+            // Bar length encodes magnitude only. A missing observation is never zero.
+            $peak = max(1, ...array_map(static fn($row) => is_numeric($row[$valueKey] ?? null) ? abs((float) $row[$valueKey]) : 0, $rows));
+            $hasNegative = $currency && $receiptUnitKnown && array_filter($rows, static fn($row) =>
+                is_numeric($row[$valueKey] ?? null) && (float) $row[$valueKey] < 0);
+            $unit = lang(!$currency ? 'Reports.seriesCount' : ($hasNegative ? 'Reports.seriesAmount' : 'Reports.amountOnly'));
+            if ($currency && $receiptUnitKnown) $unit .= ' · ' . $scope['currency'];
+        ?>
+            <p class="series-legend"><?= esc($unit) ?></p>
             <div class="report-series" tabindex="0" role="region" aria-label="<?= esc($heading,'attr') ?>">
+                <table class="report-points" aria-label="<?= esc($heading, 'attr') ?>">
+                    <thead class="sr-only"><tr>
+                        <th scope="col"><?= esc($heading) ?></th>
+                        <th scope="col"><?= esc($unit) ?></th>
+                    </tr></thead>
+                    <tbody>
             <?php foreach ($rows as $row):
+                $pointId = 'report-value-' . ++$pointIndex;
                 $label = (string) ($row[$labelKey] ?? '');
-                $value = (float) ($row[$valueKey] ?? 0);
+                $known = (!$currency || $receiptUnitKnown) && is_numeric($row[$valueKey] ?? null);
+                $value = $known ? (float) $row[$valueKey] : null;
                 $display = $reportValues[$labelKey][$label] ?? ($label !== '' ? $label : $tm('unknown'));
-                $query = $labelKey === 'month' ? $row['month_key'] : $label;
+                $query = $labelKey === 'month' ? ($row['month_key'] ?? '') : $label;
                 $drill = $target && $query !== '';
             ?>
-                <?php if ($drill): ?>
-                    <button type="button" class="report-series-row" data-report-drill="<?= esc($target,'attr') ?>" data-query="<?= esc($query,'attr') ?>">
-                <?php else: ?>
-                    <div class="report-series-row">
-                <?php endif ?>
-                    <span><?= esc($display) ?></span>
-                    <strong dir="ltr"><?= esc($currency ? formatCurrency($value) : number_format($value)) ?></strong>
-                    <span class="report-bar" aria-hidden="true"><span style="width:<?= round(abs($value)/$peak*100,2) ?>%"></span></span>
-                <?= $drill ? '</button>' : '</div>' ?>
+                <tr>
+                    <th scope="row">
+                        <?php if ($drill): ?>
+                            <button type="button" class="report-series-row" aria-describedby="<?= $pointId ?>" aria-pressed="false"
+                                    data-report-drill="<?= esc($target,'attr') ?>" data-query="<?= esc($query,'attr') ?>">
+                                <span><?= esc($display) ?></span>
+                            </button>
+                        <?php else: ?>
+                            <span class="report-series-row"><?= esc($display) ?></span>
+                        <?php endif ?>
+                        <?php if ($known): ?>
+                            <span class="report-bar<?= $value < 0 ? ' negative' : '' ?>" aria-hidden="true">
+                                <span style="width:<?= round(abs($value)/$peak*100,2) ?>%"></span>
+                            </span>
+                        <?php endif ?>
+                    </th>
+                    <td id="<?= $pointId ?>">
+                        <?php if ($known): ?>
+                            <strong dir="ltr"><?= esc($currency ? $amount($row[$valueKey]) : number_format($value)) ?></strong>
+                        <?php else: ?>
+                            <?= esc($currency && !$receiptUnitKnown ? $tf('providerCurrencyUnavailable') : $tm('unknown')) ?>
+                        <?php endif ?>
+                    </td>
+                </tr>
             <?php endforeach ?>
+                    </tbody>
+                </table>
             </div>
         <?php endif ?>
     </section>
@@ -373,7 +407,8 @@ foreach ($specific as $name => [$label, $options]):
 <p class="report-feedback" role="status" aria-live="polite" hidden></p>
 <p class="report-print-context" data-report-print-context></p>
 <button type="button" class="button secondary" data-report-retry hidden><?= esc(lang('Studio.retry')) ?></button>
-<table data-stack-records class="studio-grid report-detail-table" data-grid-widths="<?= esc(implode(',',array_map(static fn($column)=>preg_match('/patient|notes|description/i',$column['key']??'')?'26':(preg_match('/^id$/',$column['key']??'')?'9':'18'),$table['columns']??[])),'attr') ?>"><thead><tr><?php foreach($table['columns']??[] as $column): ?><th scope="col" aria-sort="none" data-key="<?= esc($column['key'],'attr') ?>"><button type="button" class="report-sort" data-sort="<?= esc($column['key'],'attr') ?>"><?= esc($column['label']??$column['key']) ?></button></th><?php endforeach; ?></tr></thead><tbody><?php foreach(($table['rows']??[]) as $row): ?><tr data-href="<?= esc($row['row_href']??'','attr') ?>"><?php foreach($table['columns']??[] as $columnIndex=>$column):$raw=$row[$column['key']]??'';$value=$reportValues[$column['key']][(string)$raw]??$money($raw,$column['key']); ?><td><?php if($columnIndex===0&&!empty($row['row_href'])): ?><a href="<?= esc($row['row_href'],'attr') ?>" target="_blank" rel="noopener" title="<?= esc(lang('ReportNavigation.open'), 'attr') ?>"><?= esc($value !== '' ? $value : lang('ReportNavigation.open')) ?><?php if ($value !== ''): ?><span class="sr-only"> · <?= esc(lang('ReportNavigation.open')) ?></span><?php endif ?></a><?php else: ?><span><?= esc($value) ?></span><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?><?php if(empty($table['rows'])): ?><tr><td colspan="<?= count($table['columns']??[]) ?>"><?= esc($tm('noRowsForPeriod')) ?></td></tr><?php endif; ?></tbody></table><footer class="report-pagination"><p data-report-page-info><?= esc($tm('showing')).' '.(empty($table['rows'])?'0':'1').'–'.count($table['rows']).' '.esc($tm('of')).' '.(int)($table['row_count']??0).' '.esc($tm('rows')) ?></p><div><button type="button" class="button secondary" data-report-prev disabled><?= esc($tm('previous')) ?></button><span data-report-page><?= esc($tm('page')) ?> 1 <?= esc($tm('of')) ?> <?= max(1,(int)ceil($table['row_count']/100)) ?></span><button type="button" class="button secondary" data-report-next <?= (int)($table['row_count']??0)>count($table['rows'])?'':'disabled' ?>><?= esc($tm('next')) ?></button></div></footer></section><?php endforeach; ?></section><?php endif; ?>
+<p class="report-sort-label"><?= esc(lang('Reports.sortFields')) ?></p>
+<table data-stack-records class="studio-grid report-detail-table" data-grid-widths="<?= esc(implode(',',array_map(static fn($column)=>preg_match('/patient|notes|description/i',$column['key']??'')?'26':(preg_match('/^id$/',$column['key']??'')?'9':'18'),$table['columns']??[])),'attr') ?>"><thead><tr><?php foreach($table['columns']??[] as $column): ?><th scope="col" aria-sort="none" data-key="<?= esc($column['key'],'attr') ?>"><button type="button" class="report-sort" data-sort="<?= esc($column['key'],'attr') ?>"><?= esc($column['label']??$column['key']) ?></button></th><?php endforeach; ?></tr></thead><tbody><?php foreach(($table['rows']??[]) as $row): ?><tr data-href="<?= esc($row['row_href']??'','attr') ?>"><?php foreach($table['columns']??[] as $columnIndex=>$column):$raw=$row[$column['key']]??'';$value=$reportValues[$column['key']][(string)$raw]??$money($raw,$column['key']); ?><td><?php if($columnIndex===0&&!empty($row['row_href'])): ?><a href="<?= esc($row['row_href'],'attr') ?>" target="_blank" rel="noopener" title="<?= esc(lang('ReportNavigation.open'), 'attr') ?>"><?= esc($value !== '' ? $value : lang('ReportNavigation.open')) ?><?php if ($value !== ''): ?><span class="sr-only"> · <?= esc(lang('ReportNavigation.open')) ?></span><?php endif ?></a><?php else: ?><span dir="<?= preg_match('/^[^\p{L}]*[0-9]/u', (string)$value) ? 'ltr' : 'auto' ?>"><?= esc(trim((string)$value) === '' ? $tm('unknown') : $value) ?></span><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?><?php if(empty($table['rows'])): ?><tr><td colspan="<?= count($table['columns']??[]) ?>"><?= esc($tm('noRowsForPeriod')) ?></td></tr><?php endif; ?></tbody></table><footer class="report-pagination"><p data-report-page-info><?= esc($tm('showing')).' '.(empty($table['rows'])?'0':'1').'–'.count($table['rows']).' '.esc($tm('of')).' '.(int)($table['row_count']??0).' '.esc($tm('rows')) ?></p><div><button type="button" class="button secondary" data-report-prev disabled><?= esc($tm('previous')) ?></button><span data-report-page><?= esc($tm('page')) ?> 1 <?= esc($tm('of')) ?> <?= max(1,(int)ceil($table['row_count']/100)) ?></span><button type="button" class="button secondary" data-report-next <?= (int)($table['row_count']??0)>count($table['rows'])?'':'disabled' ?>><?= esc($tm('next')) ?></button></div></footer></section><?php endforeach; ?></section><?php endif; ?>
 <section id="report-access" class="form-notice form-notice--error" hidden
     data-session="<?= esc(lang('Studio.commandSession'), 'attr') ?>"
     data-disabled="<?= esc(lang('Studio.commandAccountDisabled'), 'attr') ?>"
@@ -405,6 +440,7 @@ foreach ($specific as $name => [$label, $options]):
         'loading' => lang('Studio.loadingList'),
         'search' => $tf('search'),
         'drill' => $tm('drillthroughPrefix'),
+        'unavailable' => $tm('unknown'),
         'ascending' => lang('Studio.sortAscending'),
         'descending' => lang('Studio.sortDescending'),
     ],

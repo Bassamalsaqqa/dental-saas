@@ -201,7 +201,13 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $mixed = $checkout->review($clinic,$visit);
         self::assertSame([$valid],array_map('intval',array_column($mixed['treatments'],'id')));
         self::assertSame('reviewed',$mixed['clinical_state']);
-        self::assertSame($before['money_trail']['finance_rows'],$mixed['money_trail']['finance_rows']);
+        $expected = $before['money_trail']['finance_rows'];
+        self::assertCount(1, $expected);
+        $expected[0] = array_replace($expected[0], [
+            'entered_in_error'=>'1', 'description'=>lang('Finance.affectedCharge'),
+            'service_type'=>'', 'service_details'=>'', 'notes'=>'',
+        ]);
+        self::assertSame($expected, $mixed['money_trail']['finance_rows']);
         self::assertCount(1, $mixed['money_trail']['payment_rows']);
         $other = $this->db->table('patients')->where('id',$patient)->get()->getRowArray();
         unset($other['id']);

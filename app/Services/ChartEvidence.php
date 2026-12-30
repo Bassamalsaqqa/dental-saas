@@ -79,6 +79,15 @@ final class ChartEvidence
         return $key + 10 + 2 * intdiv($key - 1, 8);
     }
 
+    /** The same stored groups drive the picker, condition table and print. */
+    public static function positions(): array
+    {
+        return array_map(
+            static fn(string $side): string => lang('Studio.chartPosition' . $side),
+            ['UpperRight', 'UpperLeft', 'LowerLeft', 'LowerRight']
+        );
+    }
+
     /** Examination archives can be reopened without access to the full patient chart. */
     public static function examinationFinding(array $row): array
     {

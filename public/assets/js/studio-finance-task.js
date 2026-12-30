@@ -20,6 +20,8 @@
     form.dataset.receiptState = phase;
     delete form.dataset.verifiedLimit;
     for (const fact of form.querySelectorAll('[data-settlement-fact]')) fact.textContent = '';
+    const confirmAmount = form.querySelector('[data-confirm-amount]');
+    if (confirmAmount) confirmAmount.textContent = '';
     const preview = form.querySelector('[data-receipt-preview]');
     if (preview) {
       preview.hidden = true;
@@ -27,6 +29,9 @@
     }
   }
   function feedback(form, key, history = false) {
+    if (key === 'financeUnconfirmed' && form.id === 'invoicePaymentForm' && state(form).phase === 'uncertain') {
+      key = 'paymentUnconfirmed';
+    }
     if (history && form.dataset.invoiceRecord) {
       clearReceiptFacts(form, 'review');
       if (['uncertain', 'conflict', 'denied'].includes(state(form).phase)) {
@@ -285,18 +290,18 @@
         const area = body.contains(field) ? body.getBoundingClientRect() : panel;
         const control = field.getBoundingClientRect();
         if (control.top < Math.max(panel.top, area.top) || control.bottom > Math.min(panel.bottom, area.bottom)) {
-          field.scrollIntoView({block:'nearest'});
+          field.scrollIntoView({block:'center', behavior:'instant'});
         }
       };
       const observer = new ResizeObserver(keepFieldVisible);
       observer.observe(body);
       observer.observe(body.closest('.finance-inline-modal-panel'));
-      // Native Tab can reveal only the caret of the refund reason. Recheck
-      // the same control after native scrolling without moving focus.
+      // WebKit can scroll a textarea back to its caret after the first
+      // paint. Check the full control once that scroll has settled.
       if (refund) modal.addEventListener('focusin', event => {
-        requestAnimationFrame(() => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
           if (event.target === document.activeElement) keepFieldVisible();
-        });
+        }));
       });
     }
     for (const eventName of ['cancel','studio:request-close']) modal.addEventListener(eventName, event => {
@@ -354,5 +359,5 @@
   window.addEventListener('pageshow', event => {
     if (event.persisted && Array.from(document.querySelectorAll('dialog[data-finance-modal-root] form')).some(form => state(form).phase === 'confirmed')) location.reload();
   });
-  window.StudioFinanceTask = {open, requestClose, submit, post, feedback, displayDates};
+  window.StudioFinanceTask = {open, requestClose, submit, post, feedback, displayDates, canSubmit:form => state(form).phase === 'idle'};
 })();

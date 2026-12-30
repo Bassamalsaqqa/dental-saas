@@ -35,7 +35,7 @@ final class WorkspaceHydrationTest extends TestCase
             return $result;
         });
         $page = fn($ids) => ['items' => array_map(fn($id) => ['event_type'=>'treatment', 'id'=>$id], $ids)];
-        $rows = (new PatientWorkspaceHistoryService($db))->workspaceRows(7, 11, [
+        $rows = (new PatientWorkspaceHistoryService($db, includeExaminations: true))->workspaceRows(7, 11, [
             'timeline' => $page(range(1,100)), 'treatments' => $page([101,3,2,1]),
         ]);
         self::assertSame([range(1,100),[101]], $batches);
@@ -73,7 +73,7 @@ final class WorkspaceHydrationTest extends TestCase
             }
         );
         $key = fn($type, $id) => ['event_type'=>$type, 'id'=>$id];
-        $rows = (new PatientWorkspaceHistoryService($db, true))->workspaceRows(7, 11, [
+        $rows = (new PatientWorkspaceHistoryService($db, true, includeExaminations: true))->workspaceRows(7, 11, [
             'timeline'=>['items'=>[$key('examination', 1), $key('treatment', 1)]],
             'examinations'=>['items'=>[$key('examination', 2)]],
             'treatments'=>['items'=>[$key('treatment', 2)]],

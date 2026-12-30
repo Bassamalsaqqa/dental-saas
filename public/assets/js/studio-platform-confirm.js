@@ -21,6 +21,7 @@
             if (source) rows.push([labels.clinic_id, source.querySelector('h2').textContent.trim()]);
         } else if (form.querySelector('[data-term-review]')) {
             for (const item of form.querySelectorAll('[data-term-label]')) {
+                if (item.hasAttribute('data-term-projection') && item.hidden) continue;
                 rows.push([item.dataset.termLabel, item.textContent.trim(), item]);
             }
         } else {
@@ -46,6 +47,35 @@
             rows.push([title, value]);
         }
         return rows;
+    }
+
+    const duration = document.getElementById('clinic-duration');
+    if (duration) {
+        const projection = duration.form.querySelector('[data-term-projection]');
+        function showProjection() {
+            const end = duration.selectedOptions[0]?.dataset.termEnd;
+            projection.hidden = !duration.value;
+            projection.replaceChildren();
+            if (!duration.value) return;
+            if (!end) {
+                projection.textContent = projection.dataset.relative;
+                return;
+            }
+            const time = document.createElement('time');
+            time.dateTime = end.replace(' ', 'T') + 'Z';
+            time.dir = 'ltr';
+            time.textContent = end + ' UTC';
+            const local = document.createElement('bdi');
+            local.textContent = new Date(time.dateTime).toLocaleString(document.documentElement.lang, {
+                year:'numeric', month:'long', day:'numeric', hour:'numeric', minute:'2-digit',
+                second:'2-digit', timeZoneName:'short'
+            });
+            projection.append(time, ' · ', projection.dataset.localLabel, ' ', local);
+        }
+        duration.addEventListener('change', showProjection);
+        duration.form.addEventListener('reset', () => queueMicrotask(showProjection));
+        window.addEventListener('pageshow', showProjection);
+        showProjection();
     }
 
     function show(form, button) {

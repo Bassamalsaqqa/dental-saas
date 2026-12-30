@@ -108,6 +108,17 @@ class TreatmentModel extends TenantAwareModel
         $this->validationRules['treatment_type'] = TreatmentCatalog::validationRule();
     }
 
+    /** Preserve the precision of the installed column and verify the exact value written. */
+    public function completionValue(string $localDateTime): string
+    {
+        $types = array_column($this->db->getFieldData($this->table), 'type', 'name');
+        return match (strtolower((string) ($types['completion_date'] ?? ''))) {
+            'date' => substr($localDateTime, 0, 10),
+            'datetime', 'timestamp' => $localDateTime,
+            default => throw new \RuntimeException('Unsupported treatment completion column.'),
+        };
+    }
+
     /** Match usage recorded independently, in the same order on display and under the treatment lock. */
     public function reviewedUsage(int $clinicId, int $id, bool $lock): ?array
     {

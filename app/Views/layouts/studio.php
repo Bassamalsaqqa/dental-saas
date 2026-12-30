@@ -46,7 +46,6 @@ $otherLocale = $studioRtl ? 'en' : 'ar';
 $languageHref = base_url('language/switch/' . $otherLocale . '?return_to=' . urlencode($studioReturn));
 $hasSearch = $v4Can('patients', 'view');
 $platformShell = false;
-$useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments', 'patients', 'examinations', 'treatments', 'prescriptions', 'inventory', 'providers', 'finance', 'reports', 'users', 'roles', 'activity-log'], true);
 ?>
 <!doctype html>
 <html lang="<?= esc($studioLocale) ?>" dir="<?= $studioRtl?'rtl':'ltr' ?>">
@@ -61,7 +60,7 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
       data-context="<?= esc(lang('Studio.contextChanged'), 'attr') ?>"
       data-reload="<?= esc(lang('Studio.reloadPage'), 'attr') ?>">
 <link rel="icon" href="<?= base_url('assets/images/favicon.png') ?>">
-<?php $studioFontWeights = '400;500;600;650;700;750;800'; include APPPATH . 'Views/layouts/partials/studio_fonts.php'; ?>
+<?php include APPPATH . 'Views/layouts/partials/studio_fonts.php'; ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio.css') ?>?v=<?= esc(asset_version('assets/css/studio.css')) ?>">
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-theme.css') ?>?v=<?= esc(asset_version('assets/css/studio-theme.css')) ?>">
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-workspace.css') ?>?v=<?= esc(asset_version('assets/css/studio-workspace.css')) ?>">
@@ -76,14 +75,19 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 </head>
 <body class="studio">
 <a class="skip" href="#main"><?= esc(lang('Studio.skip')) ?></a>
-<div class="application clinic-shell<?= $useDock ? ' with-dock' : '' ?>" id="application">
+<div class="application clinic-shell with-dock" id="application">
 <div class="workspace" id="studio-workspace">
 <?= view('components/studio_impersonation_banner', ['studioImpersonating'=>$studioImpersonating, 'operatorName'=>$studioName, 'clinic'=>$clinic ?? []]) ?>
 <?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>
 <main id="main" class="canvas">
 <?php if (class_exists(\App\Filters\SubscriptionFilter::class, false) && ($notice = \App\Filters\SubscriptionFilter::notice()) !== ''): ?>
     <p class="form-notice" role="status"><?= esc($notice) ?></p>
-<?php endif ?><?php if(session('success')): ?><div class="studio-flash" role="status"><?= $studioIcon('check') ?><p><?= esc(session('success')) ?></p></div><?php endif; ?><?= $this->renderSection('content') ?></main>
+<?php endif ?><?php if(session('success')): ?><div class="studio-flash" role="status"><?= $studioIcon('check') ?><p><?= esc(session('success')) ?></p></div><?php endif; ?><?php
+$studioContent = (string) $this->renderSection('content');
+$deferGrid = !str_contains($studioContent, '<table');
+echo $studioContent;
+unset($studioContent);
+?></main>
 </div></div>
 <?php if ($allowSwitch): ?>
 <form method="post" action="<?= base_url('clinic/switch') ?>" id="clinic-menu" popover class="popover clinic-popover" data-studio-menu-panel>
@@ -107,6 +111,10 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
     <?php endforeach ?>
 </form>
 <?php endif ?>
+<dialog id="visit-changed" aria-labelledby="visit-notice">
+    <p id="visit-notice"><?= esc(lang('Studio.visitChanged')) ?></p>
+    <a class="button primary" href="<?= esc(base_url('/'), 'attr') ?>"><?= esc(lang('Studio.returnHome')) ?></a>
+</dialog>
 <form method="post" action="<?= base_url('auth/logout') ?>" id="account-menu" popover class="popover account-popover" data-studio-menu-panel>
     <?= csrf_field() ?>
     <div class="account-intro">
@@ -143,7 +151,7 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
     </header>
     <div class="command-field">
         <?= $studioIcon('search') ?>
-        <input type="search" id="patient-search" dir="auto" autocomplete="off"
+        <input type="search" id="patient-search" autofocus dir="auto" autocomplete="off"
                data-no-phone="<?= esc(lang('UI.patientNoPhone'), 'attr') ?>"
                placeholder="<?= esc(lang('Studio.patientSearchHint'), 'attr') ?>"
                aria-label="<?= esc(lang('Studio.searchStart'), 'attr') ?>"
@@ -178,6 +186,8 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 </template>
 <div id="studio-control-labels" hidden data-retry="<?= esc(lang('Studio.retry'),'attr') ?>" data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>" data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-time="<?= esc(lang('Studio.chooseTime'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
 <script src="<?= base_url('assets/js/studio-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-controls.js')) ?>" defer></script>
+<?php if ($deferGrid): ?><template id="studio-grid-module"><?php endif ?>
 <script src="<?= base_url('assets/js/studio-grid.js') ?>?v=<?= esc(asset_version('assets/js/studio-grid.js')) ?>" defer></script>
+<?php if ($deferGrid): ?></template><?php endif ?>
 <?= view('components/studio_password_controls') ?>
 </body></html>

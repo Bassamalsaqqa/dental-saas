@@ -659,6 +659,14 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
 
     public function testAttributedCreateEditAndPrint(): void
     {
+        $directory = function (): array {
+            $page = $this->submit('/prescription/get-prescriptions', ['draw'=>'1','start'=>'0','length'=>'10']);
+            $page->assertStatus(200);
+            $data = json_decode($page->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertArrayNotHasKey('error', $data);
+            return $data['data'];
+        };
+        self::assertSame([], $directory());
         $one = ['name'=>'أول <Rx>', 'dosage'=>'Dose & 1', 'frequency'=>'F<1', 'duration'=>'D>1'];
         $two = ['name'=>'Second & ثان', 'dosage'=>'Dose <2>', 'frequency'=>'F&2', 'duration'=>'D<2'];
         $data = ['patient_id'=>(string)$this->patient, 'treating_user_id'=>(string)$this->providers[0],
@@ -679,6 +687,7 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame($this->providers[0], (int)$row['treating_user_id']);
         self::assertNotEmpty($row['treating_name_snapshot']);
         self::assertSame([$one,$two], json_decode($row['medication_name'],true));
+        self::assertCount(1, $directory());
         $id = $row['id'];
         $data['instructions'] = 'Verified active clinic update instructions';
         $data['medicines'] = [3=>$two];

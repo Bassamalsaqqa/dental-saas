@@ -575,7 +575,6 @@ class Examination extends BaseController
     private static function medicalHistoryPatch(array $locked, array $submitted): array
     {
         $patch = [];
-        $any = false;
         foreach (['medical_changes', 'medication_changes', 'allergies_reactions', 'pregnancy', 'current_symptoms'] as $field) {
             $key = 'health_update_' . $field;
             $old = !empty($locked[$key]);
@@ -583,16 +582,13 @@ class Examination extends BaseController
                 ? in_array($submitted[$key], ['1', 1, true, 'true', 'on', 'yes'], true)
                 : $old;
             if (!$locked || $on !== $old) $patch[$key] = (int) $on;
-            $any = $any || $on;
         }
 
         $before = $locked['health_update_details'] ?? null;
         $details = $before;
-        if ($any && isset($submitted['health_update_details'])) {
+        if (isset($submitted['health_update_details'])) {
             $details = trim((string) $submitted['health_update_details']);
             if ($details === '') $details = null;
-        } elseif (!$any && $patch) {
-            $details = null;
         }
         $normalize = static fn($value) => str_replace(["\r\n", "\r"], "\n", trim((string) $value));
         if (!$locked || $normalize($details) !== $normalize($before)) {

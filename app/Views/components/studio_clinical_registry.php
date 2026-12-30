@@ -86,6 +86,8 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
         </div>
     </header>
 
+    <?php $currentRegister = $module; require APPPATH.'Views/components/clinical_register_links.php'; ?>
+
     <?php // A failed roster lookup keeps the full-page link and only shows fields for a returned draft. ?>
     <?php if ($canCreate && ($emptyRoster || (!isset($treatingDoctors) && $retryModal))): ?>
         <?= view($fieldsView, array_merge($this->getData(), [

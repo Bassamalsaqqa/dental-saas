@@ -39,7 +39,7 @@ final class DeveloperSandboxTrialController
     public const DEFAULT_MODE = DeveloperSandboxExecutor::MODE_PRODUCTION_BASELINE;
     public const MODE_ALL_SOURCE = DeveloperSandboxExecutor::MODE_ALL_SOURCE;
     public const EXPECTED_MIGRATION_COUNT_BASELINE = 77;
-    public const EXPECTED_MIGRATION_COUNT_ALL_SOURCE = 90;
+    public const EXPECTED_MIGRATION_COUNT_ALL_SOURCE = 101;
 
     /**
      * DB-FREE VERIFIER: Verifies migration history rows.
@@ -85,14 +85,11 @@ final class DeveloperSandboxTrialController
                 continue;
             }
             if (preg_match('/^(\d{4}-\d{2}-\d{2}-\d{6})_(.+)\.php$/', $filename, $m)) {
-                $allowedMigrations[$m[1]] = [
-                    'class' => 'App\\Database\\Migrations\\' . $m[2],
-                    'filename' => $filename,
-                ];
+                $allowedMigrations[$m[1]]['App\\Database\\Migrations\\' . $m[2]] = true;
             }
         }
 
-        $expectedTargetCount = count($allowedMigrations);
+        $expectedTargetCount = array_sum(array_map('count', $allowedMigrations));
         if ($expectedCount !== $expectedTargetCount) {
             $errors[] = "Specified expected migration count mismatch for mode '{$mode}': expected {$expectedTargetCount}, specified {$expectedCount}.";
         }
@@ -137,11 +134,12 @@ final class DeveloperSandboxTrialController
                 $batches[$b] = ($batches[$b] ?? 0) + 1;
             }
 
-            // Duplicate version check
-            if (isset($seenVersions[$version])) {
+            // Only distinct, reviewed sibling classes may share a CI4 version.
+            if (isset($seenVersions[$version]) && (isset($seenVersions[$version][$class])
+                || !isset($allowedMigrations[$version][$class]) || count($allowedMigrations[$version]) === 1)) {
                 $errors[] = "Duplicate migration version '{$version}' detected at row [{$index}].";
             }
-            $seenVersions[$version] = true;
+            $seenVersions[$version][$class] = true;
 
             // Duplicate class check
             if (isset($seenClasses[$class])) {
@@ -152,18 +150,17 @@ final class DeveloperSandboxTrialController
             // Verify version and exact class identity against allowed per-mode set derived from reviewed manifest
             if (!isset($allowedMigrations[$version])) {
                 $errors[] = "Row [{$index}] (id " . var_export($id, true) . "): version '{$version}' is not in the reviewed migration manifest for mode '{$mode}'.";
-            } else {
-                $expectedClass = $allowedMigrations[$version]['class'];
-                if ($class !== $expectedClass) {
-                    $errors[] = "Row [{$index}] (id " . var_export($id, true) . "): class mismatch for version '{$version}': expected '{$expectedClass}', found '{$class}'.";
-                }
+            } elseif (!isset($allowedMigrations[$version][$class])) {
+                $expectedClass = implode(' or ', array_keys($allowedMigrations[$version]));
+                $errors[] = "Row [{$index}]: class mismatch for version '{$version}': expected '{$expectedClass}', found '{$class}'.";
             }
         }
 
-        // Verify no allowed migration is missing
-        foreach (array_keys($allowedMigrations) as $expVer) {
-            if (!isset($seenVersions[$expVer])) {
-                $errors[] = "Required migration version '{$expVer}' missing for mode '{$mode}'.";
+        foreach ($allowedMigrations as $expVer => $classes) {
+            foreach (array_keys($classes) as $expectedClass) {
+                if (!isset($seenVersions[$expVer][$expectedClass])) {
+                    $errors[] = "Required migration version '{$expVer}' missing for mode '{$mode}' (class '{$expectedClass}').";
+                }
             }
         }
 

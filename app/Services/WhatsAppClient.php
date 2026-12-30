@@ -324,7 +324,7 @@ class WhatsAppClient
             'error_code' => $errorCode,
             'error_message' => substr($message, 0, 255),
             'retryable' => true,
-            'next_retry_at' => date('Y-m-d H:i:s', time() + $delaySeconds),
+            'next_retry_at' => gmdate('Y-m-d H:i:s', time() + $delaySeconds),
         ];
     }
 }
