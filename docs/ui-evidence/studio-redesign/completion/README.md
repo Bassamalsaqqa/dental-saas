@@ -2,6 +2,12 @@
 
 The [58 journeys](../journeys.csv) are the acceptance register. [Open the illustrated comparison](gallery.md) or [inspect the capture manifest](images.csv). The change spans the native CodeIgniter application, its existing views, shared Studio assets and tests. The public API and the session interfaces remain distinct.
 
+## Decision and scope
+
+57 journeys passed the engineering checks on synthetic fixtures. J51 passed the supported platform billing scenarios, including overdue and refunded states. The product has no operator dispute or receipt reversal action. Thirteen journeys have no separate field assignment. Forty-five include an external check and none has recorded human acceptance. [The field instructions](field-review.md) separate device, usability and clinical observations from the automated outcomes.
+
+The integration review of [`f1ac37de`](https://github.com/Bassamalsaqqa/dental-saas/commit/f1ac37de777645c5313f7e242984ff381c3a5ad2) found no material application defect. The reviewer checked the code and records for booking, clinical version preservation, cash recovery and authorization and verified 56 image hashes. That independent review did not rerun the fixture scripts or certify live operation. [J58](performance.md) documents 800 matched navigations from 1,152 attempts and identifies costs that remain. Passing the measurement checks does not mean every interaction is faster.
+
 ## How to read the evidence
 
 The reviewed [application and tests](https://github.com/Bassamalsaqqa/dental-saas/commit/0f99f368f3c615475648e2ab9b2c07c6cd1bb6c1) are pinned to `0f99f368`. Runtime files are identical to [`907ed931`](https://github.com/Bassamalsaqqa/dental-saas/commit/907ed931ace142d57e19bcd4d07967825bdf9cf4). The [evidence index](verification.csv) identifies the retained result and an input or evidence index for J01–J57. The [reconciliation tables](financial-checks.md) cover J27–J37 and J51. J58 has its own [timing series](performance.md).
