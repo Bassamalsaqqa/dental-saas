@@ -73,6 +73,7 @@ function has_permission($module, $action) {
         'create-only' => $module === 'appointments' && $action === 'create',
         'book-existing' => ($module === 'appointments' && $action === 'create') || ($module === 'patients' && $action === 'view'),
         'book-only' => $module === 'appointments',
+        'intake-only' => $module === 'appointments' || ($module === 'patients' && $action === 'create'),
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
         'treatment-with-stock' => ($module === 'treatments' && $action === 'create') || ($module === 'inventory' && $action === 'view'),
         'treatment-only' => $module === 'treatments' && $action === 'create',

@@ -421,9 +421,11 @@ class Patient extends BaseController
     {
         // The registration has committed. A failed handoff must neither grant access nor invite a second save.
         $bookRequested = $this->request->getPost('post_submit_action') === 'save_and_book';
+        $ajax = $this->request->isAJAX();
         try {
             $canView = $this->hasPermission('patients', 'view');
-            $canBook = (!$canView || ($bookRequested && !$this->request->isAJAX()))
+            // Quick intake also offers booking after Save only, including from a nested dialog.
+            $canBook = ($ajax || !$canView || $bookRequested)
                 && $this->hasPermission('appointments', 'create');
             if (!$canView && $canBook) {
                 \App\Libraries\BookingPatient::rememberRegistration($patientId);
@@ -432,10 +434,12 @@ class Patient extends BaseController
             $canView = $canBook = false;
             log_message('error', 'Patient saved without navigation permissions: event=PATIENT_REGISTRATION_HANDOFF_FAILED');
         }
-        if ($this->request->isAJAX()) {
+        if ($ajax) {
             return $this->response->setJSON([
                 'success' => true,
                 'message' => lang('Studio.patientCreatedInPlace'),
+                'can_book' => $canBook,
+                'can_view_patient' => $canView,
                 'registration_key' => PatientRegistrationKey::issue(),
                 'patient_id' => $patientId,
                 'csrf_token' => csrf_hash()

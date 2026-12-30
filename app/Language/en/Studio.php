@@ -540,6 +540,7 @@ return [
     'noticeKioskSaved' => 'Kiosk settings updated successfully.',
     'noticePasswordSaved' => 'Password updated successfully!',
     'noticePatientAdded' => 'Patient has been added successfully!',
+    'bookingHandoffUnavailable' => 'No appointment was booked. A colleague with booking access can schedule it.',
     'noticePatientAddedNoBooking' => 'Patient saved. No appointment was booked. Ask a colleague with booking access to schedule it.',
     'noticePatientAddedBook' => 'Patient has been added successfully! Continue by booking an appointment.',
     'noticePatientDeleted' => 'Patient has been deleted successfully!',

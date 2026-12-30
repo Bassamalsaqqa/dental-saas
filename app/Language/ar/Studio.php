@@ -540,6 +540,7 @@ return [
     'noticeKioskSaved' => 'تم حفظ إعدادات شاشة الاستقبال.',
     'noticePasswordSaved' => 'تم تغيير كلمة المرور.',
     'noticePatientAdded' => 'تم فتح ملف المريض.',
+    'bookingHandoffUnavailable' => 'لم يُحجز موعد. يمكن لزميل لديه صلاحية الحجز تحديده.',
     'noticePatientAddedNoBooking' => 'تم حفظ ملف المريض ولم يُحجز موعد. اطلب من زميل لديه صلاحية الحجز تحديد الموعد.',
     'noticePatientAddedBook' => 'تم فتح ملف المريض. هلّق بتقدر تحجزله موعد.',
     'noticePatientDeleted' => 'تم حذف ملف المريض.',

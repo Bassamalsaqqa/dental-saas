@@ -508,13 +508,13 @@ async function check(browser,locale,width) {
         const draft = () => booking.locator('form').evaluate(form=>Object.fromEntries(new FormData(form)));
         const intake = page.locator('#patient-intake-dialog');
         const add = booking.locator('[data-booking-patient]');
-        const register = async (id, action, explicit = false) => {
+        const register = async (id, action, explicit = false, access = {can_book:true,can_view_patient:true}) => {
             if (!await intake.locator('#phone').inputValue()) await intake.locator('#phone').fill('0590000000');
             for(const [key,value] of Object.entries({first_name:'Demo',last_name:'New',date_of_birth:'1990-01-01'}))
                 await intake.locator('#'+key).fill(value);
             await intake.locator('#gender').selectOption('male');
-            const staging = await booking.isVisible();
-            response={json:staging ? stagedPatient : {success:true,patient_id:id,registration_key:id.toString(16).padStart(32,'0')}};
+            const staging = await booking.isVisible() && await add.getAttribute('data-pending-intake') !== null;
+            response={json:staging ? stagedPatient : {success:true,patient_id:id,registration_key:id.toString(16).padStart(32,'0'),...access}};
             const count = posts;
             const [result] = await Promise.all([
                 page.waitForResponse(origin+'/patient/store'),
@@ -527,7 +527,28 @@ async function check(browser,locale,width) {
         };
         const open = page.locator('[data-booking-create-open]:not([data-prefill-room])');
         const direct = page.locator('a[data-patient-create-open]');
+        const savedWithoutBooking = async (id, canView, expectedDraft) => {
+            const success = intake.locator('[data-create-success]');
+            await success.waitFor({state:'visible'});
+            assert(await success.evaluate(node=>node===document.activeElement));
+            assert(await intake.locator('#intake-success-title').isVisible());
+            assert(await intake.locator('[data-intake-instructions]').isHidden());
+            assert.equal(await intake.getAttribute('aria-labelledby'),'intake-success-title');
+            assert.equal(await success.locator('[data-intake-saved-name]').innerText(),'Demo New · #'+id);
+            assert.match(await success.innerText(),locale==='ar' ? /لم يُحجز موعد.*صلاحية الحجز/ : /No appointment was booked.*booking access/);
+            assert.equal(await success.locator('[data-intake-book]:visible, [data-intake-book][href], [data-intake-another]:visible').count(),0);
+            assert.equal(await success.locator('[data-intake-record][href]:visible').count(),Number(canView));
+            assert.equal(await success.locator('[data-intake-record][href]').count(),Number(canView));
+            assert.deepEqual(await draft(),expectedDraft);
+            assert(await booking.locator('[data-booking-confirmation]').isHidden());
+            assert.equal(new URL(page.url()).pathname,'/');
+            await success.locator('[data-intake-close]').press('Enter');
+            await intake.waitFor({state:'hidden'});
+        };
         const checkDirect = async () => {
+            assert.equal(await intake.locator('#patient-intake-title').isVisible(), await intake.isVisible());
+            assert.equal(await intake.locator('[data-intake-instructions]').evaluate(el=>el.hidden),false);
+            assert.equal(await intake.getAttribute('aria-labelledby'),'patient-intake-title');
             assert.equal(await intake.locator('button[type=submit]').first().getAttribute('value'), 'save_and_book');
             assert.equal(await intake.locator('button[type=submit].primary').getAttribute('value'), 'save_and_book');
             assert.equal(await intake.locator('[value=save_only]').textContent(), locale === 'ar' ? 'حفظ فقط' : 'Save only');
@@ -751,6 +772,12 @@ async function check(browser,locale,width) {
         if (dashboard) {
             await page.keyboard.press('Escape');
             await booking.waitFor({state:'hidden'});
+            for (const canView of [true,false]) {
+                const previous = await draft();
+                await direct.press('Enter');
+                await register(9020, 'save_and_book', false, {can_book:false,can_view_patient:canView});
+                await savedWithoutBooking(9020, canView, previous);
+            }
             await direct.press('Enter');
             await checkDirect();
             await Promise.all([
@@ -758,6 +785,18 @@ async function check(browser,locale,width) {
                 register(9019, 'save_and_book')
             ]);
             assert.equal(new URL(page.url()).searchParams.get('return_to'), 'patient/9019');
+            // An operator without directory access registers immediately from inside booking.
+            await loadBooking(visit(locale,'visit-empty','intake-only'));
+            await open.press('Enter');
+            const previous = await draft();
+            await add.press('Enter');
+            await register(9021, 'save_only', false, {can_book:false,can_view_patient:false});
+            await savedWithoutBooking(9021, false, previous);
+            await add.press('Enter');
+            await register(9022, 'save_only', false, {can_book:true,can_view_patient:false});
+            await intake.waitFor({state:'hidden'});
+            assert.deepEqual(await draft(),{...previous,patient_id:'9022'});
+            assert(await booking.locator('[data-booking-confirmation]').isVisible());
         }
     }
     const styles=names=>names.map(n=>`<link rel="stylesheet" href="/assets/css/studio${n}.css">`).join('');

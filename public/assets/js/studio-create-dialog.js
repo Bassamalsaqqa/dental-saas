@@ -70,7 +70,13 @@
  });
  const fieldErrors=[];
  function clearFeedback(){if(refreshSlots)refreshSlots.hidden=true;if(fallback)fallback.hidden=!!expand || (!!bookingButton && opener===bookingButton);recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
+ function showIntakeResult(saved) {
+    dialog.querySelector('[data-intake-instructions]').hidden = saved;
+    dialog.querySelector('#intake-success-title').hidden = !saved;
+    dialog.setAttribute('aria-labelledby', saved ? 'intake-success-title' : 'patient-intake-title');
+ }
  function reset(){
+    if (patient) showIntakeResult(false);
     resizeBooking(false);
     const title = dialog.querySelector('#booking-create-title');
     if (title) {
@@ -282,10 +288,6 @@
         const {id, label} = event.detail;
         proceedWithExisting(() => selectPatient(id, label, true));
     });
-    document.addEventListener('studio:patient-created', event => {
-        if (success.hidden) return;
-        selectPatient(event.detail?.id, success.querySelector('[data-intake-saved-name]').textContent, false);
-    });
  }
  dialog.addEventListener('cancel',event=>{event.preventDefault();askClose();});
  dialog.addEventListener('studio:request-close',event=>{event.preventDefault();askClose();});
@@ -432,28 +434,46 @@
    } else {
        confirmation.textContent = patient ? savedName + ' · #' + id : savedName;
    }
+   // Permissions may have changed while the form was open. A save alone cannot authorize a handoff.
+   const canBook = patient && payload.can_book === true;
+   const nested = patient && bookingButton && opener === bookingButton;
+   const requested = patient && saveBook && event.submitter === saveBook;
+   if (patient) {
+       const unavailable = !canBook && Boolean(nested || requested);
+       showIntakeResult(true);
+       success.querySelector('[data-intake-no-booking]').hidden = !unavailable;
+       success.querySelector('[data-intake-another]').hidden = unavailable;
+   }
    const recordLink = dialog.querySelector('[data-intake-record]');
    if (recordLink) {
-       const record = new URL(dialog.dataset.recordBase.replace(/\/$/, '') + '/' + id, location.origin);
-       record.searchParams.set('return_to', dialog.dataset.returnContext || 'patients');
-       recordLink.href = record.href;
+       recordLink.hidden = patient && payload.can_view_patient !== true;
+       if (recordLink.hidden) recordLink.removeAttribute('href');
+       else {
+           const record = new URL(dialog.dataset.recordBase.replace(/\/$/, '') + '/' + id, location.origin);
+           record.searchParams.set('return_to', dialog.dataset.returnContext || 'patients');
+           recordLink.href = record.href;
+       }
    }
    const schedule = dialog.querySelector('[data-intake-schedule]');
    if (schedule && recovery) schedule.href = recovery.href;
    const book = dialog.querySelector('[data-intake-book]');
    if (book) {
+       book.hidden = !canBook;
+       book.removeAttribute('href');
+   }
+   if (book && canBook) {
        const url = new URL(dialog.dataset.bookBase, location.origin);
        url.searchParams.set('patient_id', String(id));
-       url.searchParams.set('return_to', recordLink ? 'patient/' + id : 'dashboard');
+       url.searchParams.set('return_to', recordLink && !recordLink.hidden ? 'patient/' + id : 'dashboard');
        book.href = url.href;
    }
-   const continueToBooking = patient && book && event.submitter === saveBook && opener !== bookingButton;
    form.hidden = true;
    success.hidden = false;
    success.focus();
    original = snapshot();
    document.dispatchEvent(new CustomEvent(patient ? 'studio:patient-created' : 'studio:appointment-created', {detail:{id}}));
-   if (continueToBooking) location.assign(book.href);
+   if (canBook && nested) selectPatient(id, confirmation.textContent, false);
+   else if (canBook && requested && book) location.assign(book.href);
   }catch(_){uncertain=true;unresolved();}
   finally {
     busy=false;

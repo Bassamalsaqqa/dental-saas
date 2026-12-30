@@ -612,13 +612,24 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $this->assertIntakeAfterPermissionLoss(false);
     }
 
-    private function assertIntakeAfterPermissionLoss(bool $canView): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true])]
+    public function testAjaxRegistrationReturnsCurrentHandoffAccess(bool $canView, bool $canBook): void
+    {
+        $this->assertIntakeAfterPermissionLoss($canView, true, $canBook);
+    }
+
+    private function assertIntakeAfterPermissionLoss(bool $canView, bool $ajax = false, bool $canBook = false): void
     {
         [$user, $clinicId, $role] = $this->createTenantFixture();
         $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
-        $this->db->table('role_permissions')->where('role_id', $role)
-            ->where('permission_id', $this->permissionId('appointments', 'create'))->delete();
-        $this->assertSame(1, $this->db->affectedRows());
+        if (!$canBook) {
+            $this->db->table('role_permissions')->where('role_id', $role)
+                ->where('permission_id', $this->permissionId('appointments', 'create'))->delete();
+            $this->assertSame(1, $this->db->affectedRows());
+        }
         if (!$canView) {
             $this->db->table('role_permissions')->where('role_id', $role)
                 ->where('permission_id', $this->permissionId('patients', 'view'))->delete();
@@ -629,12 +640,23 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             'first_name' => 'Synthetic', 'last_name' => 'Reception',
             'phone' => '0598' . random_int(100000, 999999),
             'date_of_birth' => '1988-10-20', 'gender' => 'female',
-            'post_submit_action' => 'save_and_book', 'return_to' => 'appointment/create',
-        ]);
+            'post_submit_action' => $ajax && !$canView ? 'save_only' : 'save_and_book',
+            'return_to' => 'appointment/create',
+        ], $ajax ? ['X-Requested-With' => 'XMLHttpRequest'] : []);
         $patients = $this->db->table('patients')->where('clinic_id', $clinicId)->get()->getResultArray();
         $this->assertCount(1, $patients);
         $id = (int) $patients[0]['id'];
         $this->createdPatients[] = $id;
+        if ($ajax) {
+            $response->assertOK();
+            $json = json_decode((string) $response->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertTrue($json['success']);
+            $this->assertSame($id, $json['patient_id']);
+            $this->assertSame($canBook, $json['can_book']);
+            $this->assertSame($canView, $json['can_view_patient']);
+            $this->assertSame(!$canView && $canBook, \App\Libraries\BookingPatient::registeredHere($id));
+            return;
+        }
         $response->assertStatus(302);
         $response->assertSessionHas('success', lang('Studio.noticePatientAddedNoBooking'));
         $this->assertSame(base_url($canView ? 'patient/' . $id : 'patient/create'), $response->getRedirectUrl());
