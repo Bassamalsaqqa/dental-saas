@@ -143,7 +143,13 @@ $bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('
 <section class="form-section booking-person"><header><h2><?= esc(lang('Studio.bookingPatient')) ?></h2>
 <?php if ($bookingIntake): ?>
 <button type="button" class="button secondary" data-patient-create-open data-booking-patient <?php if ($canFindPatient): ?>data-intake-url="<?= esc(base_url('appointment/create?lookup=booking-intake'), 'attr') ?>" data-review-intake="<?= esc($review_intake ?? '', 'attr') ?>" data-intake-failed="<?= esc(lang('Studio.bookingReviewPatient'), 'attr') ?>" data-pending-arrival="<?= esc(lang('Studio.useForVisit'),'attr') ?>" data-pending-intake="<?= esc(lang('Studio.useForBooking'),'attr') ?>"<?php endif ?> hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
-<noscript><a class="button secondary" href="<?= esc(base_url('patient/create?return_to=appointment/create'), 'attr') ?>"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></a></noscript>
+<?php
+$intakeSchedule = http_build_query(array_filter([
+    'date' => $requested_date ?? $clinicToday, 'provider_user_id' => $selectedProviderId, 'room_id' => $selectedRoomId,
+]));
+$intakeOrigin = 'appointment/create' . ($intakeSchedule !== '' ? '?' . $intakeSchedule : '');
+?>
+<noscript><a class="button secondary" href="<?= esc(base_url('patient/create?return_to=' . rawurlencode($intakeOrigin)), 'attr') ?>"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></a></noscript>
 <?php endif ?>
 </header>
 <?php if ($bookingIntake): ?>
@@ -152,6 +158,7 @@ $noticeSuffix = $canFindPatient ? 'PatientPending' : 'PatientSelected';
 $bookingNotice = lang('Studio.booking'.$noticeSuffix);
 $arrivalNotice = lang('Studio.'.($queueReady ? 'queue' : 'arrival').$noticeSuffix);
 ?>
+<p class="booking-warning" tabindex="-1" role="status" data-booking-unavailable hidden><?= esc(lang('Studio.noticePatientAddedNoBooking')) ?></p>
 <p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>"
    data-booked="<?= esc($bookingNotice, 'attr') ?>" data-arrival="<?= esc($arrivalNotice, 'attr') ?>"<?= empty($pending_patient) ? ' hidden' : '' ?>>
     <?= esc(($booking_retry['draft']['walk_in'] ?? '') === '1' ? $arrivalNotice : $bookingNotice) ?>

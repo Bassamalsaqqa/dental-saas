@@ -612,19 +612,55 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $this->assertIntakeHandoff(false, false, 'save_and_book');
     }
 
-    #[\PHPUnit\Framework\Attributes\TestWith([false, false])]
-    #[\PHPUnit\Framework\Attributes\TestWith([false, true])]
-    #[\PHPUnit\Framework\Attributes\TestWith([true, false])]
-    #[\PHPUnit\Framework\Attributes\TestWith([true, true])]
-    public function testAjaxRegistrationReturnsCurrentHandoffAccess(bool $canView, bool $canBook): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false, 'save_only'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true, 'save_only'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false, 'save_only'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true, 'save_only'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false, 'save_and_book'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true, 'save_and_book'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false, 'save_and_book'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true, 'save_and_book'])]
+    public function testAjaxRegistrationReturnsCurrentHandoffAccess(bool $canView, bool $canBook, string $action): void
     {
-        $this->assertIntakeHandoff($canView, $canBook, $canView ? 'save_and_book' : 'save_only', true);
+        $this->assertIntakeHandoff($canView, $canBook, $action, true);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false, 'appointment/create/'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, 'appointments/create'])]
+    public function testRegistrationKeepsOnlySchedulePreferences(bool $canView, string $origin): void
+    {
+        $this->assertIntakeHandoff($canView, true, 'save_and_book', false, $origin
+            . '?date=2027-01-03&room_id=8&provider_user_id=17&patient_id=991&notes=earlier&return_to=patient/991');
+    }
+
+    public function testStagingDeniedBeforeRegistrationReturnsAnAccessDecision(): void
+    {
+        [$user, $clinicId, $role] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
+        $this->db->table('role_permissions')->where('role_id', $role)
+            ->where('permission_id', $this->permissionId('appointments', 'create'))->delete();
+        $this->assertSame(1, $this->db->affectedRows());
+        $key = \App\Libraries\PatientRegistrationKey::issue();
+        $this->withSession();
+        $response = $this->postWithCsrf('/patient/store', [
+            'rendered_context' => StudioContext::marker(), 'registration_contract' => 'issued',
+            'registration_key' => $key, 'booking_only' => '1',
+            'first_name' => 'Synthetic', 'last_name' => 'Reception', 'no_phone' => '1',
+        ], ['X-Requested-With' => 'XMLHttpRequest']);
+        $this->assertSame(0, $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults());
+        $response->assertStatus(403);
+        $json = json_decode((string) $response->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertFalse($json['success']);
+        $this->assertSame('booking_access_changed', $json['code']);
+        $this->assertArrayNotHasKey('uncertain', $json);
+        $this->assertArrayNotHasKey('patient_id', $json);
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith([false, false, 'appointment/create'])]
     #[\PHPUnit\Framework\Attributes\TestWith([true, false, 'appointments/create?date=2027-01-03'])]
-    #[\PHPUnit\Framework\Attributes\TestWith([false, true, 'appointments/create'])]
-    #[\PHPUnit\Framework\Attributes\TestWith([true, true, 'appointment/create?date=2027-01-03'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true, 'appointments/create?room_id=8'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true, 'appointment/create?date=2027-01-03&room_id=8'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false, 'appointment/create/?room_id=8'])]
     public function testSaveOnlyRechecksBookingReturn(bool $canView, bool $canBook, string $origin): void
     {
         $this->assertIntakeHandoff($canView, $canBook, 'save_only', false, $origin);
@@ -666,11 +702,19 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             return;
         }
         $response->assertStatus(302);
-        $response->assertSessionHas('success', lang($action === 'save_and_book'
-            ? 'Studio.noticePatientAddedNoBooking' : 'Studio.noticePatientAdded'));
-        $destination = $canBook ? $origin : ($canView ? 'patient/' . $id : 'patient/create');
+        if (!$canBook) {
+            $response->assertSessionHas('success', lang('Studio.noticePatientAddedNoBooking'));
+            $destination = $canView ? 'patient/' . $id : 'patient/create';
+        } elseif ($action === 'save_and_book') {
+            $response->assertSessionHas('success', lang('Studio.noticePatientAddedBook'));
+            $destination = 'appointment/create?patient_id=' . $id . '&return_to='
+                . ($canView ? 'patient%2F' . $id : 'dashboard') . '&date=2027-01-03&provider_user_id=17&room_id=8';
+        } else {
+            $response->assertSessionHas('success', lang('Studio.noticePatientAdded'));
+            $destination = $origin;
+        }
         $this->assertSame(base_url($destination), $response->getRedirectUrl());
-        $this->withHeaders([])->get('/' . $destination)->assertOK();
+        $this->withSession()->withHeaders([])->get('/' . $destination)->assertOK();
     }
 
     public function testQuickIntakeAjaxValidationFailureReturnsJson(): void

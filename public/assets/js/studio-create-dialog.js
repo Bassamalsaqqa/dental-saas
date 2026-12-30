@@ -71,6 +71,7 @@
  const fieldErrors=[];
  function clearFeedback(){if(refreshSlots)refreshSlots.hidden=true;if(fallback)fallback.hidden=!!expand || (!!bookingButton && opener===bookingButton);recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
  function showIntakeResult(saved) {
+    dialog.classList.toggle('is-saved', saved);
     dialog.querySelector('[data-intake-instructions]').hidden = saved;
     dialog.querySelector('#intake-success-title').hidden = !saved;
     dialog.setAttribute('aria-labelledby', saved ? 'intake-success-title' : 'patient-intake-title');
@@ -229,6 +230,24 @@
     if (review) restoreIntake(review);
  });
  let selectPatient;
+ function stopBooking() {
+    // The patient was saved separately. Leave the original draft available for review and cancellation.
+    const booking = bookingButton.form;
+    const notice = booking.querySelector('[data-booking-unavailable]');
+    notice.hidden = false;
+    for (const control of booking.querySelectorAll('[data-booking-patient], button[type="submit"]')) {
+        control.disabled = true;
+        control.hidden = true;
+    }
+    const fullPage = booking.querySelector('footer > a:not([data-form-cancel])');
+    if (fullPage) fullPage.hidden = true;
+    booking.addEventListener('submit', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        notice.focus();
+    }, true);
+    opener = notice;
+ }
  if (bookingButton) {
     bookingButton.hidden = false;
     const identity = bookingButton.form.querySelector('[data-booking-identity]');
@@ -432,7 +451,10 @@
    if (review && !review.hidden && review.childElementCount) {
        confirmation.replaceChildren(...Array.from(review.childNodes, node => node.cloneNode(true)));
    } else {
-       confirmation.textContent = patient ? savedName + ' · #' + id : savedName;
+       if (patient) {
+           confirmation.firstElementChild.textContent = savedName;
+           confirmation.lastElementChild.textContent = '#' + id;
+       } else confirmation.textContent = savedName;
    }
    // Permissions may have changed while the form was open. A save alone cannot authorize a handoff.
    const canBook = patient && payload.can_book === true;
@@ -440,6 +462,7 @@
    const requested = patient && saveBook && event.submitter === saveBook;
    if (patient) {
        const unavailable = !canBook && Boolean(nested || requested);
+       if (nested && !canBook) stopBooking();
        showIntakeResult(true);
        success.querySelector('[data-intake-no-booking]').hidden = !unavailable;
        success.querySelector('[data-intake-another]').hidden = unavailable;

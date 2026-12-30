@@ -788,19 +788,36 @@ async function check(browser,locale,width) {
             ]);
             assert.equal(new URL(page.url()).searchParams.get('return_to'), 'patient/9019');
             // An operator without directory access registers immediately from inside booking.
-            await loadBooking(visit(locale,'visit-empty','intake-only'));
-            await open.press('Enter');
-            await chooseResources(page);
-            await booking.locator('#appointmentTime:enabled option[value="10:00"]').waitFor({state:'attached'});
-            await booking.locator('#appointmentTime').selectOption('10:00');
-            const previous = await draft();
+            const prepareIntakeOnly = async () => {
+                await loadBooking(visit(locale,'visit-empty','intake-only'));
+                await open.press('Enter');
+                await chooseResources(page);
+                await booking.locator('#appointmentTime:enabled option[value="10:00"]').waitFor({state:'attached'});
+                await booking.locator('#appointmentTime').selectOption('10:00');
+                return draft();
+            };
+            const previous = await prepareIntakeOnly();
             await add.press('Enter');
             await register(9021, 'save_only', false, {can_book:false,can_view_patient:false});
             await savedWithoutBooking(9021, false, previous);
+            const unavailable = booking.locator('[data-booking-unavailable]');
+            assert(await unavailable.isVisible() && await unavailable.evaluate(node=>node===document.activeElement));
+            assert.match(await unavailable.innerText(),locale==='ar' ? /لم يُحجز موعد.*صلاحية الحجز/ : /No appointment was booked.*booking access/);
+            assert(await add.isHidden() && await add.isDisabled());
+            const book = booking.locator('button[type=submit]');
+            assert(await book.isHidden() && await book.isDisabled());
+            assert(await booking.locator('form footer > a').isHidden());
+            assert.equal(await booking.locator('form').evaluate(node=>node.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))),false);
+            assert.deepEqual(await draft(),previous);
+            await booking.locator('form footer [data-intake-close]').press('Enter');
+            if (await booking.locator('[data-intake-discard]').isVisible()) await booking.locator('[data-intake-discard]').click();
+            await booking.waitFor({state:'hidden'});
+            // A fresh authorised page can hand off normally. It must not reuse the denied result.
+            const nextDraft = await prepareIntakeOnly();
             await add.press('Enter');
             await register(9022, 'save_only', false, {can_book:true,can_view_patient:false});
             await intake.waitFor({state:'hidden'});
-            assert.deepEqual(await draft(),{...previous,patient_id:'9022'});
+            assert.deepEqual(await draft(),{...nextDraft,patient_id:'9022'});
             assert(await booking.locator('[data-booking-confirmation]').isVisible());
         }
     }

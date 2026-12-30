@@ -23,7 +23,7 @@
 </form>
 <section id="intake-discard" data-create-discard class="studio-create-discard" hidden aria-labelledby="intake-discard-title"><h3 id="intake-discard-title"><?= esc(lang('Studio.discardTitle')) ?></h3><p><?= esc(lang('Studio.discardHelp')) ?></p><div><button type="button" class="button secondary" data-intake-keep><?= esc(lang('Studio.keepEditing')) ?></button><button type="button" class="button destructive" data-intake-discard><?= esc(lang('Studio.discardChanges')) ?></button></div></section>
 <section id="intake-success" data-create-success class="studio-create-success" hidden tabindex="-1" aria-labelledby="intake-success-title">
-    <p data-intake-saved-name></p>
+    <p data-intake-saved-name><bdi></bdi> · <bdi dir="ltr"></bdi></p>
     <p data-intake-no-booking hidden><?= esc(lang('Studio.bookingHandoffUnavailable')) ?></p>
     <nav>
         <?php if ($canReadPatient): ?>

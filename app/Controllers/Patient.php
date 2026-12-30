@@ -453,7 +453,7 @@ class Patient extends BaseController
         if (!$canBook && ($bookRequested || $bookingOrigin)) {
             $destination = $canView ? 'patient/' . $patientId : 'patient/create';
             return $this->redirectAfterWorkflow($destination, [], null, false)
-                ->with('success', lang($bookRequested ? 'Studio.noticePatientAddedNoBooking' : 'Studio.noticePatientAdded'));
+                ->with('success', lang('Studio.noticePatientAddedNoBooking'));
         }
 
         if ($bookRequested) {
@@ -462,7 +462,7 @@ class Patient extends BaseController
             // Only schedule preferences may follow a new patient into booking.
             if ($bookingOrigin) {
                 parse_str($query, $preferences);
-                foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id'] as $field) {
+                foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id', 'room_id'] as $field) {
                     if (is_string($preferences[$field] ?? null)) {
                         $booking .= '&' . $field . '=' . rawurlencode($preferences[$field]);
                     }
@@ -518,8 +518,7 @@ class Patient extends BaseController
         $attempt = $this->request->getPost('registration_key');
         $contract = $this->request->getPost('registration_contract');
         $stage = $this->request->getPost('booking_only');
-        if ($stage !== null && ($stage !== '1' || !$this->request->isAJAX() || $contract !== 'issued'
-            || !$this->hasPermission('appointments', 'create') || !$this->hasPermission('patients', 'view'))) {
+        if ($stage !== null && ($stage !== '1' || !$this->request->isAJAX() || $contract !== 'issued')) {
             return $this->unresolvedRegistration();
         }
         if ($contract !== null && ($contract !== 'issued' || $attempt === null)) {
@@ -550,6 +549,13 @@ class Patient extends BaseController
             if (!PatientRegistrationKey::pending($attempt)) {
                 return $this->unresolvedRegistration();
             }
+        }
+
+        // A fresh staged intake has made no write. Preserve the uncertain result for missing or replayed keys.
+        if ($stage === '1' && (!$this->hasPermission('appointments', 'create') || !$this->hasPermission('patients', 'view'))) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'success' => false, 'code' => 'booking_access_changed', 'message' => lang('Studio.patientIntakeDenied'),
+            ]);
         }
 
         $db = null;
