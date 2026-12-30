@@ -45,7 +45,13 @@ j03-read-ar-candidate.png,candidate,390,844,acc1e3151031df131eb9b7eabebbf6529bc0
 j03-read-ar-previous.png,previous,390,844,8bbefdd0656402fb5b04d1a7d89680f76024cee3595c6e80a7432114e5e64d3c,00-ar-failed.png
 j09-conflict-ar-candidate.png,candidate,390,844,27bcf81ba46686855f392274f04873844c4541303452a2e2ca7c8b024ff337e8,today-ar-conflict.png
 j09-conflict-ar-previous.png,previous,390,844,4e68b2ebdba4a813214e0d992d9cd528e155ae27d4ead970aed8c67845367221,today-ar-before.png
-j10-saved-ar-390-candidate.png,candidate,390,844,cb7d8e1345c271d12bc98baffd0c8029a30a950ef12c8e17bc2f068c8be15e21,saved-ar-390.png
-j10-saved-en-1366-candidate.png,candidate,1366,970,786052ff04ff8d178c1b076dd8b18ae3407bd6bc7662ba32d7599c5d11802c6d,saved-en-1366.png
-j10-saved-ar-320-candidate.png,candidate,320,844,fbbc975fd9f53e0bf7b1279df79287bbbe03fc2c59a6b107ef4ed20045658381,saved-ar-320.png
-j10-saved-en-768-candidate.png,candidate,768,970,65f8c7e506530ddffd7ea2c2680f064179683b52571f0e06b6cb8c3f39c5e0b1,saved-en-768.png
+j10-saved-ar-390-candidate.png,candidate,390,844,07d7fb05e22abc96ffa0f97efbbca583d6408bb45082d530e9ec1b3fa5522f9b,saved-ar-390.png
+j10-saved-en-1366-candidate.png,candidate,1366,970,a1cb39081d153dba00bfa51494c40d09f25b087f8abb3b1ef3059c8547c62408,saved-en-1366.png
+j10-saved-ar-320-candidate.png,candidate,320,844,864c74eb118d2f39140289a9888f0db78ba937f4dc4ecb0b958fedb21187a147,saved-ar-320.png
+j10-saved-en-768-candidate.png,candidate,768,970,ab2eee96bb9ea83410e2a9d4b1de03f88ee3c50b60960c92824d62cfca75638e,saved-en-768.png
+j10-returned-ar-320-candidate.png,candidate,320,844,b74028011e61b6c850b5e3713d9c00aaa7ce9fc8e6b472e8253db0d3981a1c03,returned-ar-320.png
+j10-returned-en-768-candidate.png,candidate,768,970,06334781c5a8ec2c9daf39b16a82133218f135a3f44dc1da348734b064255977,returned-en-768.png
+j10-recheck-ar-320-candidate.png,candidate,320,844,fb2904c1fe09982be2f4c78f8d28e2f88498976b524c0910110d544c509e060e,recheck-ar-320.png
+j10-recheck-en-768-candidate.png,candidate,768,970,61524876344a31a4df0fedaad55c67ef3666cfa97eda6f8528ab2d87a27197b2,recheck-en-768.png
+j10-native-ar-390-candidate.png,candidate,390,844,d41b9c2a6bb6a5d7b0f252a3cda987ee5637898a46f10e378dd5d3eafc815591,native-ar.png
+j10-native-en-1366-candidate.png,candidate,1366,970,e6a6d29f1ce3cbd88188706ebae5bd18ae410eb3504a73fc539a4fe731a6b897,native-en.png

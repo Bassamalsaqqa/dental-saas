@@ -228,12 +228,56 @@ The patient file can still be opened. No appointment was booked. The dialog expl
 
 ### Booking draft · patient saved · AR · 320 px
 
-The appointment remains open without selecting a patient. The operator can close the confirmation and ask a colleague to book.
+Registration succeeded. Closing the confirmation preserves the draft, disables repeat registration and booking, and focuses a message explaining who can schedule the visit.
 
 ![Booking draft · patient saved · AR · 320 × 844](j10-saved-ar-320-candidate.png)
 
 ### Booking draft · patient saved · EN · 768 px
 
-The appointment remains open without selecting a patient. The operator can close the confirmation and ask a colleague to book.
+Registration succeeded. Closing the confirmation preserves the draft, disables repeat registration and booking, and focuses a message explaining who can schedule the visit.
 
 ![Booking draft · patient saved · EN · 768 × 970](j10-saved-en-768-candidate.png)
+
+## J10 · Review the draft and recheck access
+
+The next two pairs show the same two saved records. Closing the confirmation leaves the original draft visible. Cancelling it and trying to open another booking requires a fresh permission check. After a reload neither booking form was available.
+
+### Back to the appointment draft · AR · 320 px
+
+The unavailable actions are hidden. The draft stays on screen until the operator cancels it.
+
+![Back to the appointment draft · AR · 320 × 844](j10-returned-ar-320-candidate.png)
+
+### Back to the appointment draft · EN · 768 px
+
+The unavailable actions are hidden. The draft stays on screen until the operator cancels it.
+
+![Back to the appointment draft · EN · 768 × 970](j10-returned-en-768-candidate.png)
+
+### Recheck booking access · AR · 320 px
+
+The next attempt offers a reload. It does not open the old draft or reuse the previous patient.
+
+![Recheck booking access · AR · 320 × 844](j10-recheck-ar-320-candidate.png)
+
+### Recheck booking access · EN · 768 px
+
+The next attempt offers a reload. It does not open the old draft or reuse the previous patient.
+
+![Recheck booking access · EN · 768 × 970](j10-recheck-en-768-candidate.png)
+
+## J10 · Native booking
+
+Two [signed-in checks with page scripts disabled](native-booking.csv) used **Save and book**. Each saved one patient and one appointment. The screenshots show the completed form immediately before submission.
+
+### Full booking without JavaScript · AR · 390 px
+
+The browser submits one time. A separate read confirmed the saved patient, doctor, room, date and 37-minute duration. The date field follows the native browser format.
+
+![Full booking without JavaScript · AR · 390 × 844](j10-native-ar-390-candidate.png)
+
+### Full booking without JavaScript · EN · 1366 px
+
+The browser submits one time. A separate read confirmed the saved patient, doctor, room, date and 37-minute duration. The date field follows the native browser format.
+
+![Full booking without JavaScript · EN · 1366 × 970](j10-native-en-1366-candidate.png)

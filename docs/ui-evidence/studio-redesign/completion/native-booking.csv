@@ -1,0 +1,3 @@
+lang,width,date,time,duration,room,provider,patientWrites,patientAudits,appointments,otherAppointmentsChanged
+en,1366,2026-12-31,10:00,37,8,2,1,1,1,0
+ar,390,2026-12-31,11:00,37,8,2,1,1,1,0
