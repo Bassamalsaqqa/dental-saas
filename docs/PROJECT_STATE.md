@@ -1,14 +1,14 @@
 # Project state
 
-Verified December 29, 2026. Owns the installed baseline. Product decisions: [PRODUCT.md](../PRODUCT.md). Open work: [WORK_PROGRAM](WORK_PROGRAM.md). Procedures: [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md). Full release chronology: `git show cb6d572d:docs/PROJECT_STATE.md`.
+December 30, 2026. DENTA+ reopened at 09:48:58 UTC. Public and authenticated checks passed. Product decisions: [PRODUCT.md](../PRODUCT.md). Open work: [WORK_PROGRAM](WORK_PROGRAM.md). Procedures: [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md). Full release chronology: `git show cb6d572d:docs/PROJECT_STATE.md`.
 
 ## GitHub and production
 
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 48](https://github.com/Bassamalsaqqa/dental-saas/pull/48) at [`1fe66fe6bdf63bcc3c43b6adace7c3c6804904a0`](https://github.com/Bassamalsaqqa/dental-saas/commit/1fe66fe6bdf63bcc3c43b6adace7c3c6804904a0), tree `2e63babef6274ed88f901ff25e33e6847d3a5081` (identical to reviewed head `e4d43819`). |
-| [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git tracks historical `origin/main` with only the expected root `.htaccess` overlay modified; never pull, reset, rename or reconfigure it. |
+| Installed source | [PR 51](https://github.com/Bassamalsaqqa/dental-saas/pull/51) at `9f0c5d55fa75829ff45758432c6634e42fcc08ca`, tree `f189afee2f63acb88eeea96b276a3bf4a6e5ced5`. Exact reviewed tree, parents `c60bd94a` and `144d677b`. |
+| [Hostinger](https://denta.palsync.net) | **Open.** Root redirected to the login page (200). Preserve historical tracking, root rewrite overlay and enrolled demo revocation policy. |
 | Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; all unapplied migrations deferred). |
 | Feature flags | ON: `linkedScheduleAmendments`, `employeeSalaryPayees`, `financecheckout.receiptLinksEnabled`. OFF: `manualAppointmentContacts`, `financecheckout.enabled`, `invoicecorrections.enabled`, theme persistence, outbound WhatsApp. All clinics use clinic hours, qualified doctors and named rooms. |
 
@@ -25,6 +25,12 @@ Compare future releases against the **installed commit**. Preserve archive/produ
 - [Messaging](WHATSAPP_CURRENT_STATE.md): settings separate from delivery; live staff WhatsApp stays disabled.
 
 ## Recovery and evidence
+
+### December 30 Studio release and recovery
+
+[PR 50](https://github.com/Bassamalsaqqa/dental-saas/pull/50) installed the Studio redesign under maintenance. PR 51 added account-scoped authentication revocation. The controlled forward update preserved production data, configuration and feature state. No migration or production database restore took place. Maintenance lasted 8,300 seconds. Both checkpoints, separate keys, incident records and private controller journals remain required evidence.
+
+All 75 table fingerprints reconciled with the authorized demo login, including 16 financial comparisons. All 88 migration records matched. The public checks covered 24 authenticated page responses, English and Arabic with RTL, locale restoration, logout, access denial, API JSON 401, three retired paths and 154 asset comparisons. [Incident report](release/2026-12-30-recovery.md) records the separate expiry review and two unattributed public session additions. No future release may remove the revocation reader or its private policy.
 
 ### December 29 expense release 1fe66fe6
 

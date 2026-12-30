@@ -64,7 +64,7 @@ Follow [README setup](../README.md#local-setup-and-continuing-on-another-machine
 
 Requires separate Owner authorization for source integration and production deployment (never from this runbook alone).
 
-1. Reconcile live SHA/tree with approved ref; inspect hooks/triggers read-only.
+1. Reconcile live SHA/tree with approved ref and inspect hooks/triggers read-only. Complete the [independent operator handoff](#independent-release-operator) before maintenance.
 2. Confirm PHP `/opt/alt/php83/usr/bin/php`, table/migration counts from [PROJECT_STATE](PROJECT_STATE.md), ENV flags, schema/history digests. Do not rerun applied migrations, blanket `spark migrate`, install deps, or enable GitHub Actions.
 3. Adapt private generator/regression suite for actual base, candidate, recovery tree, and guards. Require fresh candidate-bound off-host checkpoint (`<=24h`), verified socket-only restore, and plaintext teardown; verify capture start, unbound manifest, helper checksum, then bound packet before maintenance. Store preimages `0700`/`0600`.
 4. Preserve `.env`, both `.htaccess` files, uploads, storage, data, quarantine (only root `.htaccess` overlay expected). The PR24 quarantine deletions are already committed; never reuse their former deletion allowance. Verify public 503 + admitted requests, visible workers, baseline under maintenance using absolute stage path.
@@ -72,6 +72,49 @@ Requires separate Owner authorization for source integration and production depl
 6. For authorized DDL: verify pre-DDL data/source, apply only reviewed versions under gate, verify schema/history/unchanged rows, re-verify after auth checks. Keep maintenance on failure. Old-schema recovery helpers become ineligible after DDL.
 7. For source-only releases, compare all rows, DDL, history, settings and protected files before and after EN/AR checks. Account separately for authorized login, session and locale effects. Check HTTP 200 and served JS/CSS hashes (including `select2-init.js` and `contextual-workspace.js`) at bare and versioned URLs. If served bytes differ from origin, purge only the DENTA+ CDN scope and recheck.
 8. Confirm normal operation, gate revocation, API `401`, retired files absent (`_debug_diff.txt`, `index_public.php`, `redirect.php` → 403/404). A 503 during maintenance proves only the gate. Persist each session rotation, restore original locale, CSRF logout, and retain private evidence. Verify rollback against the recovery tree’s own page markers and assets.
+
+### Independent release operator
+
+The application release administrator owns the deployment, maintenance controller, account policy, evidence and reopening. Hostinger support owns unavailable hosting services or account access. A hosting dashboard cannot reconcile application authentication. Keep the source transition, the controlled sign-in and the public check in one reviewed private release adapter. Never make that adapter a public HTTP endpoint.
+
+Before closing the site, hand a second authorized operator the private packet location and its approved SHA-256 through the established private channel. Confirm the operator can access the workstation, approved hosting transport, credential vault and separately held checkpoint materials without this conversation. Run an isolated end-to-end rehearsal with that operator taking over after the original process ends. Confirm the independent monitoring service reaches the on-call operator. A missing adapter, rehearsal, receiver or independent access blocks entry.
+
+Use the reviewed local checkout and Python 3 on the operator machine. Set `PACKET` to the absolute private directory and `SEAL` to the separately approved digest. Never derive approval from a file you are about to run. The [supervisor](../scripts/release_operator.py) checks custody and binding. The private adapter remains responsible for authorizing and locking operations, observing production and persisting receipts. An earlier packet cannot authorize a new revision.
+
+```sh
+python3 -IB scripts/release_operator.py preflight "$PACKET" "$SEAL"
+python3 -IB scripts/release_operator.py status "$PACKET" "$SEAL"
+```
+
+Start the following command under the independent operations service **before** maintenance. It observes immediately and then at most every 15 seconds between observations. Route critical syslog messages and exit code 2 to the on-call administrator. Test that route on the isolated deployment. Use a five-minute alert threshold unless the approved release sets a different limit. The watcher never writes production or reopens on elapsed time.
+
+```sh
+python3 -IB scripts/release_operator.py watch "$PACKET" "$SEAL"
+```
+
+Only the designated writer may start the approved release with `deploy`. If it stops, first confirm the old writer has stopped and inspect `status`. Use the same packet for takeover.
+
+```sh
+python3 -IB scripts/release_operator.py recover "$PACKET" "$SEAL"
+python3 -IB scripts/release_operator.py status "$PACKET" "$SEAL"
+```
+
+| Observed state | Required adapter behavior |
+| --- | --- |
+| `ready` | Recovery refuses to start a new release. Deployment requires fresh authorization, exact revision, backup, restore, monitored handoff and all preflight checks. |
+| `held` | Resume only the proven journal boundary under the original lock and active gate. Require two stable observations and a valid checkpoint. |
+| `interrupted_auth` | Close admission, preserve the failed trace, verify the scoped revocation decision, reconcile prior attempts and reauthenticate normally only when safe. Refuse ambiguous changes. |
+| `public_pending` | Confirm the normal controller, sealed intent and revoked admission. Complete missing receipt and read-only public verification. Never repeat the switch or reclose. |
+| `complete` | Verify the final receipts and public operation. Repeated recovery has no effect. |
+| `hold` or failure | Preserve the state, stop writes and escalate to the application administrator. Reobserve before deciding. Never force the gate or restore a database for a source incident. |
+
+#### Private packet contract
+
+- Use a private owner-only directory (0700) outside the web root and Git. Use regular single-link 0600 files. The approved `release.json` binds full Git IDs `base`, `candidate`, `tree`, SHA-256 fields `adapter`, `rehearsal`, `checkpoint`, Unix seconds `captured`, `alert_after` in seconds and effective `session` fields `rotation`, `expiry`, `destroy`. Pin all private dependencies in the adapter. It must independently validate the authorization, checkpoint identity, age, restore, source manifest and exact review.
+- Generate `rehearsal.json` from verified receipts. Bind the same base, candidate, tree, adapter and session values. Record observed `rotation_at` in seconds, boolean `predecessor_retained` and a `passed` map for every scenario in the supervisor. Test credential login separately from timed rotation, interrupted verification, logout, peer preservation, expiry, failed changes, takeover and postflight. Exercise the actual controller in isolation. A mock test alone cannot approve maintenance.
+- The supervisor calls `adapter.py OPERATION SEAL` from the private directory. Support read-only `observe` and the bounded operations `deploy`, `resume`, `reconcile`, `postflight`. Verify the seal on both sides. Emit only JSON with `release` equal to the seal, a `state` from the table, boolean `maintenance` and durable Unix timestamp `entered` for maintenance or pending public verification. Return a hold on any missing proof. Recheck the state under lock before mutation. Save evidence before and after each transition. A timeout is an unknown outcome.
+- Preserve the private enrollment principal and generation as protected storage. Verify their bytes and the enforcing reader on every release and return path. Never remove a policy to make login succeed. Record session modification times and hashed request evidence, including independent anonymous probes. File retention does not prove access. Expiry does not prove revocation.
+- Run `python3 -IB tests/standalone/ReleaseOperator.py` to check supervisor behavior. The test uses isolated processes and a simulated adapter. A production adapter and active receiver must be verified for each release. [December 30 incident](release/2026-12-30-recovery.md) records the integrated rehearsal and its limits.
 
 ### Rollback Guidance
 
