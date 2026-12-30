@@ -6364,7 +6364,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     self::assertSame($before, $after);
                 } else {
                     self::assertCount(count($before[0])+1, $after[0], $step);
-                    foreach ([0,1,2,3] as $index) {
+                    foreach ([0,1,2,3,6] as $index) {
                         self::assertSame($before[$index],array_slice($after[$index],0,count($before[$index])));
                     }
                     $bill = end($after[0]);
@@ -6396,12 +6396,33 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                             [$payment['provider_payout_id'],$payment['amount'],$payment['payment_method'],$payment['paid_date']]);
                     }
                     $logs = array_slice($after[3], count($before[3]));
-                    self::assertCount(1,$logs);
+                    // A direct patient receipt is classified before the creation audit.
+                    self::assertSame($selected ? ['create'] : ['receipt_classify', 'create'], array_column($logs, 'action'));
+                    if (!$selected) {
+                        $purpose = array_shift($logs);
+                        $meta = json_decode($purpose['metadata'], true, flags: JSON_THROW_ON_ERROR);
+                        self::assertSame(['finance', (int) $bill['id'], $this->actor],
+                            [$purpose['entity_type'], (int) $purpose['entity_id'], (int) $purpose['user_id']]);
+                        self::assertSame(['creation', 'patient_advance', (int) $bill['id'], (int) $bill['patient_id'], '100.00', 'ILS'],
+                            [$meta['origin'], $meta['classification'], $meta['source_finance_id'], $meta['patient_id'],
+                                $meta['total_amount'], $meta['booked_currency']]);
+                        self::assertSame(\App\Services\ReceiptAllocation::classificationTermsHash($bill), $meta['receipt_terms_hash']);
+                    }
                     self::assertSame(['create','finance',(int)$bill['id'],$this->actor,'ILS'],
                         [$logs[0]['action'],$logs[0]['entity_type'],(int)$logs[0]['entity_id'],(int)$logs[0]['user_id'],
                             json_decode($logs[0]['metadata'],true,flags:JSON_THROW_ON_ERROR)['booked_currency']]);
                     self::assertSame($before[5], $after[5]);
-                    self::assertSame($before[6], $after[6]);
+                    // A recovered save owns one completed creation request, never a second settlement.
+                    self::assertCount(count($before[6]) + 1, $after[6]);
+                    $claim = end($after[6]);
+                    self::assertSame([$this->clinic, $this->actor, 'finance_create'],
+                        [(int) $claim['clinic_id'], (int) $claim['actor_id'], $claim['operation']]);
+                    self::assertNotEmpty($claim['completed_at']);
+                    self::assertMatchesRegularExpression('/^v1\.finance_create\.[a-f0-9]{64}$/D', $claim['request_key']);
+                    self::assertSame(hash('sha256', $claim['result_json']), $claim['terms_hash']);
+                    $result = ['finance_id' => (int) $bill['id']];
+                    if ($selected) $result['billed_exam'] = (int) $bill['examination_id'];
+                    self::assertSame($result, json_decode($claim['result_json'], true, flags: JSON_THROW_ON_ERROR));
                     $before = $after;
                 }
                 return $reply;

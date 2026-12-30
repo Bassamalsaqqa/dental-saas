@@ -1404,7 +1404,8 @@
                 check(style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 1
                     && surface && contrast(style.outlineColor, surface) >= 3, 'system contrast edge');
             } else {
-                check(fill.startsWith('rgb(') && (!surface || contrast(fill,surface) >= 1.15), 'blended fill');
+                check(fill.startsWith('rgb(') && (!surface || contrast(fill,surface) >= 1.15),
+                    'blended fill ' + button.className + ' on ' + parent?.className + ' ' + fill + ' / ' + surface);
             }
         }
         const background = fill.startsWith('rgb(') ? fill : surface;

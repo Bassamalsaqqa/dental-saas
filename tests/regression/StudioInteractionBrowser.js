@@ -165,11 +165,21 @@
         }
         case 'patient': {
             const tabs = [...document.querySelectorAll('.patient-workspace [role=tablist] .tab-button')];
-            check(tabs.length > 1 && tabs.every(visible) && !document.querySelector('[data-patient-group]'), 'single patient navigation');
+            const section = byId('patient-section');
+            const compact = matchMedia('(max-width: 704px)').matches;
+            const switchTo = tab => {
+                if (!compact) return tab.click();
+                section.value = tab.dataset.patientTab;
+                section.dispatchEvent(new Event('change', {bubbles:true}));
+            };
+            if (!check(tabs.length > 1 && !document.querySelector('[data-patient-group]')
+                && (compact ? visible(section) && tabs.every(tab => !visible(tab)
+                    && [...section.options].some(option => option.value === tab.dataset.patientTab))
+                    : !visible(section) && tabs.every(visible)), 'single patient navigation')) break;
             const deferred = document.querySelector('#finances-tab[data-deferred-ledger]');
             if (deferred) {
                 if (!check(params.get('tab') !== 'finances', 'ledger loaded after navigation')) break;
-                deferred.click();
+                switchTo(deferred);
                 result.destination = 'finances';
                 break;
             }
@@ -181,13 +191,16 @@
             }
             for (const id of switches) {
                 const tab = byId(id);
-                if (!check(visible(tab), 'patient tab ' + id)) break;
-                tab.scrollIntoView({block:'center', behavior:'instant'});
-                tab.focus({preventScroll:true});
+                const control = compact ? section : tab;
+                if (!check(tab && visible(control), 'patient tab ' + id)) break;
+                control.scrollIntoView({block:'center', behavior:'instant'});
+                control.focus({preventScroll:true});
                 const top = scrollY;
-                tab.click();
+                switchTo(tab);
                 await frame();
-                check(tab.getAttribute('aria-selected') === 'true' && document.activeElement === tab
+                check(tab.getAttribute('aria-selected') === 'true' && document.activeElement === control
+                    && visible(byId(tab.dataset.patientTab + '-content'))
+                    && (!compact || section.value === tab.dataset.patientTab)
                     && Math.abs(scrollY - Math.min(top, document.scrollingElement.scrollHeight-innerHeight)) < 2, 'patient switch ' + id);
             }
             const page = byId('ledger-pages');
