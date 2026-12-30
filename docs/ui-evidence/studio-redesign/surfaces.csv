@@ -239,7 +239,7 @@ app/Views/odontogram/export.php,odontogram,No,0,0,0,,Odontogram::export,GET /odo
 app/Views/odontogram/index.php,odontogram,Yes,2,2,0,,Odontogram::index,GET /odontogram/(:num),/odontogram/:id,22,Page
 app/Views/odontogram/list.php,odontogram,No,0,0,0,,Odontogram::list,GET /odontogram,/odontogram,22,Page
 app/Views/odontogram/pdf.php,odontogram,No,0,0,0,,Odontogram::downloadPdf | Odontogram::pdf,GET /odontogram/(:num)/download-pdf | GET /odontogram/(:num)/pdf | HEAD /odontogram/(:num)/download-pdf | HEAD /odontogram/(:num)/pdf | +2,,22,Print
-app/Views/odontogram/print.php,odontogram,No,0,0,0,odontogram/export | odontogram/pdf,Odontogram::downloadPdf | Odontogram::export | Odontogram::pdf | Odontogram::print,GET /odontogram/(:num)/download-pdf | GET /odontogram/(:num)/export | GET /odontogram/(:num)/pdf | GET /odontogram/(:num)/print | +8,,22,Print
+app/Views/odontogram/print.php,odontogram,Yes,0,0,0,odontogram/export | odontogram/pdf,Odontogram::downloadPdf | Odontogram::export | Odontogram::pdf | Odontogram::print,GET /odontogram/(:num)/download-pdf | GET /odontogram/(:num)/export | GET /odontogram/(:num)/pdf | GET /odontogram/(:num)/print | +8,,22,Print
 app/Views/patient/create.php,patient,No,1,0,0,,Patient::create | Patient::registrationSaved,GET /patient/create | GET /patients/create,/patient/create,"03–05,08–10,17–26",Page
 app/Views/patient/credit.php,patient,No,1,0,2,,Patient::applyCredit,GET /patient/(:num)/credit | POST /patient/(:num)/credit,,"03–05,08–10,17–26",Page
 app/Views/patient/edit.php,patient,No,1,0,0,,Patient::edit,GET /patient/(:num)/edit | GET /patients/(:num)/edit,/patient/:id/edit,"03–05,08–10,17–26",Page

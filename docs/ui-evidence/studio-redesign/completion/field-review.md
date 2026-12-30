@@ -6,15 +6,15 @@ Use only the designated synthetic installation. Start with an older participant 
 
 ## Reception · J03, J08–J12, J15–J17 · الاستقبال
 
-Two people share a telephone number. Identify the right file, register the other person and check their contact preference. Book Room 8 on 31 December for 37 minutes from the previous day’s board. A colleague changes the visit. Recover without an extra appointment.
+Two people share a telephone number. Identify the right file, register the other person and check their contact preference. From the December 30 board, book Room 8 for 37 minutes on December 31. A colleague changes the visit. Recover without an extra appointment.
 
-يتشارك شخصان رقم هاتف واحدًا. حدّد الملف الصحيح، وسجّل الشخص الآخر، وتحقّق من تفضيلات التواصل. انطلاقًا من جدول ٣٠ ديسمبر، احجز يوم ٣١ ديسمبر في الغرفة ٨ لمدة ٣٧ دقيقة. بعد أن يعدّل زميلك الزيارة، أكمل العمل من دون تكرار الحجز.
+يتشارك شخصان رقم هاتف واحدًا. حدّد الملف الصحيح، وسجّل الشخص الآخر، وتحقّق من تفضيلات التواصل. من جدول 30 ديسمبر، احجز يوم 31 ديسمبر في الغرفة 8 لمدة 37 دقيقة. بعد أن يعدّل زميلك الزيارة، أكمل العمل من دون تكرار الحجز.
 
 ## Cashier · J28–J34 · الصندوق
 
-Record 75.00 ILS on a balance of 8,600.00 ILS. The facilitator will interrupt confirmation after recording. Explain what each screen means, establish whether money was recorded and locate the receipt. Describe when to issue credit, correct a receipt or refund a payment.
+Record 75.00 ILS against 8,600.00 ILS due. Confirmation will be interrupted. Explain each screen, find out whether the payment was recorded and locate the receipt. When would it be safe to record another payment? Explain when to leave a credit on the patient’s account, void an entry made by mistake or return money to the patient.
 
-سجّل دفعة بقيمة ٧٥ شيكلًا من رصيد مستحق قدره ٨٬٦٠٠ شيكل. سيقطع المشرف وصول التأكيد بعد التسجيل. اشرح ما تعنيه كل شاشة، وتحقّق من تسجيل الدفعة وابحث عن الإيصال. متى تترك رصيدًا للمريض، ومتى تصحّح إيصالًا أو تردّ مبلغًا؟
+سجّل دفعة بقيمة 75.00 شيكل من أصل 8,600.00 شيكل مستحقّة. سينقطع التأكيد. اشرح كل شاشة وتحقّق مما إذا كانت الدفعة قد سُجّلت وابحث عن الإيصال. متى يكون تسجيل دفعة أخرى آمنًا؟ وضّح متى تترك رصيدًا دائنًا للمريض، ومتى تُلغي قيدًا خاطئًا، ومتى تردّ المال إلى المريض.
 
 ## Dentist · J20–J25 · الطبيب
 
@@ -53,9 +53,15 @@ Repeat on an iPhone in Safari and an Android phone in Chrome, in both languages.
 
 ## Facilitator checks after the attempt · مراجعة المشرف بعد المحاولة
 
-- Match file, room, day and duration after reloading. Confirm the original encounter and a single replacement where applicable.
-- For the lost response use a local test transport. Check that one receipt and one cash movement exist, with 8,525.00 ILS still due.
-- The printed tooth sheet lists application keys separately from FDI. The current upper and lower halves show different sides on screen left. A clinician must verify this relationship. Record proposed changes separately from existing evidence.
-- Confirm the administrator can state which clinic, permission and time limit apply. Check that 60.05 USD remaining and 74.33 ILS overdue remain separate.
+Keep these checks out of sight until the participant has finished. Use only the local test transport for the interrupted confirmation.
 
-لا تعرض هذه الإجابات قبل المحاولة. طابق هوية المريض والموعد بعد إعادة التحميل. تأكّد من وجود إيصال واحد وحركة نقدية واحدة وبقاء ٨٬٥٢٥ شيكلًا مستحقّة. راجع اتجاه الفكّين مع الطبيب وسجّل ملاحظاته من دون تعديل السجل الموقّع. تأكّد من فهم المسؤول لصلاحياته ومدتها وفصل رصيد الدولار عن الشيكل.
+لا تعرض هذه المراجعة قبل أن ينهي المشارك المحاولة. استخدم وسيلة الاختبار المحلية فقط لمحاكاة انقطاع التأكيد.
+
+| Role | Check after the attempt | التحقّق بعد المحاولة |
+| --- | --- | --- |
+| Reception · الاستقبال | Reload and match the patient file, room, day and duration. Confirm the original encounter and, if applicable, just one replacement. | بعد إعادة التحميل، طابق ملف المريض والغرفة واليوم والمدة. تحقّق من بقاء الزيارة الأصلية ووجود بديل واحد فقط عند الحاجة. |
+| Cashier · الصندوق | Interrupt the response after the payment commits. Check for one receipt, one cash movement and 8,525.00 ILS due. A missing confirmation alone never justifies another payment. Distinguish a patient credit, a void with no money returned and a refund. | اقطع وصول التأكيد بعد تسجيل الدفعة. تحقّق من إيصال واحد وحركة نقدية واحدة وبقاء 8,525.00 شيكل مستحقّة. غياب التأكيد وحده لا يبرّر تسجيل دفعة أخرى. تحقّق من التمييز بين رصيد المريض الدائن وإلغاء قيد دون ردّ مال واسترداد مبلغ. |
+| Dentist · الطبيب | Use the worksheet to distinguish the stored chart number from the FDI number. On the current drawing the upper and lower arches show different patient sides on screen left. Ask a dentist to check each side and both printed languages. Record proposed changes separately and preserve the signed record. | ميّز رقم السنّ المخزّن في المخطط عن رقم FDI باستخدام ورقة المراجعة. يمثّل يسار الشاشة في الرسم الحالي جهتين مختلفتين من فم المريض في الفكّين العلوي والسفلي. اطلب من الطبيب مراجعة كل جهة والمطبوعات باللغتين. سجّل التغييرات المقترحة على حدة مع الحفاظ على السجلّ الموقّع. |
+| Clinic manager · مدير العيادة | Confirm the lot and stock movement, the changed access on the second test account and the short day’s hours. | طابق دفعة المخزون وحركتها، وتحقّق من تغيّر الصلاحيات في حساب الاختبار الثاني ومن ساعات الدوام القصير. |
+| Platform administrator · مسؤول المنصة | Ask which clinic, permission and time limit apply. Keep the 60.05 USD balance separate from the overdue 74.33 ILS. | تحقّق من تحديد العيادة والصلاحية ومدّتها. افصل الرصيد المتبقّي البالغ 60.05 دولارًا عن المتأخّرات البالغة 74.33 شيكلًا. |
+| Devices · الأجهزة | Log each combination of device, language and assistive technology separately. Record any control that is hidden, inaccessible or hard to identify. | سجّل كل تجربة بحسب الجهاز واللغة وتقنية المساعدة على حدة. دوّن أي عنصر مخفي أو متعذّر الوصول أو يصعب فهمه. |

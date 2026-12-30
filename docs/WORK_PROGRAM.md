@@ -2,7 +2,7 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
-## December 29 · PR #50 completion checkpoint
+## December 30 · PR #50 completion checkpoint
 
 The second review examined `3da26b40`. The [journeys register](ui-evidence/studio-redesign/journeys.csv) remains the acceptance record. The owner subsequently requested publication, integration and deployment after verification. Until the approved release has been installed and checked, PROJECT_STATE remains authoritative for the live system.
 
@@ -21,6 +21,8 @@ The second review examined `3da26b40`. The [journeys register](ui-evidence/studi
 - At `d8ad8d84`, the [browser ledger](ui-evidence/studio-redesign/completion/browser-runs.csv) records passing final outcomes for 35 Chromium configurations, eight in Firefox and eight in WebKit. The last 60 signed-in shell observations passed, including both languages. Real session storage confirmed retirement of the previous login record and preservation of unrelated records for clinic and platform.
 - The [PHP repeat ledger](ui-evidence/studio-redesign/completion/php-runs.csv) includes all 46 appointment cases and 27 clinical handoffs. A council follow-up exercised treatment booking without directory access in English and Arabic. It preserved the patient, treatment and selected doctor across setup and retry, retained the room after validation, wrote nothing on invalid submit and saved one 37-minute visit. Four cases and 144 assertions passed.
 - The [clinical and financial records](ui-evidence/studio-redesign/completion/README.md) now link evidence fingerprints, test counts and [money reconciliation](ui-evidence/studio-redesign/completion/financial-checks.md). The platform invoice contract has no operator dispute or reversal action. The [field review](ui-evidence/studio-redesign/completion/field-review.md) separates physical device, assistive technology, unaided use and clinician checks.
+- The bilingual review at `057964b8` led to clearer clinic access, receipt and grouped currency labels and consistent location names in the selector, table and printout. All four signed or baseline chart PDFs and 16 new captures were checked. The [rechecks](ui-evidence/studio-redesign/completion/recheck.csv) distinguish earlier results from the latest application runs.
+- At `483a60f0`, confirmed patient registration survives a failed permission check without granting a booking handoff or inviting a second save. The regression reproduced the failure before correction. All 403 package tests then passed with 6,091 assertions. The routed checks passed 61 cases with 2,166 assertions. Independent review cleared the handoff. At `ad1fa941`, Arabic confirmation was aligned with English after an unavailable booking.
 - Finish the paired runtime analysis and final evidence review, then verify integration and rehearse recovery on the approved tree. The release is source-only. Keep installed flags, storage, data and schema unchanged.
 
 ## December 29 · Draft PR #50 follow-up

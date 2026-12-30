@@ -4,7 +4,7 @@ The matched measurement series is in progress. The earlier runs remain separate.
 
 ## Benchmarks and reproducibility
 
-The two builds compared here are [main at `63f44263`](https://github.com/Bassamalsaqqa/dental-saas/commit/63f4426330532c7e72818625579e2002ca94e2ec) and [Studio at `d8ad8d84`](https://github.com/Bassamalsaqqa/dental-saas/commit/d8ad8d843bd8d5a53399805fb24e4afef5562c5f). The earlier [sequential timings](../follow-up/README.md) cover different versions and browser settings. They do not enter this series.
+The two builds compared here are [main at `63f44263`](https://github.com/Bassamalsaqqa/dental-saas/commit/63f4426330532c7e72818625579e2002ca94e2ec) and [Studio at `ad1fa941`](https://github.com/Bassamalsaqqa/dental-saas/commit/ad1fa9414da2c5d3a58be7ffe97ac05cbb8671fa). The earlier [sequential timings](../follow-up/README.md) cover different versions and browser settings. They do not enter this series.
 
 The signed-in profiles use synthetic data. Each comparison uses the same browser build, CPU settings, viewport of 1440 × 920 px, Arabic application, UTC clock, reduced motion and record assignments. The harness supplies both revisions with the same local font families and equally sized font CSS. It preserves each build's own font requests. The server and browser run locally. No external fonts or live service calls are required.
 

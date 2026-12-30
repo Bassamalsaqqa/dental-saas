@@ -78,7 +78,7 @@ public/assets/js/studio-schedule-impact.js,No,settings/schedule_impact_preview |
 public/assets/js/studio-settings.js,No,settings/index,1,True,7,0
 public/assets/js/studio-settings-nav.js,No,control_plane/settings | settings/index,0,False,0,0
 public/assets/js/studio-settings-review.js,No,settings/partials/change_review,0,False,13,0
-public/assets/js/studio-settlement.js,No,components/studio_settlement_assets,1,True,1,0
+public/assets/js/studio-settlement.js,Yes,components/studio_settlement_assets,1,True,1,0
 public/assets/js/studio-staff.js,No,users/show,0,False,14,0
 public/assets/js/studio-stock-pilot.js,No,inventory/index,1,True,12,5
 public/assets/js/studio-stock-workflows.js,No,inventory/supplier_show,0,True,3,0

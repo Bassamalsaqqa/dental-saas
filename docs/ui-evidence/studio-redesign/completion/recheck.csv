@@ -1,0 +1,27 @@
+Application,Check,Result,Scope,Record,SHA-256
+057964b8,js,Passed,218 passed. No skipped or pending cases.,js.log,1836cb47a8f4c239ec4f4811b0ee057b130257e67f34959fef01dbf118dcb5a3
+057964b8,guardrails,Passed,SaaS guardrails including DOM sinks and the raw tenant query allowlist.,guardrails.log,24f9c9afe8d84451b5e8c6c71054e2c21c56fe3a8ffc871754df916fca01c5dc
+057964b8,ChartEntryOffline,Passed,English and Arabic chart and visit entry at 390 and 1366. Read-only access at 320.,ChartEntryOffline.log,b5296f45eb6c00fdf42640cfbaf3db00b1ca485336ad3b7786de3be400cfa7d2
+057964b8,ChartParityOffline,Passed,"32 keys and two states in each language across mini, full, visit, history and print.",ChartParityOffline.log,0b042889e33024285ad4d786b1a1cd62ee53d86898d25b7ff1930bd850db6a17
+057964b8,PaymentFocusOffline,Passed,"Both directions and enlarged text, including 320 CSS pixels.",PaymentFocusOffline.log,c48386913b849b948c751a1428cdae14f4333c6c32fb3d707c507e5456b2b4bc
+057964b8,FinanceTaskEntry.php,Passed,"Both locales, salary handoff, invoice print and task headings.",FinanceTaskEntry.php.log,0231eafb0a112e3e5a234e2ec1da3bcf6d18212326f203bdfccdc8fbb4ca1661
+057964b8,PatientWorkspaceCssStandalone.php,Passed,59 checks for protected chart ranges and workspace delivery.,PatientWorkspaceCssStandalone.php.log,3056ac1191124819cfb20ee82104a2020b235762e783e51c94fa417f1f28eafc
+057964b8,booking-date.cjs,Passed,"All eight combinations of queue, walk-in and edited day passed.",booking-date.cjs.log,d0943bbb3064bfa07327aff908ff4f35002a08b5f6ee5b5543f562b99e99d0a8
+057964b8,FinanceCsvBoundaryStandalone,Passed,"CSV admission, export columns and date contracts using the tokenizer extension.",FinanceCsvBoundaryStandalone.log,1504db4e0b86a8d70a64b5f31712eeb9f1c79dc9591ee6dd6b4c5326ebb7e0f2
+057964b8,StudioFinancePresenterBoundaryStandalone,Passed,Controller source identity check. Behavioral finance checks are separate.,StudioFinancePresenterBoundaryStandalone.log,194c343f611b2f71d3d48d86fb3f824d0b3c196b7bb018fe6c3700ffc19141d4
+057964b8,ChartOutputHttp,Passed,"17 tests, 528 assertions, including subscription grace and clinical permissions.",ChartOutputHttp.log,2e504d195d8641777bfcc9773bf25b112b42e3b5d7eda8c6c04eca20eae5cc81
+057964b8,Clinic overview,Passed,"Expiry precedes entry in six authenticated states at 320, 390 and 1528.",dated-proof.log,c33b5f83ae27dbac15cf2a5bbe6eb2e4f682c025e37f5df495c251f3e28e0c5e
+057964b8,Chart selection,Passed,"Key 11, FDI 23. The separate position label clears the upper arch in both languages.",current-proof.log,c8a9c22cafaabd3ff609fe4ceb99cd273b7ae1592cac14ed9b87fc9ff761125e
+057964b8,Chart print,Passed,Patient baseline and signed visit in both languages. 32 positions on each record with the original FDI and condition. The chart is separate from the signed note.,mapped.log,351b4b4fdcb4db01b26bbbd0afd87f251cf2deb746c41f933de9ad77b044d2f4
+057964b8,Payment recovery en,Passed,"Withheld response, separate connection read, history lookup, replay, competing operator and later payment.",cashen-primary-en.log,416c4c65c1749ec99f72959168ad20924b2e8a8b180ec1bb296e777653287787
+057964b8,J22 synthetic PDF en baseline,Passed,32 entries. All 32 original observations.,en-baseline.pdf,c7d67d4dc2cdbcdf8840e6ee19acbcb7ba8d1c329b52e9e322f7f4dd48e4310e
+057964b8,J22 synthetic PDF en signed,Passed,32 entries. 31 inherited observations and the key 5 override.,en-signed.pdf,7f71d2322f6097fe6f2f97545291fb28e62c10a454e90a26770aaa4aefa30200
+057964b8,Payment recovery ar,Passed,"Withheld response, separate connection read, history lookup, replay, competing operator and later payment.",cashar-primary-ar.log,3f86f5281ede4ae4b72d92cde677234bb0dab8a9d0d35737ca2fdf8e8e67b589
+057964b8,J22 synthetic PDF ar baseline,Passed,32 entries. All 32 original observations.,ar-baseline.pdf,91739f771692cfae505cb9bf2ced659504974a6b21c8027cec84d346fc0733db
+057964b8,J22 synthetic PDF ar signed,Passed,32 entries. 31 inherited observations and the key 5 override.,ar-signed.pdf,6bb8a5e7c29b1985448f4a8a9a869069e4c34e7a1856b00a3722aa2d7f39d22d
+057964b8,Package before registration correction,Failed before fix,403 tests. Two scheduling actors needed explicit directory access. A denied post-commit handoff also surfaced a false registration failure.,npm.log,74adaa71f6abd22b106688fe34be97059fefdbfcc4193e4aae9a77aa556b912d
+057964b8,Focused registration regression,Failed before fix,Explicit handoff error reproduced with the new test on the prior application. Both scheduling checks passed with explicit directory access.,npm.log,18dfc336fd2c222af737d1aeb0a3eac2990bee088f341a9a4f64ca3df1b5758e
+483a60f0,Post-commit handoff regression,Passed,"3 cases, 245 assertions.",npm.log,4f98e519a904f69007c0f4a0ce2d6d9c7cd799d570b8048a8fe979a88644b7d7
+483a60f0,PHP package,Passed,"403 cases, 6091 assertions. No skips.",npm.log,8d74f0cf58beafe2de6f25f95739d418bac59e1c33b9c8677d5e0cafd5e2786d
+483a60f0,Routed registration and appointment,Passed,"61 cases, 2166 assertions. PatientRegistrationNavigationRoute and AppointmentTransitionRoutingHttp.",npm.log,8e9da75df5edd2d6d3f0a54c36f221be30221eb12bb5f671b9205364fdd863ea
+ad1fa941,Permission loss after intake,Passed,Two routed cases with 13 assertions on both allowed return destinations after removal of booking access.,npm.log,ef335793c5428b33df42517ae5c96d34c53b9ab276a621cc3ab9c74ad351717c
