@@ -284,13 +284,25 @@ if ($patientId !== '') {
     require APPPATH . 'Views/appointment/partials/duration.php';
     ?>
 </div>
-<?php $manualTime = !$editing && !$v4Can('appointments', 'view'); ?>
-<div class="form-field booking-time"><label for="appointmentTime"><?= esc(lang('UI.appointmentTimeRequired')) ?><?php if (!$manualTime && !$editing && empty($amending_schedule)): ?> · <?= esc(lang('Studio.bookingAllTimes')) ?><?php endif ?></label><?php if ($manualTime || !empty($amending_schedule)): ?><input type="time" id="appointmentTime" name="appointment_time" required dir="ltr" value="<?= esc($selectedTime, 'attr') ?>"<?= $hasError('appointment_time') ? ' aria-invalid="true"' : '' ?> <?= $manualTime ? 'aria-describedby="manual-time-help"' : '' ?>>
-<?php if ($manualTime): ?><p id="manual-time-help"><?= esc(lang('Studio.checkTimeOnSave')) ?></p><?php endif ?>
-<?php else: ?><select id="appointmentTime" name="appointment_time" dir="auto" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_time')?' aria-invalid="true"':'' ?>><?php if($notesOnlyLocked): ?><option value="<?= esc($originalTime,'attr') ?>" selected><?= esc($originalTime!==''?$originalTime:($appointment['appointment_time']??'')) ?></option><?php else: ?><option value=""><?= esc(lang('UI.appointmentSelectTime')) ?></option><?php endif; ?></select>
-<?php if (!$editing): ?>
-    <div class="heading-actions" id="booking-time-choices" role="group" aria-label="<?= esc(lang('UI.appointmentTimeRequired'), 'attr') ?>" hidden></div>
+<?php
+$manualTime = !$editing && !$v4Can('appointments', 'view');
+$chooseSlot = !$manualTime && !$editing && empty($amending_schedule);
+$enhanceTime = $chooseSlot && !empty($fullBookingPage);
+?>
+<div class="form-field booking-time">
+<label for="appointmentTime"><?= esc(lang('UI.appointmentTimeRequired')) ?><?php if ($chooseSlot): ?><span<?= $enhanceTime ? ' hidden' : '' ?>> · <?= esc(lang('Studio.bookingAllTimes')) ?></span><?php endif ?></label>
+<?php if ($manualTime || $enhanceTime || !empty($amending_schedule)): ?>
+    <input type="time" id="appointmentTime" name="appointment_time" required dir="ltr" value="<?= esc($selectedTime, 'attr') ?>"<?= $hasError('appointment_time') ? ' aria-invalid="true"' : '' ?><?= $manualTime ? ' aria-describedby="manual-time-help"' : '' ?><?= $enhanceTime ? ' data-slot-input' : '' ?>>
+    <?php if ($manualTime): ?><p id="manual-time-help"><?= esc(lang('Studio.checkTimeOnSave')) ?></p><?php endif ?>
+    <?php if ($enhanceTime): ?><noscript><p><?= esc(lang('Studio.checkTimeOnSave')) ?></p></noscript><?php endif ?>
+<?php else: ?>
+    <select id="appointmentTime" name="appointment_time" dir="auto" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_time')?' aria-invalid="true"':'' ?>>
+        <?php if ($notesOnlyLocked): ?><option value="<?= esc($originalTime,'attr') ?>" selected><?= esc($originalTime!==''?$originalTime:($appointment['appointment_time']??'')) ?></option>
+        <?php else: ?><option value=""><?= esc(lang('UI.appointmentSelectTime')) ?></option><?php endif ?>
+    </select>
 <?php endif ?>
+<?php if ($chooseSlot): ?>
+    <div class="heading-actions" id="booking-time-choices" role="group" aria-label="<?= esc(lang('UI.appointmentTimeRequired'), 'attr') ?>" hidden></div>
 <?php endif ?><p id="booking-slot-feedback" class="field-error" role="status" hidden></p><button class="button secondary" id="booking-slot-suggestion" type="button" hidden></button><button class="button secondary" id="booking-slot-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></div></div></section>
 <?php if (empty($amending_schedule)): ?><section class="form-section"><div class="form-field booking-notes"><label for="booking-notes"><?= esc(lang('UI.appointmentAdditionalNotes')) ?></label><textarea id="booking-notes" name="notes" rows="3"<?= $hasError('notes')?' aria-invalid="true"':'' ?>><?= esc($bookingValue('notes',$appointment['notes']??$notes_prefill??'')) ?></textarea></div></section><?php endif ?>
 <?php if (!$editing): ?>

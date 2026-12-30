@@ -21,6 +21,39 @@ function arrivalLabel(locale, queued) {
     return locale === 'ar' ? 'تسجيل وصول المريض' : 'Record arrival';
 }
 
+// A native Save and book redirect must be submittable with scripting disabled.
+async function nativeBooking(browser, locale) {
+    const page = await browser.newPage({javaScriptEnabled:false, viewport:{width:390,height:844}});
+    try {
+        const html = visit(locale,'visit-create','all','fixed');
+        await page.route('**/*', route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== origin) return route.abort();
+            if (url.pathname === '/appointment/create') return route.fulfill({contentType:'text/html',body:html});
+            if (url.pathname === '/appointment/store' && route.request().method()==='POST') return route.fulfill({status:200,body:'Received'});
+            if (/^\/assets\/css\/[\w-]+\.css$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
+            return route.abort();
+        });
+        await page.goto(origin+'/appointment/create');
+        const nativeTime = page.locator('input[type=time][name=appointment_time]');
+        assert(await nativeTime.isVisible() && await nativeTime.isEnabled());
+        assert.equal(await page.locator('[name=appointment_time]').count(),1);
+        assert.equal(await nativeTime.getAttribute('id'),'appointmentTime');
+        await page.selectOption('#appointmentType','consultation');
+        await chooseResources(page);
+        await page.fill('#appointmentDate','2030-06-17');
+        await nativeTime.fill('10:15');
+        assert.equal(await page.locator('.booking-form :invalid').count(),0);
+        const [request] = await Promise.all([
+            page.waitForRequest(origin+'/appointment/store'),
+            page.locator('.booking-form button[type=submit]').click(),
+        ]);
+        const data = new URLSearchParams(request.postData());
+        for (const [key,value] of Object.entries({patient_id:'101',room_id:'3',provider_user_id:'7',
+            appointment_date:'2030-06-17',appointment_time:'10:15'})) assert.deepEqual(data.getAll(key),[value]);
+    } finally { await page.close(); }
+}
+
 function parity(locale) {
     for (const queued of [true, false]) {
         const dialog = visit(locale,'visit-empty','book-only',queued ? 'queue' : 'direct');
@@ -79,6 +112,8 @@ function parity(locale) {
 
 function keyboardControls(page,locale) {
     const focused = async selector => {
+        // Hit-test the painted focus ring after the browser has scrolled the newly focused control.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         assert(await page.locator(selector).evaluate(el => {
             const field = el.closest('.studio-date-field,.studio-time-field,.studio-password') || el;
             const r = field.getBoundingClientRect(), style = getComputedStyle(field);
@@ -815,8 +850,19 @@ async function check(browser,locale,width) {
             await booking.locator('form footer [data-intake-close]').press('Enter');
             if (await booking.locator('[data-intake-discard]').isVisible()) await booking.locator('[data-intake-discard]').click();
             await booking.waitFor({state:'hidden'});
+            await open.press('Enter');
+            const reload = booking.locator('[data-booking-recheck] button');
+            assert(await reload.isVisible() && await reload.evaluate(node=>node===document.activeElement));
+            assert(await booking.locator('form').isHidden() && await unavailable.isHidden());
+            await Promise.all([page.waitForEvent('load'),reload.press('Enter')]);
+            assert(await booking.isHidden());
             // A fresh authorised page can hand off normally. It must not reuse the denied result.
-            const nextDraft = await prepareIntakeOnly();
+            await open.press('Enter');
+            assert(await add.isVisible() && await add.isEnabled());
+            await chooseResources(page);
+            await booking.locator('#appointmentTime:enabled option[value="10:00"]').waitFor({state:'attached'});
+            await booking.locator('#appointmentTime').selectOption('10:00');
+            const nextDraft = await draft();
             await add.press('Enter');
             await register(9022, 'save_only', false, {can_book:true,can_view_patient:false});
             await intake.waitFor({state:'hidden'});
@@ -1375,6 +1421,7 @@ async function patientValidationBounds(page, locale, width) {
     try {
         for(const locale of ['en','ar']){
             parity(locale);
+            await nativeBooking(browser,locale);
             for(const width of [320,390,768,769,1366]) await check(browser,locale,width);
         }
     } finally {await browser.close();}

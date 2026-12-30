@@ -95,7 +95,7 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?php elseif ($editing): ?>
     <input type="hidden" name="record_revision" value="<?= esc($record_revision ?? '', 'attr') ?>">
 <?php endif ?>
-<?php include APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?>
+<?php $fullBookingPage = true; include APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?>
 <footer class="form-actions"><a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a><?php if (!$needsSetup): ?><button class="button primary" type="submit"><?= esc(lang($amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentUpdate' : 'Studio.book'))) ?></button><?php endif ?></footer></form>
 <?php if ($bookingIntake && !$needsSetup): ?>
     <?= view('patient/partials/studio_intake_dialog', ['studioIcon'=>$studioIcon, 'fromBooking'=>true]) ?>

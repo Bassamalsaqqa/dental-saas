@@ -190,6 +190,15 @@
         dialog.querySelector('[data-intake-context]').hidden = fromBooking;
         dialog.querySelector('[data-booking-context]').hidden = !fromBooking;
     }
+    if (!patient && form.querySelector('[data-booking-unavailable]:not([hidden])')) {
+        // A cancelled draft must never be shown as a fresh, authorised booking.
+        form.hidden = true;
+        const recheck = dialog.querySelector('[data-booking-recheck]');
+        recheck.hidden = false;
+        dialog.showModal();
+        recheck.querySelector('button').focus();
+        return;
+    }
     if (uncertain || denied) { dialog.showModal(); unresolved(); return; }
     if (bookingButton && saveOnly && saveBook) {
         // A hidden submit still receives Enter. Nested intake must only
@@ -308,6 +317,7 @@
         proceedWithExisting(() => selectPatient(id, label, true));
     });
  }
+ dialog.querySelector('[data-booking-recheck] button')?.addEventListener('click', () => location.reload());
  dialog.addEventListener('cancel',event=>{event.preventDefault();askClose();});
  dialog.addEventListener('studio:request-close',event=>{event.preventDefault();askClose();});
  dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.addEventListener('click',askClose));

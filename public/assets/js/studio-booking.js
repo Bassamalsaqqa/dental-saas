@@ -74,7 +74,21 @@ window.bookingChoices = (doctor, room, time, feedback, labels, updated = () => {
     return {filter, sync, reuse, clear() { rows = []; dayKey = null; sync(); }};
 };
 const node=document.getElementById('booking-config');if(!node)return;
-const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
+const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
+// Without scripting the full form submits a native time to the same locked availability check.
+let time = document.getElementById('appointmentTime');
+if (time?.hasAttribute?.('data-slot-input')) {
+    const select = document.createElement('select');
+    select.id = time.id;
+    select.name = time.name;
+    select.dir = 'auto';
+    select.required = true;
+    if (time.hasAttribute('aria-invalid')) select.setAttribute('aria-invalid', 'true');
+    select.add(new Option(config.labels.select, ''));
+    time.replaceWith(select);
+    time = select;
+    time.labels[0].querySelector('span').hidden = false;
+}
 let request=0,abort,initialized=false;
 const booking = time.form;
 // Native reset restores values, but leaves disabled controls untouched.
