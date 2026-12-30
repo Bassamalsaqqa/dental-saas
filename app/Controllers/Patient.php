@@ -422,10 +422,13 @@ class Patient extends BaseController
         // The registration has committed. A failed handoff must neither grant access nor invite a second save.
         $bookRequested = $this->request->getPost('post_submit_action') === 'save_and_book';
         $ajax = $this->request->isAJAX();
+        $returnTo = $ajax ? null : $this->registrationReturnTo($this->request->getPost('return_to'));
+        [$path, $query] = array_pad(explode('?', (string) $returnTo, 2), 2, '');
+        $bookingOrigin = in_array(rtrim($path, '/'), ['appointment/create', 'appointments/create'], true);
         try {
             $canView = $this->hasPermission('patients', 'view');
             // Quick intake also offers booking after Save only, including from a nested dialog.
-            $canBook = ($ajax || !$canView || $bookRequested)
+            $canBook = ($ajax || !$canView || $bookRequested || $bookingOrigin)
                 && $this->hasPermission('appointments', 'create');
             if (!$canView && $canBook) {
                 \App\Libraries\BookingPatient::rememberRegistration($patientId);
@@ -446,35 +449,32 @@ class Patient extends BaseController
             ]);
         }
 
-        $returnTo = $this->registrationReturnTo($this->request->getPost('return_to'));
-
-        if ($bookRequested) {
-            if ($canBook) {
-                $booking = 'appointment/create?patient_id=' . $patientId . '&return_to='
-                    . ($canView ? 'patient/' . $patientId : 'dashboard');
-                // Only schedule preferences may follow a new patient into booking.
-                [$path, $query] = array_pad(explode('?', (string) $returnTo, 2), 2, '');
-                if (in_array($path, ['appointment/create', 'appointments/create'], true)) {
-                    parse_str($query, $preferences);
-                    foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id'] as $field) {
-                        if (is_string($preferences[$field] ?? null)) {
-                            $booking .= '&' . $field . '=' . rawurlencode($preferences[$field]);
-                        }
-                    }
-                }
-                return $this->redirectAfterWorkflow(
-                    $booking,
-                    self::REGISTRATION_RETURNS,
-                    null,
-                    false
-                )
-                    ->with('success', lang('Studio.noticePatientAddedBook'));
-            }
-
-            // The posted destination may be the booking page that is no longer available.
+        // Save only can also return to the booking page that opened the full intake form.
+        if (!$canBook && ($bookRequested || $bookingOrigin)) {
             $destination = $canView ? 'patient/' . $patientId : 'patient/create';
             return $this->redirectAfterWorkflow($destination, [], null, false)
-                ->with('success', lang('Studio.noticePatientAddedNoBooking'));
+                ->with('success', lang($bookRequested ? 'Studio.noticePatientAddedNoBooking' : 'Studio.noticePatientAdded'));
+        }
+
+        if ($bookRequested) {
+            $booking = 'appointment/create?patient_id=' . $patientId . '&return_to='
+                . ($canView ? 'patient/' . $patientId : 'dashboard');
+            // Only schedule preferences may follow a new patient into booking.
+            if ($bookingOrigin) {
+                parse_str($query, $preferences);
+                foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id'] as $field) {
+                    if (is_string($preferences[$field] ?? null)) {
+                        $booking .= '&' . $field . '=' . rawurlencode($preferences[$field]);
+                    }
+                }
+            }
+            return $this->redirectAfterWorkflow(
+                $booking,
+                self::REGISTRATION_RETURNS,
+                null,
+                false
+            )
+                ->with('success', lang('Studio.noticePatientAddedBook'));
         }
 
         if (!$canView

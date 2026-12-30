@@ -604,12 +604,12 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
 
     public function testBookingPermissionLossAfterIntake(): void
     {
-        $this->assertIntakeAfterPermissionLoss(true);
+        $this->assertIntakeHandoff(true, false, 'save_and_book');
     }
 
     public function testCreateOnlyIntakeAfterPermissionLoss(): void
     {
-        $this->assertIntakeAfterPermissionLoss(false);
+        $this->assertIntakeHandoff(false, false, 'save_and_book');
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith([false, false])]
@@ -618,10 +618,19 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
     #[\PHPUnit\Framework\Attributes\TestWith([true, true])]
     public function testAjaxRegistrationReturnsCurrentHandoffAccess(bool $canView, bool $canBook): void
     {
-        $this->assertIntakeAfterPermissionLoss($canView, true, $canBook);
+        $this->assertIntakeHandoff($canView, $canBook, $canView ? 'save_and_book' : 'save_only', true);
     }
 
-    private function assertIntakeAfterPermissionLoss(bool $canView, bool $ajax = false, bool $canBook = false): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false, 'appointment/create'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false, 'appointments/create?date=2027-01-03'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true, 'appointments/create'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true, 'appointment/create?date=2027-01-03'])]
+    public function testSaveOnlyRechecksBookingReturn(bool $canView, bool $canBook, string $origin): void
+    {
+        $this->assertIntakeHandoff($canView, $canBook, 'save_only', false, $origin);
+    }
+
+    private function assertIntakeHandoff(bool $canView, bool $canBook, string $action, bool $ajax = false, string $origin = 'appointment/create'): void
     {
         [$user, $clinicId, $role] = $this->createTenantFixture();
         $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
@@ -640,13 +649,13 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             'first_name' => 'Synthetic', 'last_name' => 'Reception',
             'phone' => '0598' . random_int(100000, 999999),
             'date_of_birth' => '1988-10-20', 'gender' => 'female',
-            'post_submit_action' => $ajax && !$canView ? 'save_only' : 'save_and_book',
-            'return_to' => 'appointment/create',
+            'post_submit_action' => $action, 'return_to' => $origin,
         ], $ajax ? ['X-Requested-With' => 'XMLHttpRequest'] : []);
         $patients = $this->db->table('patients')->where('clinic_id', $clinicId)->get()->getResultArray();
         $this->assertCount(1, $patients);
         $id = (int) $patients[0]['id'];
         $this->createdPatients[] = $id;
+        $this->assertSame(!$canView && $canBook, \App\Libraries\BookingPatient::registeredHere($id));
         if ($ajax) {
             $response->assertOK();
             $json = json_decode((string) $response->getJSON(), true, flags: JSON_THROW_ON_ERROR);
@@ -654,12 +663,14 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             $this->assertSame($id, $json['patient_id']);
             $this->assertSame($canBook, $json['can_book']);
             $this->assertSame($canView, $json['can_view_patient']);
-            $this->assertSame(!$canView && $canBook, \App\Libraries\BookingPatient::registeredHere($id));
             return;
         }
         $response->assertStatus(302);
-        $response->assertSessionHas('success', lang('Studio.noticePatientAddedNoBooking'));
-        $this->assertSame(base_url($canView ? 'patient/' . $id : 'patient/create'), $response->getRedirectUrl());
+        $response->assertSessionHas('success', lang($action === 'save_and_book'
+            ? 'Studio.noticePatientAddedNoBooking' : 'Studio.noticePatientAdded'));
+        $destination = $canBook ? $origin : ($canView ? 'patient/' . $id : 'patient/create');
+        $this->assertSame(base_url($destination), $response->getRedirectUrl());
+        $this->withHeaders([])->get('/' . $destination)->assertOK();
     }
 
     public function testQuickIntakeAjaxValidationFailureReturnsJson(): void
