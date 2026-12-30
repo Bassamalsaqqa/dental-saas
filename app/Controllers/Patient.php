@@ -419,8 +419,18 @@ class Patient extends BaseController
 
     private function registrationSaved(int $patientId)
     {
-        if (!$this->hasPermission('patients', 'view') && $this->hasPermission('appointments', 'create')) {
-            \App\Libraries\BookingPatient::rememberRegistration($patientId);
+        // The registration has committed. A failed handoff must neither grant access nor invite a second save.
+        $bookRequested = $this->request->getPost('post_submit_action') === 'save_and_book';
+        try {
+            $canView = $this->hasPermission('patients', 'view');
+            $canBook = (!$canView || ($bookRequested && !$this->request->isAJAX()))
+                && $this->hasPermission('appointments', 'create');
+            if (!$canView && $canBook) {
+                \App\Libraries\BookingPatient::rememberRegistration($patientId);
+            }
+        } catch (\Throwable) {
+            $canView = $canBook = false;
+            log_message('error', 'Patient saved without navigation permissions: event=PATIENT_REGISTRATION_HANDOFF_FAILED');
         }
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
@@ -434,11 +444,10 @@ class Patient extends BaseController
 
         $returnTo = $this->registrationReturnTo($this->request->getPost('return_to'));
 
-        $postSubmitAction = (string) $this->request->getPost('post_submit_action');
-        if ($postSubmitAction === 'save_and_book') {
-            if ($this->hasPermission('appointments', 'create')) {
+        if ($bookRequested) {
+            if ($canBook) {
                 $booking = 'appointment/create?patient_id=' . $patientId . '&return_to='
-                    . ($this->hasPermission('patients', 'view') ? 'patient/' . $patientId : 'dashboard');
+                    . ($canView ? 'patient/' . $patientId : 'dashboard');
                 // Only schedule preferences may follow a new patient into booking.
                 [$path, $query] = array_pad(explode('?', (string) $returnTo, 2), 2, '');
                 if (in_array($path, ['appointment/create', 'appointments/create'], true)) {
@@ -459,12 +468,12 @@ class Patient extends BaseController
             }
 
             // The posted destination may be the booking page that is no longer available.
-            $destination = $this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'patient/create';
+            $destination = $canView ? 'patient/' . $patientId : 'patient/create';
             return $this->redirectAfterWorkflow($destination, [], null, false)
                 ->with('success', lang('Studio.noticePatientAddedNoBooking'));
         }
 
-        if (!$this->hasPermission('patients', 'view')
+        if (!$canView
             && ($returnTo === null || preg_match('~^patients?(?:[/?]|$)~', $returnTo))) {
             $returnTo = 'patient/create';
         }
