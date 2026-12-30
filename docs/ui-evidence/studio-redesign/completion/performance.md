@@ -1,10 +1,10 @@
 # J58 · Time to use Studio
 
-**The clinic task got faster. Booking took longer to show patient choices.** All five median cold loads completed sooner, but four tasks took longer to reach a fully settled screen. A faster load event alone would give the wrong picture.
+**The clinic result appeared earlier. Booking took longer to show patient choices.**
 
 [Navigation samples](performance-samples.csv) · [Medians, p95 and paired differences](performance-pairs.csv) · [Shared CSS and JavaScript](performance-shell.csv) · [Request measurements](performance-endpoints.csv)
 
-All 1,152 navigations completed the requested action. The balanced set contains 800 navigations across five workflows, two cache states and two revisions. Each task has 40 matched pairs per cache state. The other 352 navigations remain in the file with their CPU, memory and I/O observations. All 200 metric rows were independently recomputed from the trial rows.
+Of 1,140 navigation attempts, 0 failed. The balanced set contains 800 navigations across five workflows, two cache states and two revisions. Each task has 40 matched pairs per cache state. The other 340 navigations remain in the file with their CPU, memory and I/O observations. The offline verifier checks all 200 timing and resource comparisons and reconciles 2,072 request rows with task totals.
 
 ## What changed in the same trial
 
@@ -12,28 +12,43 @@ Values show the median paired change in milliseconds, except for queries. A nega
 
 | Task | Cache | Load | Usable | Visible result | Settled | Task queries |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Clinic | Cold | -49.2 | -8.5 | -24.2 | -24.1 | 0.0 |
-| Clinic | Warm | -5.2 | -13.3 | -30.9 | -30.6 | 0.0 |
-| Today | Cold | -35.8 | -14.3 | -10.0 | +30.6 | 0.0 |
-| Today | Warm | +8.8 | -1.4 | -1.3 | -1.3 | 0.0 |
-| Patient | Cold | -18.4 | +4.2 | +8.2 | +17.3 | -39.0 |
-| Patient | Warm | -4.0 | -0.6 | -0.1 | -0.3 | -39.0 |
-| Booking | Cold | -37.1 | +10.3 | +38.9 | +40.0 | +6.0 |
-| Booking | Warm | +2.8 | +5.7 | +29.0 | +27.8 | +6.0 |
-| Invoice | Cold | -5.8 | -3.5 | +15.8 | +36.8 | 0.0 |
-| Invoice | Warm | +2.5 | +1.2 | +2.9 | -0.1 | 0.0 |
+| Clinic | Cold | -50.4 | -13.1 | -29.9 | -28.4 | 0.0 |
+| Clinic | Warm | -3.1 | -1.9 | -19.6 | -19.0 | 0.0 |
+| Today | Cold | -41.4 | -15.8 | -14.8 | +29.1 | 0.0 |
+| Today | Warm | +9.1 | -0.5 | -0.7 | -0.6 | 0.0 |
+| Patient | Cold | -22.4 | -0.2 | +7.5 | +16.4 | -39.0 |
+| Patient | Warm | +0.9 | +0.1 | +0.3 | +0.1 | -39.0 |
+| Booking | Cold | -38.9 | +14.2 | +42.8 | +42.0 | +6.0 |
+| Booking | Warm | +0.6 | +0.6 | +24.6 | +25.2 | +6.0 |
+| Invoice | Cold | -0.7 | +2.2 | +15.1 | +78.7 | 0.0 |
+| Invoice | Warm | +4.0 | +0.5 | -0.3 | +3.7 | 0.0 |
 
-## Why the results differ
+## What affects the result
 
-- **Booking.** The initial request still performed 28 queries. To prevent an in-flight result displaying patient data after access changes, the client [checks access again](https://github.com/Bassamalsaqqa/dental-saas/blob/907ed931ace142d57e19bcd4d07967825bdf9cf4/public/assets/js/studio.js#L282-L300) before it renders the choices. That adds a request and six queries. All-task PHP time rose by about 14–15 ms. Browser style work rose by about 10–13 ms. The additional Arabic medium and Latin bold font transfers total 108,048 bytes on a cold load. These costs can overlap. The permission check remains in place.
-- **Today and Patient.** Showing useful controls before loading every face shortens the cold load event. On Today the correct list appeared 10 ms earlier, but the last font completed about 58 ms later. On Patient, deferring work until the relevant drawer opens avoided 39 queries on this task. The first cold result still took 8 ms longer. Inputs can be available while type or geometry is still changing.
-- **Invoice.** The cold result took about 16 ms longer and the paired settled time increased by 37 ms. Style work increased by about 9 ms with the same number of queries. The warm paired settled change was under a millisecond. The cold tail remains material to users. No data here establishes a single cause for the variance.
-- **Clinic.** The six-task overview produced a faster result and settled earlier under both cache conditions. These local results do not establish a production speedup.
+- **Booking.** Patient choices appeared 42.8 ms later cold and 24.6 ms later warm. A [fresh permission check](https://github.com/Bassamalsaqqa/dental-saas/blob/907ed931ace142d57e19bcd4d07967825bdf9cf4/public/assets/js/studio.js#L282-L300) after the response protects against changed clinic or role access. I retained it deliberately. The extra request uses six queries and took a median 12.6 ms of server time cold and 10.3 ms warm. The browser also spent 12.4 ms longer on cold style calculations. These observations do not isolate the cost of each change.
+- **Today and Patient.** The first usable Today control appeared 15.8 ms sooner cold. Scheduling local fonts after first paint lets staff start earlier. The final font arrived after the Today result in 38 of 40 cold trials. The settled screen took 29.1 ms longer. Deferring work until a patient drawer opens removed 39 queries. The patient result still appeared 7.5 ms later cold. The warm difference was 0.3 ms.
+- **Invoice.** The enabled amount with the correct balance and both server checks appeared 15.1 ms later cold. Settled time increased by 78.7 ms, including a 65.1 ms paired increase after the result was visible. The warm result was 0.3 ms earlier. Query counts were unchanged and the last font had arrived before the result in both arms. No single cause for this cold tail was established. The result concerns opening the payment form, not posting money.
+- **Clinic.** The six-task overview returned the correct result 29.9 ms earlier cold and 19.6 ms earlier warm. Local timings cannot predict performance on a real phone.
+- **Sampling.** Host pressure caused 31 pauses and one exit between trials. Resume verified the input digests. There were no browser interruptions. The two extra font faces account for 108,048 more cold bytes on Booking. The approved local typography and permission checks remain in place.
+
+## When time changed
+
+FCP is first contentful paint. The first three time columns split each navigation at the trusted click and the first visible result. The other columns measure activities that may overlap. Each entry is a median of paired differences in milliseconds. Medians cannot be added to recover the total. The last column counts trials where the final font finished after the result appeared, out of 40 for each build.
+
+| Task | To click | Click to result | Result to settled | FCP | Last font | Style | Layout | Fonts later than result, main / Studio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clinic · cold | -12.8 | -17.6 | 0.0 | -16.0 | +6.2 | +8.0 | -20.8 | 0 / 0 |
+| Today · cold | -14.5 | +0.6 | +42.3 | +8.0 | +51.8 | -2.1 | -0.7 | 0 / 38 |
+| Patient · cold | +3.8 | +2.7 | +10.4 | -4.0 | +20.1 | +2.6 | +6.2 | 0 / 0 |
+| Booking · cold | +12.2 | +29.1 | +0.1 | +12.0 | +51.2 | +12.4 | +0.4 | 0 / 0 |
+| Invoice · cold | +4.4 | +12.0 | +65.1 | -4.0 | +3.8 | +8.3 | +9.2 | 0 / 0 |
+| Clinic · warm | -2.4 | -16.8 | +0.2 | -8.0 | +5.8 | +5.3 | -3.6 | 0 / 0 |
+| Today · warm | -0.5 | -0.1 | 0.0 | 0.0 | +26.9 | +13.2 | +9.8 | 0 / 0 |
+| Patient · warm | +0.5 | -0.1 | -0.1 | 0.0 | +13.0 | +4.7 | +1.1 | 0 / 0 |
+| Booking · warm | +2.9 | +29.1 | +0.1 | +2.0 | +10.5 | +10.7 | +1.5 | 0 / 0 |
+| Invoice · warm | +0.7 | -1.8 | +1.9 | +8.0 | +15.2 | +10.6 | +1.6 | 0 / 0 |
+
 - **Shared files.** The final login shell has 22,980 CSS and JS bytes against its 23,000-byte limit. Studio has 135,938 against 136,000. Both include the dynamically loaded font stylesheet. The grid script waits until a table is present. The measured clinic, invoice and patient loads avoided the create-dialog script. Only Today and booking requested it among these five tasks. The font files are included in transfer totals, separate from the shell limits.
-
-## Scope of the runtime check
-
-The main series measures the builds identified below. The final intake correction changed shared booking assets. It did not change the billing, clinical or clinic controllers. Additional signed-in runs verified the native time field, permission retirement and the dialog after cancellation at [`907ed931`](https://github.com/Bassamalsaqqa/dental-saas/commit/907ed931ace142d57e19bcd4d07967825bdf9cf4). Timings are attributed to the actual builds tested.
 
 ## Main and Studio values
 
@@ -43,42 +58,41 @@ Each cell reads main / Studio. Times are in milliseconds. The transfer and execu
 
 | Task | Load p50 | p95 | Usable p50 | p95 | Result p50 | p95 | Settled p50 | p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Patient | 168.1 / 149.6 | 192.2 / 162.7 | 178.3 / 182.2 | 196.4 / 201.7 | 198.2 / 209.0 | 218.0 / 227.5 | 235.6 / 253.8 | 262.1 / 274.2 |
-| Booking | 174.4 / 136.2 | 200.1 / 165.3 | 156.2 / 166.8 | 184.3 / 209.9 | 205.9 / 245.8 | 230.7 / 290.3 | 238.1 / 276.1 | 263.5 / 323.4 |
-| Today | 251.1 / 216.2 | 274.1 / 235.1 | 272.9 / 259.8 | 304.3 / 286.9 | 289.7 / 279.2 | 323.8 / 310.4 | 319.1 / 345.1 | 342.7 / 383.6 |
-| Clinic | 167.4 / 116.5 | 180.1 / 131.3 | 189.2 / 179.9 | 201.3 / 195.6 | 222.1 / 196.7 | 234.9 / 212.5 | 255.1 / 230.0 | 267.9 / 249.1 |
-| Invoice | 156.3 / 150.5 | 166.4 / 162.8 | 196.5 / 193.5 | 216.3 / 217.1 | 316.2 / 334.9 | 357.0 / 360.9 | 417.0 / 496.8 | 520.4 / 592.5 |
+| Patient | 167.2 / 145.0 | 181.3 / 157.9 | 178.7 / 178.8 | 193.2 / 191.3 | 198.3 / 207.4 | 217.3 / 219.1 | 233.6 / 253.8 | 255.6 / 266.3 |
+| Booking | 173.6 / 138.6 | 189.9 / 154.5 | 155.8 / 167.9 | 183.2 / 185.2 | 204.6 / 245.8 | 231.4 / 271.5 | 237.1 / 280.9 | 264.4 / 304.2 |
+| Today | 249.1 / 211.3 | 271.3 / 274.8 | 271.9 / 254.2 | 298.4 / 313.8 | 290.0 / 275.3 | 314.7 / 333.7 | 316.7 / 339.1 | 340.5 / 395.9 |
+| Clinic | 169.6 / 116.7 | 185.8 / 135.9 | 188.7 / 173.2 | 209.5 / 205.0 | 221.8 / 189.8 | 243.1 / 216.1 | 254.7 / 222.3 | 276.1 / 253.7 |
+| Invoice | 156.1 / 154.2 | 189.9 / 185.1 | 194.2 / 196.2 | 230.6 / 233.7 | 319.4 / 332.9 | 361.6 / 400.0 | 428.4 / 515.0 | 517.0 / 612.7 |
 
 | Task | Bytes | Requests | JavaScript ms | PHP ms | SQL ms | Document queries | Task queries | Long tasks |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Patient | 629,757 / 656,112 | 28 / 28 | 26.2 / 25.4 | 77.7 / 50.3 | 31.3 / 19.3 | 54 / 53 | 92 / 53 | 0.0 / 0.0 |
-| Booking | 591,892 / 710,094 | 29 / 31 | 24.7 / 28.8 | 82.8 / 97.8 | 29.8 / 33.1 | 28 / 28 | 74 / 80 | 0.0 / 0.0 |
-| Today | 815,693 / 857,944 | 27 / 27 | 24.8 / 29.0 | 59.4 / 60.0 | 24.8 / 24.8 | 50 / 50 | 50 / 50 | 1.0 / 1.0 |
-| Clinic | 479,391 / 602,382 | 23 / 24 | 11.0 / 13.2 | 33.4 / 32.8 | 13.5 / 12.6 | 45 / 45 | 45 / 45 | 0.0 / 0.0 |
-| Invoice | 669,174 / 712,795 | 26 / 27 | 22.5 / 23.4 | 82.1 / 87.2 | 35.9 / 38.6 | 58 / 58 | 90 / 90 | 0.0 / 0.0 |
+| Patient | 629,757 / 656,672 | 28 / 28 | 24.8 / 23.7 | 75.9 / 48.8 | 31.3 / 18.6 | 54 / 53 | 92 / 53 | 0.0 / 0.0 |
+| Booking | 591,892 / 712,823 | 29 / 31 | 24.6 / 30.1 | 80.5 / 94.8 | 29.7 / 32.6 | 28 / 28 | 74 / 80 | 0.0 / 0.0 |
+| Today | 815,693 / 861,254 | 27 / 27 | 25.1 / 28.6 | 58.7 / 59.5 | 24.0 / 24.9 | 50 / 50 | 50 / 50 | 1.0 / 1.0 |
+| Clinic | 479,391 / 602,382 | 23 / 24 | 10.9 / 12.6 | 34.5 / 36.9 | 14.9 / 15.6 | 45 / 45 | 45 / 45 | 0.0 / 0.0 |
+| Invoice | 669,174 / 712,795 | 26 / 27 | 21.5 / 22.8 | 83.2 / 89.9 | 37.9 / 39.8 | 58 / 58 | 90 / 90 | 0.0 / 0.0 |
 
 ### Warm cache
 
 | Task | Load p50 | p95 | Usable p50 | p95 | Result p50 | p95 | Settled p50 | p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Patient | 101.5 / 99.8 | 115.4 / 112.7 | 133.2 / 133.7 | 146.4 / 142.9 | 150.2 / 150.3 | 163.1 / 160.9 | 183.0 / 183.6 | 196.3 / 192.9 |
-| Booking | 75.9 / 79.5 | 85.3 / 95.5 | 111.8 / 113.2 | 124.1 / 143.9 | 152.7 / 177.6 | 169.6 / 210.6 | 185.7 / 210.7 | 202.7 / 243.7 |
-| Today | 130.1 / 137.8 | 149.7 / 156.6 | 193.5 / 192.6 | 212.2 / 208.7 | 210.4 / 209.2 | 229.1 / 225.6 | 243.5 / 242.4 | 262.2 / 258.9 |
-| Clinic | 82.2 / 76.8 | 93.6 / 90.7 | 126.0 / 111.8 | 145.4 / 127.9 | 159.4 / 128.4 | 179.0 / 143.9 | 192.6 / 161.7 | 212.0 / 177.1 |
-| Invoice | 100.2 / 103.3 | 109.9 / 113.3 | 141.0 / 143.2 | 187.9 / 156.0 | 254.9 / 254.9 | 299.8 / 275.3 | 406.9 / 401.2 | 454.2 / 442.1 |
+| Patient | 96.8 / 97.5 | 110.7 / 111.3 | 128.0 / 130.4 | 147.1 / 144.7 | 144.8 / 148.0 | 164.0 / 161.4 | 178.0 / 180.3 | 197.3 / 194.6 |
+| Booking | 78.1 / 78.3 | 89.5 / 87.7 | 115.9 / 113.1 | 126.3 / 128.7 | 153.8 / 176.8 | 169.6 / 192.2 | 185.8 / 209.9 | 202.8 / 225.2 |
+| Today | 129.1 / 139.8 | 142.5 / 160.5 | 192.9 / 191.9 | 206.6 / 227.2 | 209.8 / 208.7 | 224.9 / 244.1 | 243.1 / 241.8 | 256.7 / 276.8 |
+| Clinic | 83.2 / 80.0 | 99.6 / 98.4 | 124.2 / 112.9 | 145.1 / 130.1 | 157.7 / 129.7 | 183.0 / 146.8 | 190.7 / 162.8 | 212.0 / 180.0 |
+| Invoice | 102.6 / 106.3 | 113.8 / 142.8 | 144.5 / 148.1 | 158.6 / 190.7 | 256.2 / 259.6 | 285.3 / 312.8 | 411.8 / 412.1 | 461.1 / 477.5 |
 
 | Task | Bytes | Requests | JavaScript ms | PHP ms | SQL ms | Document queries | Task queries | Long tasks |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Patient | 124,687 / 109,999 | 2 / 1 | 13.0 / 12.2 | 80.6 / 50.3 | 33.0 / 19.8 | 54 / 53 | 92 / 53 | 0.0 / 0.0 |
-| Booking | 80,376 / 82,571 | 3 / 4 | 8.7 / 11.1 | 76.0 / 94.0 | 27.9 / 31.4 | 28 / 28 | 74 / 80 | 0.0 / 0.0 |
-| Today | 194,159 / 196,188 | 1 / 1 | 10.0 / 12.5 | 61.1 / 61.5 | 26.1 / 25.5 | 50 / 50 | 50 / 50 | 0.0 / 0.0 |
-| Clinic | 59,851 / 66,106 | 1 / 1 | 5.2 / 7.6 | 33.8 / 34.1 | 13.0 / 13.0 | 45 / 45 | 45 / 45 | 0.0 / 0.0 |
-| Invoice | 93,126 / 96,009 | 2 / 2 | 9.3 / 10.8 | 82.7 / 82.1 | 36.6 / 35.7 | 58 / 58 | 90 / 90 | 0.0 / 0.0 |
-
+| Patient | 124,687 / 109,999 | 2 / 1 | 12.3 / 12.1 | 77.0 / 49.3 | 31.5 / 19.6 | 54 / 53 | 92 / 53 | 0.0 / 0.0 |
+| Booking | 80,376 / 82,980 | 3 / 4 | 9.0 / 10.9 | 77.3 / 91.7 | 27.9 / 31.8 | 28 / 28 | 74 / 80 | 0.0 / 0.0 |
+| Today | 194,159 / 197,178 | 1 / 1 | 10.0 / 12.5 | 60.8 / 59.5 | 25.7 / 23.7 | 50 / 50 | 50 / 50 | 0.0 / 0.0 |
+| Clinic | 59,851 / 66,106 | 1 / 1 | 4.9 / 7.3 | 35.8 / 36.9 | 15.6 / 15.4 | 45 / 45 | 45 / 45 | 0.0 / 0.0 |
+| Invoice | 93,126 / 96,009 | 2 / 2 | 9.4 / 10.9 | 84.6 / 85.0 | 37.8 / 37.9 | 58 / 58 | 90 / 90 | 0.0 / 0.0 |
 
 ## Benchmarks and reproducibility
 
-The comparison uses [main at `63f44263`](https://github.com/Bassamalsaqqa/dental-saas/commit/63f4426330532c7e72818625579e2002ca94e2ec). Patient, clinic and invoice use [`ad1fa941`](https://github.com/Bassamalsaqqa/dental-saas/commit/ad1fa9414da2c5d3a58be7ffe97ac05cbb8671fa). Today and booking use [`48144b07`](https://github.com/Bassamalsaqqa/dental-saas/commit/48144b07206446028367203541a4d8168344739f) after changes to the intake dialog. The sample file includes the candidate SHA for every navigation. The earlier [sequential timings](../follow-up/README.md) cover different versions and browser settings. They do not enter this series.
+All five comparisons use [main at `63f44263`](https://github.com/Bassamalsaqqa/dental-saas/commit/63f4426330532c7e72818625579e2002ca94e2ec) and [the release runtime at `907ed931`](https://github.com/Bassamalsaqqa/dental-saas/commit/907ed931ace142d57e19bcd4d07967825bdf9cf4). All later PR commits change evidence or tests only. The candidate column identifies the measured application. The [Earlier mixed-build series](https://github.com/Bassamalsaqqa/dental-saas/blob/567a98a78252d9b23edfc9a89eb6eda45061b2c1/docs/ui-evidence/studio-redesign/completion/performance.md) used two earlier versions. Its measurements remain separate.
 
 The signed-in profiles use synthetic data. Each comparison uses the same browser build, CPU settings, viewport of 1440 × 920 px, Arabic application, UTC clock, reduced motion and record assignments. The harness supplies both revisions with the same local font families and equally sized font CSS. It preserves each build's own font requests. The server and browser run locally. No external fonts or live service calls are required.
 
