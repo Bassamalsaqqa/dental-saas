@@ -1,0 +1,7 @@
+lang,width,nested,booking,view,registrations,patientAudit,visitsChanged,appointmentWrites,postCount,ui
+ar,390,False,False,True,1,1,0,0,1,confirmed without booking
+en,1366,False,False,True,1,1,0,0,1,confirmed without booking
+ar,320,True,False,False,1,1,0,0,1,confirmed without booking
+en,768,True,False,False,1,1,0,0,1,confirmed without booking
+ar,390,True,True,False,1,1,0,0,1,selected
+en,1366,False,True,True,1,1,0,0,1,direct booking form

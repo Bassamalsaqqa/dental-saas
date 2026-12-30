@@ -209,3 +209,31 @@ Two receptionists select the same delayed visit. One check-in succeeds. The seco
 | Earlier board state | Studio |
 | --- | --- |
 | ![Today · simultaneous check-in · 390 × 844](j09-conflict-ar-previous.png) | ![Today · simultaneous check-in · 390 × 844](j09-conflict-ar-candidate.png) |
+
+## J10 · Patient saved after booking access changes
+
+Four signed-in tests removed booking access while the registration form was open. Each created one patient and one creation audit. No appointment was submitted. Each screenshot shows a separate registration. Two control runs with booking access preserved direct navigation and selection in an existing draft. See [the six outcomes](intake-handoffs.csv).
+
+### Save and book · patient saved · AR · 390 px
+
+The patient file can still be opened. No appointment was booked. The dialog explains who can schedule it.
+
+![Save and book · patient saved · AR · 390 × 844](j10-saved-ar-390-candidate.png)
+
+### Save and book · patient saved · EN · 1366 px
+
+The patient file can still be opened. No appointment was booked. The dialog explains who can schedule it.
+
+![Save and book · patient saved · EN · 1366 × 970](j10-saved-en-1366-candidate.png)
+
+### Booking draft · patient saved · AR · 320 px
+
+The appointment remains open without selecting a patient. The operator can close the confirmation and ask a colleague to book.
+
+![Booking draft · patient saved · AR · 320 × 844](j10-saved-ar-320-candidate.png)
+
+### Booking draft · patient saved · EN · 768 px
+
+The appointment remains open without selecting a patient. The operator can close the confirmation and ask a colleague to book.
+
+![Booking draft · patient saved · EN · 768 × 970](j10-saved-en-768-candidate.png)
