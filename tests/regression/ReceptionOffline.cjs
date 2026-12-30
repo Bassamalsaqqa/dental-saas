@@ -39,8 +39,11 @@ function parity(locale) {
     const manual = visit(locale, 'visit-create', 'create-only');
     assert.match(manual, /<input\b(?=[^>]*\stype="time")(?=[^>]*\sid="appointmentTime")(?=[^>]*\srequired\b)[^>]*>/);
     assert.doesNotMatch(manual, /\sdata-booking-patient(?=[\s>])|name="walk_in"/);
-    assert.match(booking, /<noscript><a [^>]*href="[^"]*patient\/create\?return_to=appointment\/create"/);
-    assert(!visit(locale, 'visit-create', 'book-only').includes('patient/create?return_to=appointment/create'));
+    const intakeLink = /<noscript><a [^>]*href="([^"]*\/patient\/create\?return_to=[^"]+)"/;
+    const fallback = new URL(booking.match(intakeLink)[1]);
+    const day = booking.match(/<input[^>]+name="appointment_date"[^>]+value="(\d{4}-\d\d-\d\d)"/)[1];
+    assert.deepEqual([...fallback.searchParams],[['return_to','appointment/create?date='+day]]);
+    assert.doesNotMatch(visit(locale, 'visit-create', 'book-only'), /patient\/create\?return_to=/);
     const treatmentIds = html => [...html.matchAll(/treatment\/create\?examination_id=(\d+)/g)].map(match => match[1]);
     const exams = (variant, role='all') => visit(locale, 'visit-detail', role, variant);
     assert.deepEqual(treatmentIds(exams('contextual')), []);
