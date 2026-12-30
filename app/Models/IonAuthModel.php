@@ -2033,6 +2033,7 @@ class IonAuthModel
 			'last_check'          => time(),
 		];
 
+		$sessionData += \App\Services\ReleaseAccountRevocation::installed()->loginClaims((int) $user->id);
 		$this->session->set($sessionData);
 
 		$this->triggerEvents('post_set_session');

@@ -14,6 +14,18 @@ use CodeIgniter\Config\BaseService;
  */
 class Services extends BaseService
 {
+    public static function session(?Session $config = null, bool $getShared = true)
+    {
+        if ($getShared) {
+            return static::getSharedInstance('session', $config);
+        }
+        $session = \CodeIgniter\Config\Services::session($config, false);
+        if (isset($_SESSION['user_id'])) {
+            \App\Services\ReleaseAccountRevocation::installed()->enforce($_SESSION);
+        }
+        return $session;
+    }
+
     // Keep CodeIgniter's shared service and mock contract. Notification delivery
     // additionally needs to distinguish refusal from a lost SMTP acknowledgement.
     public static function email($config = null, bool $getShared = true)
