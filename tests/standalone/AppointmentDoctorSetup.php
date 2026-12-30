@@ -397,6 +397,8 @@ namespace {
         check(postedFields($appointments->prepare($return)->create()) === $form, 'language change preserves draft');
         $locale = $originalLocale;
         $form['provider_user_id'] = '77'; // Receptionist explicitly chose this doctor.
+        check($form['appointment_time'] === '10:15', 'native booking restores the intended time for review');
+        $form['appointment_time'] = ''; // Clear the restored time to exercise the required-field retry.
         $form['notes'] = 'Edited & retained';
         $failed = $appointments->prepare([], $form + ['password'=>'unrelated'])->store();
         check($failed->url !== $redirect
