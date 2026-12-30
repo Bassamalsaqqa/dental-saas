@@ -770,6 +770,8 @@ async function check(browser,locale,width) {
         assert.equal((await draft()).patient_id,'');
         assert(await booking.locator('[data-booking-confirmation]').isHidden());
         if (dashboard) {
+            // Snapshot only after the asynchronous slot list has enabled the time field.
+            await booking.locator('#appointmentTime:enabled option[value="10:00"]').waitFor({state:'attached'});
             await page.keyboard.press('Escape');
             await booking.waitFor({state:'hidden'});
             for (const canView of [true,false]) {
@@ -788,6 +790,9 @@ async function check(browser,locale,width) {
             // An operator without directory access registers immediately from inside booking.
             await loadBooking(visit(locale,'visit-empty','intake-only'));
             await open.press('Enter');
+            await chooseResources(page);
+            await booking.locator('#appointmentTime:enabled option[value="10:00"]').waitFor({state:'attached'});
+            await booking.locator('#appointmentTime').selectOption('10:00');
             const previous = await draft();
             await add.press('Enter');
             await register(9021, 'save_only', false, {can_book:false,can_view_patient:false});

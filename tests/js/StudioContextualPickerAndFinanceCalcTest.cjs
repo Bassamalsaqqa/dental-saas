@@ -219,6 +219,7 @@ class MockNode {
       if (s === '[data-create-discard]') return this.hasAttribute('data-create-discard');
       if (s === '[data-create-success]') return this.hasAttribute('data-create-success');
       if (s === '[data-create-reconcile]') return this.hasAttribute('data-create-reconcile');
+      if (s === '[data-intake-instructions]') return this.hasAttribute('data-intake-instructions');
       if (s === '[data-intake-keep]') return this.hasAttribute('data-intake-keep');
       if (s === '[data-intake-discard]') return this.hasAttribute('data-intake-discard');
       if (s === '[data-intake-another]') return this.hasAttribute('data-intake-another');
@@ -924,7 +925,10 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
     const recordLink = new MockNode('a', { 'data-intake-record': '' });
     const anotherBtn = new MockNode('button', { 'data-intake-another': '' });
     success.append(savedNameNode, recordLink);
-    if (kind === 'patient') success.append(new MockNode('a', { 'data-intake-book': '' }));
+    if (kind === 'patient') {
+      dialog.append(new MockNode('div', { 'data-intake-instructions': '' }), new MockNode('h2', {id: 'intake-success-title'}));
+      success.append(new MockNode('a', { 'data-intake-book': '' }));
+    }
 
     const footer = new MockNode('footer');
     const fallbackLink = new MockNode('a', { href: 'https://example.test/appointment/create' });
