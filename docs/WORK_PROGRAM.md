@@ -2,6 +2,12 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) records the previous milestone. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
+## December 30 · Production reopened
+
+[Studio #50](https://github.com/Bassamalsaqqa/dental-saas/pull/50) and [scoped revocation #51](https://github.com/Bassamalsaqqa/dental-saas/pull/51) are live at `9f0c5d55`. Public and bilingual verification passed. See [project state](PROJECT_STATE.md) and [incident evidence and limits](release/2026-12-30-recovery.md). Preserve the original strict inventory failure alongside the expiry review.
+
+The operator supervisor exercises loss of the writer, takeover, repeated recovery and escalation in isolated processes. Before another deployment, bind the next revision’s private adapter and test the complete recovery path with the operator and alert receiver under the [release procedure](OPERATIONS_RUNBOOK.md#independent-release-operator). The 45 human usability checks remain separate.
+
 ## December 30 · PR #50 completion checkpoint
 
 The second review examined `3da26b40`. The [journeys register](ui-evidence/studio-redesign/journeys.csv) remains the acceptance record. The owner subsequently requested publication, integration and deployment after verification. Until the approved release has been installed and checked, PROJECT_STATE remains authoritative for the live system.
