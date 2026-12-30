@@ -8,6 +8,8 @@ namespace App\Models;
 if (PHP_SAPI !== 'cli' || realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) {
     exit(1);
 }
+define('WRITEPATH', sys_get_temp_dir() . '/login-fixture-' . bin2hex(random_bytes(16)) . '/');
+require_once 'app/Services/ReleaseAccountRevocation.php';
 require_once 'app/Models/IonAuthModel.php';
 
 function get_cookie(string $name): string
